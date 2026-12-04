@@ -55,9 +55,9 @@ enum adp_icon_type {
 };
 
 typedef enum {
-	REV_EN_BOOST = 0,
-	OTG_EN_BOOST,
+	OTG_EN_BOOST = 0,
 	WIRELESS_EN_BOOST,
+	REV_EN_BOOST,
 } EN_SRC;
 
 enum mca_wls_boost_src {
