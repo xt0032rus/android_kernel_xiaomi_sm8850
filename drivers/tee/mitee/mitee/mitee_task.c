@@ -309,6 +309,7 @@ struct mitee_task *mitee_task_alloc(struct tee_context *ctx, uint32_t type,
 				     REE_REQUEST_MAX_ID, GFP_KERNEL);
 		if (task->id <= 0) {
 			mutex_unlock(&task_list->lock);
+			kfree(task);
 			return ERR_PTR(-EINVAL);
 		}
 
@@ -319,6 +320,7 @@ struct mitee_task *mitee_task_alloc(struct tee_context *ctx, uint32_t type,
 		mutex_unlock(&task_list->lock);
 	} else {
 		pr_err("invalid param\n");
+		kfree(task);
 		return ERR_PTR(-EINVAL);
 	}
 
@@ -335,7 +337,8 @@ void mitee_task_free(int32_t id)
 	task = idr_find(&task_list->idr, id);
 	if (!task) {
 		pr_warn("task id invalid\n");
-		BUG_ON(0);
+		mutex_unlock(&task_list->lock);
+		return;
 	}
 
 	idr_remove(&task_list->idr, id);

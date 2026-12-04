@@ -501,6 +501,7 @@ static int optee_do_call_with_arg(struct tee_context *ctx,
 			task = mitee_task_alloc(ctx, MITEE_REE_REQUEST, msg_arg);
 			if (IS_ERR(task)) {
 				pr_err("mitee task alloc failed\n");
+				atomic_set(&optee->workers[id].active, 0);
 				rc = -ENOMEM;
 				goto err_sem;
 
@@ -517,6 +518,7 @@ static int optee_do_call_with_arg(struct tee_context *ctx,
 
 	if (!found) {
 		pr_err("%s:found idle mitee worker failed\n", __func__);
+		rc = -EBUSY;
 		goto err_sem;
 
 	}
