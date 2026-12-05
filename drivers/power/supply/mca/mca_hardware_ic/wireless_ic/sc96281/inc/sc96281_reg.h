@@ -754,12 +754,12 @@ struct sc96281 {
 	int power_good_gpio;
 	int power_good_irq;
 	int enable_gpio;
-	int hall_int_gpio;
-	int hall_int_irq;
+	int hall_n_int_gpio;
+	int hall_n_int_irq;
+	int hall_s_int_gpio;
+	int hall_s_int_irq;
 	//pinctrl
 	struct pinctrl *sc96281_pinctrl;
-	struct pinctrl_state *pinctrl_stat;
-	struct pinctrl_state *pinctrl_stat_hall;
 	//fw_bin
 	bool fw_program;
 	char *fw_upgrade_fail_info;
