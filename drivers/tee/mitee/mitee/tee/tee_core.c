@@ -870,7 +870,9 @@ static int tee_ioctl_supp_recv(struct tee_context *ctx,
 
 	rc = ctx->teedev->desc->ops->supp_recv(ctx, &func, &num_params, params);
 	if (rc) {
-		pr_err("supp_recv is failed\n");
+		/* Signals, including the suspend freezer, interrupt this wait. */
+		if (rc != -ERESTARTSYS && rc != -EINTR)
+			pr_err_ratelimited("supp_recv failed: %d\n", rc);
 		goto out;
 	}
 
