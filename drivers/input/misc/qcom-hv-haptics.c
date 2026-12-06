@@ -2273,7 +2273,7 @@ static int haptics_wait_brake_complete(struct haptics_chip *chip)
 static int haptics_enable_play(struct haptics_chip *chip, bool en)
 {
 	struct haptics_play_info *play = &chip->play;
-	int rc;
+	int rc, brake_rc = 0;
 	u8 val;
 
 	if (en) {
@@ -2304,7 +2304,7 @@ static int haptics_enable_play(struct haptics_chip *chip, bool en)
 	}
 
 	if (!en)
-		haptics_wait_brake_complete(chip);
+		brake_rc = haptics_wait_brake_complete(chip);
 
 	if (chip->wa_flags & SW_CTRL_HBST) {
 		if (en) {
@@ -2323,6 +2323,10 @@ static int haptics_enable_play(struct haptics_chip *chip, bool en)
 
 	if ((chip->wa_flags & TOGGLE_MODULE_EN) && !en)
 		rc = haptics_toggle_module_enable(chip);
+
+	/* Report brake/recovery failures after scheduling boost shutdown. */
+	if (!rc)
+		rc = brake_rc;
 
 	trace_qcom_haptics_play(en);
 restore:
