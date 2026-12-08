@@ -2928,10 +2928,10 @@ static int strategy_fg_ops_get_model_name(void *data, const char **model_name)
 	const struct mca_hwid *hwid = mca_get_hwid_info();
 	const char *device_name = NULL;
 
-	if (!fg || !fg->fg_init_flag)
+	if (!fg || !fg->fg_init_flag || !fg->cfg.model_name)
 		return -1;
 
-	if (!strcmp(fg->cfg.model_name, fg->cfg.model_name_gl)) {
+	if (!fg->cfg.model_name_gl || !strcmp(fg->cfg.model_name, fg->cfg.model_name_gl)) {
 		*model_name = fg->cfg.model_name;
 		goto country_select;
 	}
@@ -2946,7 +2946,7 @@ static int strategy_fg_ops_get_model_name(void *data, const char **model_name)
 		if (!strncmp(device_name, "BP4V", 4) ||
 		    !strcmp("5XM31", device_name) ||
 		    !strncmp("5@BP", device_name, 4)) {
-			*model_name = fg->cfg.model_name_gl;
+			*model_name = fg->cfg.model_name_gl ?: fg->cfg.model_name;
 			mca_log_info("Not cn project, set global model name\n");
 			goto country_select;
 		}
@@ -2955,15 +2955,15 @@ static int strategy_fg_ops_get_model_name(void *data, const char **model_name)
 	*model_name = fg->cfg.model_name;
 
 country_select:
-	if (!fg->cfg.show_model_by_country)
+	if (!fg->cfg.show_model_by_country || !hwid)
 		return 0;
 
 	switch (hwid->country_version) {
 	case CountryGlobal:
-		*model_name = fg->cfg.model_name_gl;
+		*model_name = fg->cfg.model_name_gl ?: fg->cfg.model_name;
 		break;
 	case CountryIndia:
-		*model_name = fg->cfg.model_name_in;
+		*model_name = fg->cfg.model_name_in ?: fg->cfg.model_name;
 		break;
 	case CountryCN:
 	default:
@@ -3316,10 +3316,12 @@ static int strategy_fg_parse_dt(struct strategy_fg *fg)
 				 &(fg->cfg.terminated_by_cp),
 				 STRATEGY_FG_TERMINATED_BY_CP);
 	ret |= mca_parse_dts_string(node, "model-name", &(fg->cfg.model_name));
-	ret |= mca_parse_dts_string(node, "model-name-global",
-				    &(fg->cfg.model_name_gl));
-	ret |= mca_parse_dts_string(node, "model-name-in",
-				    &(fg->cfg.model_name_in));
+	if (mca_parse_dts_string(node, "model-name-global",
+				 &(fg->cfg.model_name_gl)))
+		fg->cfg.model_name_gl = fg->cfg.model_name;
+	if (mca_parse_dts_string(node, "model-name-in",
+				 &(fg->cfg.model_name_in)))
+		fg->cfg.model_name_in = fg->cfg.model_name;
 	fg->cfg.show_model_by_country =
 		!!of_find_property(node, "show-model-by-country-version", NULL);
 	mca_parse_dts_u32(node, "support_nvt1000_ota",
