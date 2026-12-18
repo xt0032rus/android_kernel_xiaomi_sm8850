@@ -223,6 +223,7 @@ static int mitee_parse_dts(struct optee *optee)
 	rc = mitee_get_cpu_allows(dev_node, &optee->cpus_allowed);
 	if (rc) {
 		pr_err("get cpu allowed failed: %s\n", MITEE_COMPATIBLE);
+		of_node_put(dev_node);
 		return rc;
 	}
 
@@ -242,11 +243,12 @@ static int mitee_parse_dts(struct optee *optee)
 			optee->workers_count = workers_count;
 	}
 
-	pr_err("workers_count: %u\n", optee->workers_count);
+	pr_info("workers_count: %u\n", optee->workers_count);
 
 	rc = mitee_get_comm_ops(dev_node, &optee->comm_ops);
+	of_node_put(dev_node);
 	if (rc) {
-		pr_err("get cpu allowed failed: %s\n", MITEE_COMPATIBLE);
+		pr_err("get comm ops failed: %s\n", MITEE_COMPATIBLE);
 		return rc;
 	}
 
