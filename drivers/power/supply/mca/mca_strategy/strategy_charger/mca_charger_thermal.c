@@ -38,6 +38,7 @@
 #include <mca/common/mca_smem.h>
 #include "inc/mca_charger_thermal.h"
 #include <mca/strategy/strategy_class.h>
+#include <mca/strategy/strategy_fg_class.h>
 #include <mca/smartchg/smart_chg_class.h>
 #include <linux/types.h>
 #include <linux/jiffies.h>
@@ -50,6 +51,17 @@
 #ifndef MCA_LOG_TAG
 #define MCA_LOG_TAG "mca_thermal"
 #endif
+
+#define THERMAL_SIC_DETECT_DEFAULT_CURR 6600
+#define THERMAL_FAIL_WORK_START_DELAY_MS 10000
+#define THERMAL_FAIL_WORK_POLL_INTERVAL_MS 5000
+#define THERMAL_RERUN_LIMIT_DELAY_MS 63000
+#define THERMAL_FAIL_MAX_SOC 89
+#define THERMAL_FAIL_HIGH_TEMP 426
+#define THERMAL_FAIL_ULTRA_HIGH_TEMP 450
+#define THERMAL_FAIL_RESTORE_TEMP 405
+#define THERMAL_FAIL_DEBOUNCE_COUNT 2
+#define THERMAL_FAIL_WIRED_MIN_FCC 1200
 
 static struct mca_thermal_info *g_wlscharger_thermal_info;
 static void mca_charger_thermal_update_chg_curr(struct mca_thermal_info *info);
@@ -1230,6 +1242,239 @@ update_locked:
 	}
 }
 
+static void thermal_wire_soft_strategy_reset(struct mca_thermal_info *info)
+{
+	int i;
+
+	mca_log_info("usb disconnect, reset thermal fail voter\n");
+	info->wired_ctrl_info.thermal_fail_flag = false;
+	info->wired_ctrl_info.high_temp_cnt = 0;
+
+	for (i = THERMAL_MODE_BUCK_5V_ICH; i < THERMAL_MODE_MAX; i++) {
+		if (info->wired_voter[i])
+			mca_vote(info->wired_voter[i], "mca_thermal_fail",
+				 false, 0);
+	}
+}
+
+static void thermal_wireless_soft_strategy_reset(struct mca_thermal_info *info)
+{
+	int i;
+
+	mca_log_info("wireless disconnect, reset thermal fail voter\n");
+	info->wireless_ctrl_info.thermal_fail_flag = false;
+	info->wireless_ctrl_info.high_temp_cnt = 0;
+
+	for (i = THERMAL_MODE_WIRELESS_AUTHEN_20W;
+	     i < THERMAL_MODE_WIRELESS_MAX; i++) {
+		if (info->wireless_voter[i])
+			mca_vote(info->wireless_voter[i], "mca_thermal_fail",
+				 false, 0);
+	}
+}
+
+static void mca_charger_thermal_strategy_fail_work(struct work_struct *work)
+{
+	struct mca_thermal_info *info = container_of(
+		work, struct mca_thermal_info, strategy_fail_work.work);
+	int wls_level;
+	bool wired_on;
+	bool wls_on;
+	bool custom_active;
+	bool wired_thermal_ok;
+	bool wls_thermal_ok;
+	int soc;
+	int tbat = 0;
+	int ibat_ua = 0;
+	int ibat_ma;
+	int fcc = 0;
+	int i;
+
+	if (info->support_base_flip)
+		return;
+
+	mutex_lock(&info->temp_cutoff_lock);
+	wired_on = info->online != 0;
+	wls_on = info->wls_online != 0;
+	custom_active = info->charge_temp_cutoff > 0 &&
+			!info->temp_cutoff_fallback;
+	mutex_unlock(&info->temp_cutoff_lock);
+
+	if (!wired_on && (!info->support_wireless || !wls_on)) {
+		mca_log_debug("thermal software strategy exit: online:%d wls_online:%d\n",
+			      wired_on, wls_on);
+		return;
+	}
+
+	/* Yield to closed-loop charge_temp_cutoff regulator when active */
+	if (custom_active) {
+		if (info->wired_ctrl_info.thermal_fail_flag)
+			thermal_wire_soft_strategy_reset(info);
+		if (info->wireless_ctrl_info.thermal_fail_flag)
+			thermal_wireless_soft_strategy_reset(info);
+		info->wired_ctrl_info.high_temp_cnt = 0;
+		info->wireless_ctrl_info.high_temp_cnt = 0;
+		goto reschedule;
+	}
+
+	if (info->wired_ctrl_info.wired_thermal_remove ||
+	    info->wireless_ctrl_info.wls_thermal_remove) {
+		mca_log_debug("thermal software strategy skip: wired_remove:%d wls_remove:%d\n",
+			      info->wired_ctrl_info.wired_thermal_remove,
+			      info->wireless_ctrl_info.wls_thermal_remove);
+		goto reschedule;
+	}
+
+	wls_level = info->smartchg_data.wls_super_sts ?
+			    info->wireless_ctrl_info.quickchg_limit_level :
+			    info->wireless_ctrl_info.limit_level;
+
+	if (!info->wired_ctrl_info.sic_detect_curr)
+		info->wired_ctrl_info.sic_detect_curr =
+			THERMAL_SIC_DETECT_DEFAULT_CURR;
+
+	if (!info->wired_ctrl_info.voter_ok ||
+	    info->wired_ctrl_info.limit_level)
+		wired_thermal_ok = true;
+	else
+		wired_thermal_ok = (info->wired_ctrl_info.sic_chg_curr > 0 &&
+				    info->wired_ctrl_info.sic_chg_curr <
+				    info->wired_ctrl_info.sic_detect_curr);
+
+	if (!info->support_wireless || !info->wireless_ctrl_info.voter_ok ||
+	    wls_level)
+		wls_thermal_ok = true;
+	else
+		wls_thermal_ok = (info->wireless_ctrl_info.chg_curr != 0);
+
+	soc = strategy_class_fg_ops_get_soc();
+	if (strategy_class_fg_ops_get_temperature(&tbat) ||
+	    strategy_class_fg_ops_get_current(&ibat_ua))
+		goto reschedule;
+	ibat_ma = -ibat_ua / 1000;
+
+	if (!wired_thermal_ok && wired_on && soc <= THERMAL_FAIL_MAX_SOC &&
+	    !info->wired_ctrl_info.thermal_fail_flag) {
+		if (tbat >= THERMAL_FAIL_HIGH_TEMP &&
+		    info->wired_ctrl_info.high_temp_cnt >=
+			    THERMAL_FAIL_DEBOUNCE_COUNT) {
+			fcc = (tbat > THERMAL_FAIL_ULTRA_HIGH_TEMP) ?
+				      (-ibat_ua / 4000) :
+				      (-ibat_ua / 2000);
+			fcc = max(fcc, THERMAL_FAIL_WIRED_MIN_FCC);
+			for (i = THERMAL_MODE_BUCK_5V_ICH;
+			     i < THERMAL_MODE_MAX; i++) {
+				if (info->wired_voter[i])
+					mca_vote(info->wired_voter[i],
+						 "mca_thermal_fail", true, fcc);
+			}
+			info->wired_ctrl_info.thermal_fail_flag = true;
+			info->wired_ctrl_info.high_temp_cnt = 0;
+			mca_log_info("wired thermal software strategy execute: tbat:%d ibat:%d fcc:%d limit_level:%d sic_chg_curr:%d\n",
+				     tbat, ibat_ma, fcc,
+				     info->wired_ctrl_info.limit_level,
+				     info->wired_ctrl_info.sic_chg_curr);
+		} else if (tbat >= THERMAL_FAIL_HIGH_TEMP) {
+			info->wired_ctrl_info.high_temp_cnt++;
+		} else {
+			info->wired_ctrl_info.high_temp_cnt = 0;
+		}
+	} else if (info->support_wireless && !wls_thermal_ok && wls_on &&
+		   soc <= THERMAL_FAIL_MAX_SOC &&
+		   !info->wireless_ctrl_info.thermal_fail_flag) {
+		if (tbat >= THERMAL_FAIL_HIGH_TEMP &&
+		    info->wireless_ctrl_info.high_temp_cnt >=
+			    THERMAL_FAIL_DEBOUNCE_COUNT) {
+			fcc = (tbat > THERMAL_FAIL_ULTRA_HIGH_TEMP) ?
+				      (-ibat_ua / 4000) :
+				      (-ibat_ua / 2000);
+			if (fcc < 0)
+				fcc = 0;
+			for (i = THERMAL_MODE_WIRELESS_AUTHEN_20W;
+			     i < THERMAL_MODE_WIRELESS_MAX; i++) {
+				if (info->wireless_voter[i])
+					mca_vote(info->wireless_voter[i],
+						 "mca_thermal_fail", true, fcc);
+			}
+			info->wireless_ctrl_info.thermal_fail_flag = true;
+			info->wireless_ctrl_info.high_temp_cnt = 0;
+			mca_log_info("wls thermal software strategy execute: tbat:%d ibat:%d fcc:%d limit_level:%d chg_curr:%d\n",
+				     tbat, ibat_ma, fcc, wls_level,
+				     info->wireless_ctrl_info.chg_curr);
+		} else if (tbat >= THERMAL_FAIL_HIGH_TEMP) {
+			info->wireless_ctrl_info.high_temp_cnt++;
+		} else {
+			info->wireless_ctrl_info.high_temp_cnt = 0;
+		}
+	} else if (info->wired_ctrl_info.thermal_fail_flag &&
+		   (soc > THERMAL_FAIL_MAX_SOC || wired_thermal_ok ||
+		    tbat <= THERMAL_FAIL_RESTORE_TEMP)) {
+		for (i = THERMAL_MODE_BUCK_5V_ICH; i < THERMAL_MODE_MAX; i++) {
+			if (info->wired_voter[i])
+				mca_vote(info->wired_voter[i],
+					 "mca_thermal_fail", false, 0);
+		}
+		info->wired_ctrl_info.thermal_fail_flag = false;
+		info->wired_ctrl_info.high_temp_cnt = 0;
+		mca_log_info("wired thermal strategy restore\n");
+	} else if (info->wireless_ctrl_info.thermal_fail_flag &&
+		   (soc > THERMAL_FAIL_MAX_SOC || wls_thermal_ok ||
+		    tbat <= THERMAL_FAIL_RESTORE_TEMP)) {
+		for (i = THERMAL_MODE_WIRELESS_AUTHEN_20W;
+		     i < THERMAL_MODE_WIRELESS_MAX; i++) {
+			if (info->wireless_voter[i])
+				mca_vote(info->wireless_voter[i],
+					 "mca_thermal_fail", false, 0);
+		}
+		info->wireless_ctrl_info.thermal_fail_flag = false;
+		info->wireless_ctrl_info.high_temp_cnt = 0;
+		mca_log_info("wls thermal strategy restore\n");
+	} else {
+		info->wired_ctrl_info.high_temp_cnt = 0;
+		info->wireless_ctrl_info.high_temp_cnt = 0;
+		mca_log_debug("wired idle: tbat:%d ibat:%d limit_level:%d sic_chg_curr:%d sic_detect_curr:%d\n",
+			      tbat, ibat_ma, info->wired_ctrl_info.limit_level,
+			      info->wired_ctrl_info.sic_chg_curr,
+			      info->wired_ctrl_info.sic_detect_curr);
+		mca_log_debug("wls idle: level:%d quick_limit_level:%d wls_level:%d chg_curr:%d\n",
+			      info->wireless_ctrl_info.limit_level,
+			      info->wireless_ctrl_info.quickchg_limit_level,
+			      wls_level, info->wireless_ctrl_info.chg_curr);
+	}
+
+	mca_log_debug("wired thermal: %d wireless thermal: %d\n",
+		      wired_thermal_ok, wls_thermal_ok);
+
+reschedule:
+	schedule_delayed_work(
+		&info->strategy_fail_work,
+		msecs_to_jiffies(THERMAL_FAIL_WORK_POLL_INTERVAL_MS));
+}
+
+static void mca_charger_thermal_rerun_limit_work(struct work_struct *work)
+{
+	struct mca_thermal_info *info = container_of(
+		work, struct mca_thermal_info, rerun_limit_work.work);
+	bool kick_cutoff;
+
+	mca_charger_thermal_handle_limit(&info->wired_ctrl_info,
+					 info->wired_thermal_data,
+					 info->wired_voter);
+	if (info->support_base_flip)
+		mca_charger_thermal_flip_handle_limit(
+			&info->wired_ctrl_info, info->wired_flip_thermal_data,
+			info->flip_voter);
+
+	mutex_lock(&info->temp_cutoff_lock);
+	kick_cutoff = info->charge_temp_cutoff > 0 &&
+		      (info->online || info->wls_online);
+	mutex_unlock(&info->temp_cutoff_lock);
+	if (kick_cutoff)
+		mod_delayed_work(system_wq, &info->temp_cutoff_work, 0);
+
+	mca_log_info("boot time exceeds 60s, rerun thermal handle limit\n");
+}
+
 static int mca_charger_thermal_get_max_level(struct thermal_cooling_device *tcd,
 					     unsigned long *state)
 {
@@ -1373,6 +1618,8 @@ mca_charger_thermal_sic_initial_chg_curr(struct mca_thermal_info *info)
 			if (power_max <= sic_init_list[i].power_max) {
 				info->wired_ctrl_info.sic_init_fcc =
 					sic_init_list[i].sic_init_fcc;
+				info->wired_ctrl_info.sic_detect_curr =
+					sic_init_list[i].sic_init_fcc;
 				mca_charger_thermal_update_chg_curr(info);
 				break;
 			}
@@ -1387,6 +1634,7 @@ mca_charger_thermal_sic_initial_chg_curr(struct mca_thermal_info *info)
 		   info->real_type == XM_CHARGER_TYPE_HVDCP3_B ||
 		   info->real_type == XM_CHARGER_TYPE_HVDCP3) {
 		info->wired_ctrl_info.sic_init_fcc = QC_27W_SIC_INIT_FCC;
+		info->wired_ctrl_info.sic_detect_curr = QC_27W_SIC_INIT_FCC;
 		mca_charger_thermal_update_chg_curr(info);
 		if (info->online)
 			mca_charger_thermal_handle_limit(
@@ -1412,6 +1660,7 @@ mca_charger_thermal_poweroff_clear_voter(struct mca_thermal_info *info)
 
 	info->wired_ctrl_info.chg_curr = 0;
 	info->wired_ctrl_info.sic_chg_curr = 0;
+	info->wired_ctrl_info.sic_detect_curr = 0;
 	info->wired_ctrl_info.sic_init_fcc = 0;
 	info->wired_ctrl_info.thermal_removed = false;
 	info->real_type = XM_CHARGER_TYPE_UNKNOW;
@@ -1470,18 +1719,32 @@ static int mca_charger_thermal_process_event(int event, int value, void *data)
 			mca_charger_thermal_handle_limit(
 				&info->wired_ctrl_info,
 				info->wired_thermal_data, info->wired_voter);
+			if (info->support_base_flip)
+				mca_charger_thermal_flip_handle_limit(
+					&info->wired_ctrl_info,
+					info->wired_flip_thermal_data,
+					info->flip_voter);
 			if (start_work)
 				mod_delayed_work(system_wq,
 						 &info->temp_cutoff_work, 0);
+			schedule_delayed_work(
+				&info->strategy_fail_work,
+				msecs_to_jiffies(
+					THERMAL_FAIL_WORK_START_DELAY_MS));
 		} else {
+			thermal_wire_soft_strategy_reset(info);
 			mca_charger_thermal_poweroff_clear_voter(info);
-			if (stop_work)
+			if (stop_work) {
 				cancel_delayed_work(&info->temp_cutoff_work);
+				cancel_delayed_work(&info->strategy_fail_work);
+			}
 		}
 		break;
 	}
 	case MCA_EVENT_CHARGE_TYPE_CHANGE:
 		info->real_type = value;
+		fallthrough;
+	case MCA_EVENT_CHARGE_CAP_CHANGE:
 		mca_charger_thermal_sic_initial_chg_curr(info);
 		break;
 	case MCA_EVENT_WIRELESS_CONNECT:
@@ -1509,10 +1772,17 @@ static int mca_charger_thermal_process_event(int event, int value, void *data)
 			if (start_work)
 				mod_delayed_work(system_wq,
 						 &info->temp_cutoff_work, 0);
+			schedule_delayed_work(
+				&info->strategy_fail_work,
+				msecs_to_jiffies(
+					THERMAL_FAIL_WORK_START_DELAY_MS));
 		} else {
+			thermal_wireless_soft_strategy_reset(info);
 			mca_wireless_charger_thermal_poweroff_clear_voter(info);
-			if (stop_work)
+			if (stop_work) {
 				cancel_delayed_work(&info->temp_cutoff_work);
+				cancel_delayed_work(&info->strategy_fail_work);
+			}
 		}
 		break;
 	}
@@ -1574,6 +1844,10 @@ static int mca_charger_thermal_probe(struct platform_device *pdev)
 	mutex_init(&info->temp_cutoff_lock);
 	INIT_DELAYED_WORK(&info->init_voter_work,
 			  mca_charger_thermal_init_voter_work);
+	INIT_DELAYED_WORK(&info->strategy_fail_work,
+			  mca_charger_thermal_strategy_fail_work);
+	INIT_DELAYED_WORK(&info->rerun_limit_work,
+			  mca_charger_thermal_rerun_limit_work);
 	INIT_DELAYED_WORK(&info->temp_cutoff_work,
 			  mca_charger_thermal_temp_cutoff_work);
 	mca_charger_thermal_create_group(info->dev);
@@ -1588,6 +1862,8 @@ static int mca_charger_thermal_probe(struct platform_device *pdev)
 	if (ret)
 		schedule_delayed_work(&info->init_voter_work,
 				      msecs_to_jiffies(1000));
+	schedule_delayed_work(&info->rerun_limit_work,
+			      msecs_to_jiffies(THERMAL_RERUN_LIMIT_DELAY_MS));
 
 	info->tcd = devm_thermal_of_cooling_device_register(
 		info->dev, info->dev->of_node, "battery", info,
@@ -1610,11 +1886,24 @@ static void mca_charger_thermal_remove(struct platform_device *pdev)
 {
 	struct mca_thermal_info *info = platform_get_drvdata(pdev);
 
+	mca_charger_thermal_remove_group(&pdev->dev);
 	if (info) {
 		cancel_delayed_work_sync(&info->temp_cutoff_work);
+		cancel_delayed_work_sync(&info->strategy_fail_work);
+		cancel_delayed_work_sync(&info->rerun_limit_work);
 		cancel_delayed_work_sync(&info->init_voter_work);
 	}
-	mca_charger_thermal_remove_group(&pdev->dev);
+}
+
+static void mca_charger_thermal_shutdown(struct platform_device *pdev)
+{
+	struct mca_thermal_info *info = platform_get_drvdata(pdev);
+
+	if (info) {
+		cancel_delayed_work_sync(&info->temp_cutoff_work);
+		cancel_delayed_work_sync(&info->strategy_fail_work);
+		cancel_delayed_work_sync(&info->rerun_limit_work);
+	}
 }
 
 static const struct of_device_id match_table[] = {
@@ -1630,6 +1919,7 @@ static struct platform_driver mca_charger_thermal_driver = {
 	},
 	.probe = mca_charger_thermal_probe,
 	.remove = mca_charger_thermal_remove,
+	.shutdown = mca_charger_thermal_shutdown,
 };
 
 static int __init mca_charger_thermal_init(void)

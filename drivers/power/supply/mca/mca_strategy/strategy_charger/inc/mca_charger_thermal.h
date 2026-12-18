@@ -102,6 +102,9 @@ struct mca_thermal_ctrl_info {
 	int max_level;
 	int voter_ok;
 	int sic_chg_curr;
+	int sic_detect_curr;
+	bool thermal_fail_flag;
+	int high_temp_cnt;
 	int sic_init_fcc;
 	int chg_curr;
 	int limit_level;
@@ -121,11 +124,12 @@ struct mca_sic_data {
 	int sic_init_fcc;
 };
 
-#define POWER_MAX_LIST 4
+#define POWER_MAX_LIST 5
 struct mca_sic_data sic_init_list[POWER_MAX_LIST] = {
 	{ 33, 6600 },
 	{ 67, 12400 },
 	{ 90, 15600 },
+	{ 100, 18400 },
 	{ 120, 22000 },
 };
 
@@ -135,6 +139,8 @@ struct mca_thermal_info {
 	struct device *dev;
 	struct thermal_cooling_device *tcd;
 	struct delayed_work init_voter_work;
+	struct delayed_work strategy_fail_work;
+	struct delayed_work rerun_limit_work;
 	struct delayed_work temp_cutoff_work;
 	struct mutex temp_cutoff_lock;
 	int charge_temp_cutoff;

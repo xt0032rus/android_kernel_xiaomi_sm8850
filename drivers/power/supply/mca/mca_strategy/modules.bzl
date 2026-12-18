@@ -200,6 +200,7 @@ def register_modules(registry):
             "drivers/power/supply/mca/mca_common",
             "drivers/power/supply/mca/mca_common/mca_hwid",
             "drivers/power/supply/mca/mca_strategy/mca_strategy_class",
+            "drivers/power/supply/mca/mca_strategy/strategy_fg/mca_strategy_fg_class",
             "drivers/misc/hwid",
             "drivers/power/supply/mca/mca_common/mca_qcom_smem",
             "drivers/power/supply/mca/mca_platform/mca_platform_fg_ic_ops",
