@@ -28,7 +28,18 @@ enum mca_thermal_sysfs_attr_ele {
 	MCA_THERMAL_WIRELESS_CTRL_LIMIT,
 	MCA_THERMAL_WIRELESS_QUICK_CHG_CTRL_LIMIT,
 	MCA_THERMAL_WIRELESS_THERMAL_REMOVE,
+	MCA_THERMAL_CHARGE_TEMP_CUTOFF,
 };
+
+#define CHARGE_TEMP_CUTOFF_MIN_C 38
+#define CHARGE_TEMP_CUTOFF_MAX_C 45
+#define CHARGE_TEMP_CUTOFF_POLL_MS 2000
+#define CHARGE_TEMP_CUTOFF_MIN_MA 500
+#define CHARGE_TEMP_CUTOFF_MAX_MA 18400
+#define CHARGE_TEMP_CUTOFF_RELEASE_DC 15
+#define CHARGE_TEMP_CUTOFF_APPROACH_DC 5
+#define CHARGE_TEMP_CUTOFF_EMERG_LEVEL 14
+#define CHARGE_TEMP_CUTOFF_HARD_DC 470
 
 #define MAX_THERMAL_LEVEL 16
 enum mca_thermal_mode_ele {
@@ -124,6 +135,13 @@ struct mca_thermal_info {
 	struct device *dev;
 	struct thermal_cooling_device *tcd;
 	struct delayed_work init_voter_work;
+	struct delayed_work temp_cutoff_work;
+	struct mutex temp_cutoff_lock;
+	int charge_temp_cutoff;
+	int temp_cutoff_curr;
+	int temp_cutoff_prev_temp;
+	bool temp_cutoff_has_prev;
+	bool temp_cutoff_fallback;
 	int support_wireless;
 	int wireless_phone_level;
 	struct mca_thermal_data wired_thermal_data[MAX_THERMAL_LEVEL];
