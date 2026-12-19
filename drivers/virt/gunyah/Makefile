@@ -29,3 +29,7 @@ obj-$(CONFIG_GH_VCPU_MGR) += gh_vcpu_mgr.o
 
 # Myron SM8850 vendor ports
 obj-$(CONFIG_MYRON_VENDOR_PORTS) += gh_panic_notifier.o gh_irq_lend.o gh_ctrl.o
+
+# Myron vendor and recovery modules
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += gh_rm_booster.o
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += gunyah_trace.o

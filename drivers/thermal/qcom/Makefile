@@ -27,3 +27,6 @@ obj-$(CONFIG_MYRON_VENDOR_PORTS) += thermal_config.o
 obj-$(CONFIG_MYRON_VENDOR_PORTS) += qti_qmi_cdev.o qti_qmi_sensor_v2.o
 qti_qmi_cdev-y := qmi_cooling.o thermal_mitigation_device_service_v01.o
 qti_qmi_sensor_v2-y := qmi_sensors_v2.o thermal_sensor_service_v02.o
+
+# Myron vendor and recovery modules
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += lmh_stats.o

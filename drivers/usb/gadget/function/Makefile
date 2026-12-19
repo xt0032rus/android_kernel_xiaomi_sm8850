@@ -64,3 +64,6 @@ usb_f_ccid-y := f_ccid.o
 usb_f_cdev-y := f_cdev.o
 usb_f_gsi-y := f_gsi.o rndis.o
 usb_f_qdss-y := f_qdss.o u_qdss.o
+
+# Myron vendor and recovery modules
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += f_fs_ipc_log.o
