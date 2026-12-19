@@ -1772,6 +1772,114 @@ int qcom_iommu_get_mappings_configuration(struct iommu_domain *domain)
 }
 EXPORT_SYMBOL_GPL(qcom_iommu_get_mappings_configuration);
 
+
+/*
+ * The upstream S1 context is enabled when the domain is attached. There is
+ * no deferred-enable mode in this implementation.
+ */
+int qcom_iommu_enable_s1_translation(struct iommu_domain *domain)
+{
+	struct arm_smmu_domain *smmu_domain;
+	int ret = 0;
+
+	if (!domain || domain->ops != arm_smmu_ops.default_domain_ops)
+		return -EOPNOTSUPP;
+
+	smmu_domain = to_smmu_domain(domain);
+	mutex_lock(&smmu_domain->init_mutex);
+	if (!smmu_domain->smmu)
+		ret = -EPERM;
+	else if (smmu_domain->stage != ARM_SMMU_DOMAIN_S1 ||
+		 smmu_domain->myron_mapping_unsupported)
+		ret = -EOPNOTSUPP;
+	mutex_unlock(&smmu_domain->init_mutex);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_enable_s1_translation);
+
+struct myron_sid_switch {
+	enum sid_switch_direction dir;
+	bool validate;
+};
+
+static int myron_switch_device_sids(struct device *dev, void *data)
+{
+	struct myron_sid_switch *request = data;
+	struct iommu_domain *domain = iommu_get_domain_for_dev(dev);
+	struct arm_smmu_master_cfg *cfg;
+	struct iommu_fwspec *fwspec;
+	struct arm_smmu_device *smmu;
+	int i, idx, ret;
+
+	/* Check the domain before interpreting driver-private device data. */
+	if (!domain || domain->ops != arm_smmu_ops.default_domain_ops)
+		return -EOPNOTSUPP;
+	cfg = dev_iommu_priv_get(dev);
+	fwspec = dev_iommu_fwspec_get(dev);
+	if (!cfg || !fwspec || !fwspec->num_ids || !cfg->smmu)
+		return -EINVAL;
+	smmu = cfg->smmu;
+	if (!smmu->smrs)
+		return -EOPNOTSUPP;
+
+	mutex_lock(&smmu->stream_map_mutex);
+	for_each_cfg_sme(cfg, fwspec, i, idx) {
+		if (idx < 0 || idx >= smmu->num_mapping_groups ||
+		    smmu->smrs[idx].pinned ||
+		    (request->dir == SID_ACQUIRE &&
+		     (smmu->s2crs[idx].type != S2CR_TYPE_TRANS ||
+		      smmu->s2crs[idx].cbndx >= smmu->num_context_banks ||
+		      !smmu->cbs[smmu->s2crs[idx].cbndx].cfg))) {
+			mutex_unlock(&smmu->stream_map_mutex);
+			return -EINVAL;
+		}
+	}
+	mutex_unlock(&smmu->stream_map_mutex);
+	if (request->validate)
+		return 0;
+
+	ret = arm_smmu_rpm_get(smmu);
+	if (ret < 0)
+		return ret;
+	mutex_lock(&smmu->stream_map_mutex);
+	/* A virtualized SMR may require its context bank to be refreshed. */
+	if (request->dir == SID_ACQUIRE) {
+		idx = cfg_smendx(cfg, fwspec, 0);
+		arm_smmu_write_context_bank(smmu, smmu->s2crs[idx].cbndx);
+	}
+	for_each_cfg_sme(cfg, fwspec, i, idx) {
+		smmu->smrs[idx].valid = request->dir == SID_ACQUIRE;
+		arm_smmu_write_sme(smmu, idx);
+	}
+	wmb();
+	mutex_unlock(&smmu->stream_map_mutex);
+	arm_smmu_rpm_put(smmu);
+	return 0;
+}
+
+int qcom_iommu_sid_switch(struct device *dev, enum sid_switch_direction dir)
+{
+	struct myron_sid_switch request = { .dir = dir, .validate = true };
+	struct iommu_group *group;
+	int ret;
+
+	if (!dev || (dir != SID_ACQUIRE && dir != SID_RELEASE))
+		return -EINVAL;
+	group = iommu_group_get(dev);
+	if (!group)
+		return -ENODEV;
+
+	/* Reject unsupported group members before changing any stream entries. */
+	ret = iommu_group_for_each_dev(group, &request, myron_switch_device_sids);
+	if (!ret) {
+		request.validate = false;
+		ret = iommu_group_for_each_dev(group, &request, myron_switch_device_sids);
+	}
+	iommu_group_put(group);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_sid_switch);
+
 static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 {
 	int i;
