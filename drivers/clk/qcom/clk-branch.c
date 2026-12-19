@@ -11,6 +11,7 @@
 #include <linux/export.h>
 #include <linux/clk-provider.h>
 #include <linux/regmap.h>
+#include <linux/clk/qcom.h>
 
 #include "clk-branch.h"
 
@@ -172,7 +173,48 @@ const struct clk_ops clk_branch2_mem_ops = {
 };
 EXPORT_SYMBOL_GPL(clk_branch2_mem_ops);
 
+static int clk_branch2_set_flags(struct clk_hw *hw, unsigned long flags)
+{
+	struct clk_branch *br = to_clk_branch(hw);
+	u32 val = 0, mask;
+	int ret;
+
+	switch (flags) {
+	case CLKFLAG_PERIPH_OFF_SET:
+		val = mask = CBCR_FORCE_MEM_PERIPH_OFF;
+		break;
+	case CLKFLAG_PERIPH_OFF_CLEAR:
+		mask = CBCR_FORCE_MEM_PERIPH_OFF;
+		break;
+	case CLKFLAG_RETAIN_PERIPH:
+		val = mask = CBCR_FORCE_MEM_PERIPH_ON;
+		break;
+	case CLKFLAG_NORETAIN_PERIPH:
+		mask = CBCR_FORCE_MEM_PERIPH_ON;
+		break;
+	case CLKFLAG_RETAIN_MEM:
+		val = mask = CBCR_FORCE_MEM_CORE_ON;
+		break;
+	case CLKFLAG_NORETAIN_MEM:
+		mask = CBCR_FORCE_MEM_CORE_ON;
+		break;
+	default:
+		return -EINVAL;
+	}
+	ret = regmap_update_bits(br->clkr.regmap, br->halt_reg, mask, val);
+	mb();
+	udelay(1);
+	return ret;
+}
+
+static int clk_branch2_init_flags(struct clk_hw *hw)
+{
+	to_clk_branch(hw)->clkr.set_flags = clk_branch2_set_flags;
+	return 0;
+}
+
 const struct clk_ops clk_branch2_ops = {
+	.init = clk_branch2_init_flags,
 	.enable = clk_branch2_enable,
 	.disable = clk_branch2_disable,
 	.is_enabled = clk_is_enabled_regmap,
@@ -180,6 +222,7 @@ const struct clk_ops clk_branch2_ops = {
 EXPORT_SYMBOL_GPL(clk_branch2_ops);
 
 const struct clk_ops clk_branch2_aon_ops = {
+	.init = clk_branch2_init_flags,
 	.enable = clk_branch2_enable,
 	.is_enabled = clk_is_enabled_regmap,
 };
