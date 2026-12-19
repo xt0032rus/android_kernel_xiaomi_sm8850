@@ -310,6 +310,35 @@ static void qcom_smmu_set_actlr_dev(struct device *dev, struct arm_smmu_device *
 	arm_smmu_cb_write(smmu, cbndx, ARM_SMMU_CB_ACTLR, (unsigned long)match->data);
 }
 
+static void qcom_adreno_tlb_add_walk_page(void *cookie, void *virt)
+{
+	struct arm_smmu_domain *domain = cookie;
+	struct page *page = virt_to_page(virt);
+	unsigned long flags;
+
+	spin_lock_irqsave(&domain->iopt_free_lock, flags);
+	list_add(&page->lru, &domain->iopt_free_pages);
+	spin_unlock_irqrestore(&domain->iopt_free_lock, flags);
+}
+
+static void qcom_adreno_tlb_add_inv(void *cookie)
+{
+	/* KGSL flushes the domain after unmapping its private tables. */
+}
+
+static void qcom_adreno_tlb_sync(void *cookie)
+{
+	struct arm_smmu_domain *domain = cookie;
+
+	iommu_flush_iotlb_all(&domain->domain);
+}
+
+const struct qcom_iommu_flush_ops qcom_adreno_tlb_ops = {
+	.tlb_add_walk_page = qcom_adreno_tlb_add_walk_page,
+	.tlb_add_inv = qcom_adreno_tlb_add_inv,
+	.tlb_sync = qcom_adreno_tlb_sync,
+};
+
 static int qcom_adreno_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 		struct io_pgtable_cfg *pgtbl_cfg, struct device *dev)
 {
@@ -347,6 +376,7 @@ static int qcom_adreno_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 
 	priv = dev_get_drvdata(dev);
 	priv->cookie = smmu_domain;
+	priv->pgtbl_info.iommu_tlb_ops = &qcom_adreno_tlb_ops;
 	priv->get_ttbr1_cfg = qcom_adreno_smmu_get_ttbr1_cfg;
 	priv->set_ttbr0_cfg = qcom_adreno_smmu_set_ttbr0_cfg;
 	priv->get_fault_info = qcom_adreno_smmu_get_fault_info;

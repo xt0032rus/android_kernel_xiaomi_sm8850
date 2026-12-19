@@ -158,6 +158,8 @@ struct socinfo_params {
 	u32 nmodem_supported;
 	u32 feature_code;
 	u32 pcode;
+	u32 npartnamemap_offset;
+	u32 nnum_partname_mapping;
 	u32 oem_variant;
 	u32 num_func_clusters;
 	u32 boot_cluster;
@@ -850,6 +852,79 @@ int socinfo_get_subpart_info(enum subset_part_type part, u32 *part_info,
 }
 EXPORT_SYMBOL_GPL(socinfo_get_subpart_info);
 
+/* Version 0.16 part-name records supplied by the bootloader in SMEM. */
+struct myron_soc_part_record {
+	__le32 type;
+	__le32 chip_id;
+	__le32 vulkan_id;
+	char name[32];
+};
+
+static struct myron_soc_part_record myron_gpu_part;
+static bool myron_gpu_part_valid;
+
+static void myron_socinfo_read_gpu_part(struct socinfo *info, size_t size)
+{
+	size_t offset, count, i;
+
+	if (size < offsetofend(struct socinfo, nnum_partname_mapping) ||
+	    le32_to_cpu(info->fmt) < SOCINFO_VERSION(0, 16))
+		return;
+
+	offset = le32_to_cpu(info->npartnamemap_offset);
+	count = le32_to_cpu(info->nnum_partname_mapping);
+	if (!offset || offset > size || count > (size - offset) / sizeof(myron_gpu_part))
+		return;
+
+	for (i = 0; i < count; i++) {
+		struct myron_soc_part_record *part = (void *)((u8 *)info + offset +
+							i * sizeof(*part));
+		if (le32_to_cpu(part->type) != SOCINFO_PART_GPU)
+			continue;
+		memcpy(&myron_gpu_part, part, sizeof(*part));
+		myron_gpu_part.name[sizeof(myron_gpu_part.name) - 1] = '\0';
+		myron_gpu_part_valid = true;
+		break;
+	}
+}
+
+static int myron_socinfo_get_code(bool pcode)
+{
+	struct socinfo *info;
+	size_t size;
+
+	info = qcom_smem_get(QCOM_SMEM_HOST_ANY, SMEM_HW_SW_BUILD_ID, &size);
+	if (IS_ERR(info) || size < offsetofend(struct socinfo, pcode) ||
+	    le32_to_cpu(info->fmt) < SOCINFO_VERSION(0, 16))
+		return -EINVAL;
+	return le32_to_cpu(pcode ? info->pcode : info->feature_code);
+}
+
+int socinfo_get_feature_code(void) { return myron_socinfo_get_code(false); }
+EXPORT_SYMBOL_GPL(socinfo_get_feature_code);
+int socinfo_get_pcode(void) { return myron_socinfo_get_code(true); }
+EXPORT_SYMBOL_GPL(socinfo_get_pcode);
+
+char *socinfo_get_partinfo_part_name(unsigned int id)
+{
+	return id == SOCINFO_PART_GPU && myron_gpu_part_valid ? myron_gpu_part.name : NULL;
+}
+EXPORT_SYMBOL_GPL(socinfo_get_partinfo_part_name);
+
+u32 socinfo_get_partinfo_chip_id(unsigned int id)
+{
+	return id == SOCINFO_PART_GPU && myron_gpu_part_valid ?
+		le32_to_cpu(myron_gpu_part.chip_id) : 0;
+}
+EXPORT_SYMBOL_GPL(socinfo_get_partinfo_chip_id);
+
+u32 socinfo_get_partinfo_vulkan_id(unsigned int id)
+{
+	return id == SOCINFO_PART_GPU && myron_gpu_part_valid ?
+		le32_to_cpu(myron_gpu_part.vulkan_id) : 0;
+}
+EXPORT_SYMBOL_GPL(socinfo_get_partinfo_vulkan_id);
+
 static int qcom_socinfo_probe(struct platform_device *pdev)
 {
 	struct qcom_socinfo *qs;
@@ -862,6 +937,8 @@ static int qcom_socinfo_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Couldn't find socinfo\n");
 		return PTR_ERR(info);
 	}
+
+	myron_socinfo_read_gpu_part(info, item_size);
 
 	qs = devm_kzalloc(&pdev->dev, sizeof(*qs), GFP_KERNEL);
 	if (!qs)
