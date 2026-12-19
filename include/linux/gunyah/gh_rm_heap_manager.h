@@ -5,6 +5,7 @@
 
 #ifndef __GH_RM_HEAP_MANAGER_H
 #define __GH_RM_HEAP_MANAGER_H
+#include <linux/types.h>
 
 #if IS_ENABLED(CONFIG_GH_RM_HEAP_MANAGER)
 

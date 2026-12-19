@@ -225,3 +225,6 @@ static inline int qcom_scm_remap_error(int err)
 #define QCOM_SCM_DCVS_UPDATE_CA_V2		0x0d
 
 #define QCOM_SCM_IO_RESET 0x03
+
+#define QCOM_SCM_SVC_DDR 0x27
+#define QCOM_SCM_SVC_DDR_CFG_PHYS_DDR_PROTECTION 0x02

@@ -101,6 +101,9 @@ enum qcom_scm_ice_cipher {
 	QCOM_SCM_ICE_CIPHER_AES_256_CBC = 4,
 };
 
+/* Gunyah resource manager VMID used by the vendor heap protocol. */
+#define QCOM_SCM_VMID_GH_RM 0xFF
+
 #define QCOM_SCM_PERM_READ       0x4
 #define QCOM_SCM_PERM_WRITE      0x2
 #define QCOM_SCM_PERM_EXEC       0x1

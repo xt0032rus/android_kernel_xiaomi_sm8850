@@ -87,3 +87,9 @@ config GH_RM_DRV
 config GH_ARM64_DRV
 	tristate "Qualcomm vendor Gunyah ARM64 support"
 	depends on ARM64 && GH_RM_DRV
+
+config GH_RM_HEAP_MANAGER
+	tristate "Gunyah RM heap manager"
+	depends on GH_RM_DRV && MEM_PROT
+	help
+	  Supply protected memory to the Gunyah resource manager.

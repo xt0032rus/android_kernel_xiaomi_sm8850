@@ -22,3 +22,5 @@ obj-$(CONFIG_GH_RM_DRV) += gh_rm_drv.o
 gh_rm_drv-y := gh_rm_core.o gh_rm_iface.o gh_devices.o
 obj-$(CONFIG_GH_ARM64_DRV) += gh_arm_drv.o
 gh_arm_drv-y := myron_arm_gh_arm.o myron_arm_irq.o myron_arm_reset.o
+
+obj-$(CONFIG_GH_RM_HEAP_MANAGER) += gh_rm_heap_manager.o
