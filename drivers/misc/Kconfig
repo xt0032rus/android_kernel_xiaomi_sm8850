@@ -690,3 +690,5 @@ source "drivers/misc/rp1/Kconfig"
 endmenu
 
 source "drivers/misc/hwid/Kconfig"
+
+source "drivers/misc/miev/Kconfig"

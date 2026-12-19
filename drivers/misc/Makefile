@@ -80,3 +80,5 @@ obj-$(CONFIG_PKVM_SMC_FILTER)	+= pkvm-smc/
 obj-$(CONFIG_PKVM_IOMMU_TEMPLATE)  += pkvm-iommu-temp/
 
 obj-$(CONFIG_MI_HARDWARE_ID) += hwid/
+
+obj-$(CONFIG_MIEV) += miev/
