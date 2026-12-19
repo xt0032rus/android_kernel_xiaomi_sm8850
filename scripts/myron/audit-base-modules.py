@@ -10,6 +10,7 @@ import json
 import re
 from pathlib import Path
 import subprocess
+from module_inventory import built_modules
 
 
 def module_name(path):
@@ -42,13 +43,12 @@ def main():
                 (args.kernel_out / 'modules.builtin').read_text().splitlines()}
     candidates = collections.defaultdict(list)
     rejected = 0
-    for root in [args.kernel_out, *args.external]:
-        for path in sorted(root.rglob('*.ko')):
-            magic = modinfo(path, 'vermagic')
-            if not magic or magic.split()[0] != release:
-                rejected += 1
-                continue
-            candidates[module_name(path)].append(str(path.resolve()))
+    for path in built_modules(args.kernel_out, args.external):
+        magic = modinfo(path, 'vermagic')
+        if not magic or magic.split()[0] != release:
+            rejected += 1
+            continue
+        candidates[module_name(path)].append(str(path))
 
     report = {'kernel_release': release, 'scope': 'name and release matching only',
               'rejected_modules': rejected, 'partitions': {}}

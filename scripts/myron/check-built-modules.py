@@ -8,6 +8,8 @@ import collections
 import json
 from pathlib import Path
 import subprocess
+import graphlib
+from module_inventory import built_modules
 
 
 def normalize(name):
@@ -28,8 +30,7 @@ def main():
     release = (args.kernel_out / 'include/config/kernel.release').read_text().strip()
     builtins = {normalize(Path(line).name) for line in
                 (args.kernel_out / 'modules.builtin').read_text().splitlines()}
-    files = sorted({p.resolve() for root in [args.kernel_out, *args.external]
-                    for p in root.rglob('*.ko')})
+    files = built_modules(args.kernel_out, args.external)
     names = collections.defaultdict(list)
     versions = collections.Counter()
     dependencies = {}
@@ -47,14 +48,24 @@ def main():
                for path, deps in dependencies.items()}
     missing = {path: deps for path, deps in missing.items() if deps}
     duplicates = {name: paths for name, paths in names.items() if len(paths) > 1}
+    graph = {name: set() for name in names}
+    for path, deps in dependencies.items():
+        name = normalize(Path(path).name)
+        graph[name].update(dep for dep in deps if dep in names)
+    try:
+        tuple(graphlib.TopologicalSorter(graph).static_order())
+        cycle = []
+    except graphlib.CycleError as exc:
+        cycle = list(exc.args[1])
     report = {'scope': 'release and declared dependency names only',
               'kernel_release': release, 'versions': dict(versions),
               'release_mismatches': mismatches, 'missing_dependencies': missing,
-              'duplicate_names': duplicates}
+              'duplicate_names': duplicates, 'dependency_cycle': cycle}
     args.output.write_text(json.dumps(report, indent=2) + '\n')
     print(f'{len(files)} modules, {len(mismatches)} release mismatches, '
-          f'{len(missing)} missing dependency lists, {len(duplicates)} duplicate names')
-    return int(bool(not files or mismatches or missing or duplicates))
+          f'{len(missing)} missing dependency lists, {len(duplicates)} duplicate names, '
+          f'{len(cycle)} names in a dependency cycle')
+    return int(bool(not files or mismatches or missing or duplicates or cycle))
 
 
 if __name__ == '__main__':
