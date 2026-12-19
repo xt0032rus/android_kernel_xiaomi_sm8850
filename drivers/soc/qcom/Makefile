@@ -58,3 +58,4 @@ wcd_usbss_i2c-y := wcd-usbss-regmap.o wcd-usbss-tables.o wcd-usbss-utils.o wcd93
 obj-$(CONFIG_QCOM_FSA4480_I2C) += fsa4480_i2c.o
 fsa4480_i2c-y := fsa4480-i2c.o
 obj-$(CONFIG_QCOM_CPUCP) += qcom_cpucp.o
+obj-$(CONFIG_QCOM_PANEL_EVENT_NOTIFIER) += panel_event_notifier.o

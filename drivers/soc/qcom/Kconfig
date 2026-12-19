@@ -380,3 +380,8 @@ config QCOM_FSA4480_I2C
 config QCOM_CPUCP
 	tristate "Qualcomm CPUCP mailbox"
 	depends on MAILBOX
+
+config QCOM_PANEL_EVENT_NOTIFIER
+	tristate "Qualcomm panel event notifier"
+	depends on DRM
+	select SRCU
