@@ -312,3 +312,7 @@ config MARVELL_PEM_PMU
 	  on Marvell platform.
 
 endmenu
+
+config ARM_SMMU_PMU
+	tristate "Arm SMMU performance monitor"
+	depends on ARM_SMMU && PERF_EVENTS
