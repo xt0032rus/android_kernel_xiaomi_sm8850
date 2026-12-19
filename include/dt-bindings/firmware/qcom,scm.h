@@ -36,4 +36,6 @@
 #define QCOM_SCM_VMID_TVM		0x2D
 #define QCOM_SCM_VMID_OEMVM		0x31
 
+#define QCOM_SCM_VMID_SOCCP		0x3C
+
 #endif
