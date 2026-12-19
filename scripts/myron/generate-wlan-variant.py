@@ -48,6 +48,8 @@ objects = [obj for obj in objects if obj not in removed_objects]
 replacement = name + "-y := " + (" " + chr(92) + "\n\t").join(objects)
 template = template[:match.start()] + replacement + template[match.end():]
 marker = "\nquiet_cmd_canoe_features"
+# The target kernel has CONFIG_SMP=y, inherited by the DDK build.
+added.update(("cmn/qdf/linux/src/qdf_cpuhp.c", "cmn/qdf/src/qdf_cpuhp.c"))
 extra = "".join("\n" + name + "-y += " + src[:-2] + ".o" for src in sorted(added))
 assert marker in template
 template = template.replace(marker, extra + "\n" + marker, 1)
