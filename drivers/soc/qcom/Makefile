@@ -77,3 +77,5 @@ minidump-$(CONFIG_QCOM_MINIDUMP_SMEM) += minidump_smem.o
 
 # Vendor diagnostic drivers include internal kernel headers.
 ccflags-y += -I$(srctree)
+
+obj-$(CONFIG_QCOM_CPU_VENDOR_HOOKS) += qcom_cpu_vendor_hooks.o
