@@ -39,3 +39,5 @@ obj-$(CONFIG_PKVM_PVIOMMU) += pkvm-pviommu.o
 
 # Qualcomm GPU page tables and secure page allocator
 obj-$(CONFIG_IOMMU_IO_PGTABLE_LPAE) += qcom-io-pgtable-arm.o qcom-io-pgtable-alloc.o
+
+obj-$(CONFIG_QCOM_LAZY_MAPPING) += msm_dma_iommu_mapping.o
