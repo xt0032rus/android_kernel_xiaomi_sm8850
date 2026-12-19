@@ -400,3 +400,7 @@ config PKVM_PVIOMMU_SELFTEST
 	  Basic test for PKVM_PVIOMMU
 
 endif # IOMMU_SUPPORT
+
+config QCOM_LAZY_MAPPING
+	tristate "Qualcomm reference counted IOMMU mappings"
+	depends on IOMMU_API && DMA_SHARED_BUFFER
