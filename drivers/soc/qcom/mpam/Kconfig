@@ -6,3 +6,10 @@ config QTI_MPAM
 	help
 	  Provide the Qualcomm MPAM SCMI interface and DSP bandwidth
 	  requests over the mpam-glink-apps-dsp RPMsg channel.
+
+config QTI_MPAM_MSC
+	tristate "Qualcomm MPAM MSC registry"
+	depends on QTI_MPAM && OF
+	help
+	  Register MPAM memory system controllers and dispatch operations
+	  to their drivers.
