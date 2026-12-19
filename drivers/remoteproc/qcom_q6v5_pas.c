@@ -9,6 +9,7 @@
 
 #include <linux/clk.h>
 #include <linux/delay.h>
+#include <linux/dma-mapping.h>
 #include <linux/firmware.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
@@ -46,6 +47,7 @@ struct qcom_pas_data {
 	unsigned int minidump_id;
 	bool auto_boot;
 	bool decrypt_shutdown;
+	bool dma_phys_below_32b;
 	bool named_supplies;
 
 	char **proxy_pd_names;
@@ -96,6 +98,7 @@ struct qcom_pas {
 	int crash_reason_smem;
 	unsigned int smem_host_id;
 	bool decrypt_shutdown;
+	bool dma_phys_below_32b;
 	const char *info_name;
 
 	const struct firmware *firmware;
@@ -119,6 +122,7 @@ struct qcom_pas {
 	int region_assign_count;
 	bool region_assign_shared;
 	int region_assign_vmid;
+	int region_assigned_count;
 	u64 region_assign_owners[MAX_ASSIGN_COUNT];
 
 	struct qcom_rproc_glink glink_subdev;
@@ -130,6 +134,14 @@ struct qcom_pas {
 	struct qcom_scm_pas_metadata pas_metadata;
 	struct qcom_scm_pas_metadata dtb_pas_metadata;
 };
+
+static int qcom_pas_assign_memory_region(struct qcom_pas *pas);
+static void qcom_pas_unassign_memory_region(struct qcom_pas *pas);
+
+static void qcom_pas_release_reserved_mem(void *data)
+{
+	of_reserved_mem_device_release(data);
+}
 
 static void qcom_pas_segment_dump(struct rproc *rproc,
 				  struct rproc_dump_segment *segment,
@@ -249,9 +261,13 @@ static int qcom_pas_load(struct rproc *rproc, const struct firmware *fw)
 			return ret;
 		}
 
-		ret = qcom_mdt_pas_init(pas->dev, pas->dtb_firmware, pas->dtb_firmware_name,
-					pas->dtb_pas_id, pas->dtb_mem_phys,
-					&pas->dtb_pas_metadata);
+		if (pas->dma_phys_below_32b)
+			ret = qcom_mdt_pas_init_32bit(pas->dev, pas->dtb_firmware,
+				pas->dtb_firmware_name, pas->dtb_pas_id, pas->dtb_mem_phys,
+				&pas->dtb_pas_metadata);
+		else
+			ret = qcom_mdt_pas_init(pas->dev, pas->dtb_firmware, pas->dtb_firmware_name,
+				pas->dtb_pas_id, pas->dtb_mem_phys, &pas->dtb_pas_metadata);
 		if (ret)
 			goto release_dtb_firmware;
 
@@ -364,6 +380,12 @@ static int qcom_pas_start(struct rproc *rproc)
 	if (ret)
 		return ret;
 
+	if (pas->dma_phys_below_32b) {
+		ret = qcom_pas_assign_memory_region(pas);
+		if (ret)
+			goto disable_irqs;
+	}
+
 	ret = qcom_pas_pds_enable(pas, pas->proxy_pds, pas->proxy_pd_count);
 	if (ret < 0)
 		goto disable_irqs;
@@ -401,8 +423,12 @@ static int qcom_pas_start(struct rproc *rproc)
 		}
 	}
 
-	ret = qcom_mdt_pas_init(pas->dev, pas->firmware, rproc->firmware, pas->pas_id,
-				pas->mem_phys, &pas->pas_metadata);
+	if (pas->dma_phys_below_32b)
+		ret = qcom_mdt_pas_init_32bit(pas->dev, pas->firmware, rproc->firmware,
+			pas->pas_id, pas->mem_phys, &pas->pas_metadata);
+	else
+		ret = qcom_mdt_pas_init(pas->dev, pas->firmware, rproc->firmware, pas->pas_id,
+			pas->mem_phys, &pas->pas_metadata);
 	if (ret)
 		goto disable_px_supply;
 
@@ -455,6 +481,8 @@ disable_xo_clk:
 disable_proxy_pds:
 	qcom_pas_pds_disable(pas, pas->proxy_pds, pas->proxy_pd_count);
 disable_irqs:
+	if (pas->dma_phys_below_32b)
+		qcom_pas_unassign_memory_region(pas);
 	qcom_q6v5_unprepare(&pas->q6v5);
 
 	/* firmware is used to pass reference from qcom_pas_start(), drop it now */
@@ -499,6 +527,9 @@ static int qcom_pas_stop(struct rproc *rproc)
 		if (ret)
 			dev_err(pas->dev, "failed to shutdown dtb: %d\n", ret);
 	}
+
+	if (pas->dma_phys_below_32b)
+		qcom_pas_unassign_memory_region(pas);
 
 	handover = qcom_q6v5_unprepare(&pas->q6v5);
 	if (handover)
@@ -747,6 +778,7 @@ static int qcom_pas_assign_memory_region(struct qcom_pas *pas)
 			dev_err(pas->dev, "assign memory %d failed\n", offset);
 			return ret;
 		}
+		pas->region_assigned_count++;
 	}
 
 	return 0;
@@ -761,7 +793,7 @@ static void qcom_pas_unassign_memory_region(struct qcom_pas *pas)
 	if (!pas->region_assign_idx || pas->region_assign_shared)
 		return;
 
-	for (offset = 0; offset < pas->region_assign_count; ++offset) {
+	for (offset = 0; offset < pas->region_assigned_count; ++offset) {
 		perm.vmid = QCOM_SCM_VMID_HLOS;
 		perm.perm = QCOM_SCM_PERM_RW;
 
@@ -772,6 +804,7 @@ static void qcom_pas_unassign_memory_region(struct qcom_pas *pas)
 		if (ret < 0)
 			dev_err(pas->dev, "unassign memory %d failed\n", offset);
 	}
+	pas->region_assigned_count = 0;
 }
 
 static int qcom_pas_probe(struct platform_device *pdev)
@@ -827,6 +860,7 @@ static int qcom_pas_probe(struct platform_device *pdev)
 	pas->info_name = desc->sysmon_name;
 	pas->smem_host_id = desc->smem_host_id;
 	pas->decrypt_shutdown = desc->decrypt_shutdown;
+	pas->dma_phys_below_32b = desc->dma_phys_below_32b;
 	pas->region_assign_idx = desc->region_assign_idx;
 	pas->region_assign_count = min_t(int, MAX_ASSIGN_COUNT, desc->region_assign_count);
 	pas->region_assign_vmid = desc->region_assign_vmid;
@@ -841,13 +875,31 @@ static int qcom_pas_probe(struct platform_device *pdev)
 	if (ret)
 		goto free_rproc;
 
+	if (pas->dma_phys_below_32b) {
+		ret = of_reserved_mem_device_init_by_idx(pas->dev, pas->dev->of_node,
+						pas->dtb_pas_id ? 2 : 1);
+		if (ret)
+			goto free_rproc;
+		ret = devm_add_action_or_reset(pas->dev,
+				qcom_pas_release_reserved_mem, pas->dev);
+		if (ret)
+			goto free_rproc;
+		ret = dma_set_mask_and_coherent(pas->dev, DMA_BIT_MASK(32));
+		if (ret)
+			goto free_rproc;
+	}
+
 	ret = qcom_pas_alloc_memory_region(pas);
 	if (ret)
 		goto free_rproc;
 
-	ret = qcom_pas_assign_memory_region(pas);
-	if (ret)
-		goto free_rproc;
+	if (!pas->dma_phys_below_32b) {
+		ret = qcom_pas_assign_memory_region(pas);
+		if (ret) {
+			qcom_pas_unassign_memory_region(pas);
+			goto free_rproc;
+		}
+	}
 
 	ret = qcom_pas_init_clock(pas);
 	if (ret)
@@ -1555,6 +1607,26 @@ static const struct qcom_pas_data sm8750_mpss_resource = {
 	.region_assign_vmid = QCOM_SCM_VMID_MSS_MSA,
 };
 
+static const struct qcom_pas_data canoe_mpss_resource = {
+	.crash_reason_smem = 421,
+	.firmware_name = "modem.mdt",
+	.dtb_firmware_name = "modem_dtb.mdt",
+	.pas_id = 4,
+	.dtb_pas_id = 0x26,
+	.minidump_id = 3,
+	.decrypt_shutdown = true,
+	.named_supplies = true,
+	.dma_phys_below_32b = true,
+	.load_state = "modem",
+	.ssr_name = "mpss",
+	.sysmon_name = "modem",
+	.ssctl_id = 0x12,
+	.smem_host_id = 1,
+	.region_assign_idx = 3,
+	.region_assign_count = 2,
+	.region_assign_vmid = QCOM_SCM_VMID_MSS_MSA,
+};
+
 static const struct qcom_pas_data canoe_adsp_resource = {
 	.crash_reason_smem = 423,
 	.firmware_name = "adsp.mdt",
@@ -1588,6 +1660,7 @@ static const struct qcom_pas_data canoe_cdsp_resource = {
 };
 
 static const struct of_device_id qcom_pas_of_match[] = {
+	{ .compatible = "qcom,canoe-modem-pas", .data = &canoe_mpss_resource },
 	{ .compatible = "qcom,canoe-adsp-pas", .data = &canoe_adsp_resource },
 	{ .compatible = "qcom,canoe-cdsp-pas", .data = &canoe_cdsp_resource },
 	{ .compatible = "qcom,milos-adsp-pas", .data = &sm8550_adsp_resource},

@@ -238,9 +238,9 @@ EXPORT_SYMBOL_GPL(qcom_mdt_read_metadata);
  *
  * Returns 0 on success, negative errno otherwise.
  */
-int qcom_mdt_pas_init(struct device *dev, const struct firmware *fw,
-		      const char *fw_name, int pas_id, phys_addr_t mem_phys,
-		      struct qcom_scm_pas_metadata *ctx)
+static int __qcom_mdt_pas_init(struct device *dev, const struct firmware *fw,
+			       const char *fw_name, int pas_id, phys_addr_t mem_phys,
+			       struct qcom_scm_pas_metadata *ctx, bool dma_32bit)
 {
 	const struct elf32_phdr *phdrs;
 	const struct elf32_phdr *phdr;
@@ -282,7 +282,8 @@ int qcom_mdt_pas_init(struct device *dev, const struct firmware *fw,
 		goto out;
 	}
 
-	ret = qcom_scm_pas_init_image(pas_id, metadata, metadata_len, ctx);
+	ret = qcom_scm_pas_init_image_with_dev(pas_id, metadata, metadata_len, ctx,
+					       dma_32bit ? dev : NULL);
 	kfree(metadata);
 	if (ret) {
 		/* Invalid firmware metadata */
@@ -302,7 +303,21 @@ int qcom_mdt_pas_init(struct device *dev, const struct firmware *fw,
 out:
 	return ret;
 }
+int qcom_mdt_pas_init(struct device *dev, const struct firmware *fw,
+		      const char *fw_name, int pas_id, phys_addr_t mem_phys,
+		      struct qcom_scm_pas_metadata *ctx)
+{
+	return __qcom_mdt_pas_init(dev, fw, fw_name, pas_id, mem_phys, ctx, false);
+}
 EXPORT_SYMBOL_GPL(qcom_mdt_pas_init);
+
+int qcom_mdt_pas_init_32bit(struct device *dev, const struct firmware *fw,
+			    const char *fw_name, int pas_id, phys_addr_t mem_phys,
+			    struct qcom_scm_pas_metadata *ctx)
+{
+	return __qcom_mdt_pas_init(dev, fw, fw_name, pas_id, mem_phys, ctx, true);
+}
+EXPORT_SYMBOL_GPL(qcom_mdt_pas_init_32bit);
 
 static bool qcom_mdt_bins_are_split(const struct firmware *fw)
 {

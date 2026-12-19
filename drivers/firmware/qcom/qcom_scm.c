@@ -576,8 +576,9 @@ static void qcom_scm_set_download_mode(u32 dload_mode)
  * track the metadata allocation, this needs to be released by invoking
  * qcom_scm_pas_metadata_release() by the caller.
  */
-int qcom_scm_pas_init_image(u32 peripheral, const void *metadata, size_t size,
-			    struct qcom_scm_pas_metadata *ctx)
+int qcom_scm_pas_init_image_with_dev(u32 peripheral, const void *metadata,
+				     size_t size, struct qcom_scm_pas_metadata *ctx,
+				     struct device *dma_dev)
 {
 	dma_addr_t mdata_phys;
 	void *mdata_buf;
@@ -603,7 +604,10 @@ int qcom_scm_pas_init_image(u32 peripheral, const void *metadata, size_t size,
 	 * If we pass a buffer that is already part of an SHM Bridge to this
 	 * call, it will fail.
 	 */
-	mdata_buf = dma_alloc_coherent(__scm->dev, size, &mdata_phys,
+	if (!dma_dev)
+		dma_dev = __scm->dev;
+
+	mdata_buf = dma_alloc_coherent(dma_dev, size, &mdata_phys,
 				       GFP_KERNEL);
 	if (!mdata_buf)
 		return -ENOMEM;
@@ -628,14 +632,22 @@ disable_clk:
 
 out:
 	if (ret < 0 || !ctx) {
-		dma_free_coherent(__scm->dev, size, mdata_buf, mdata_phys);
+		dma_free_coherent(dma_dev, size, mdata_buf, mdata_phys);
 	} else if (ctx) {
+		ctx->dma_dev = get_device(dma_dev);
 		ctx->ptr = mdata_buf;
 		ctx->phys = mdata_phys;
 		ctx->size = size;
 	}
 
 	return ret ? : res.result[0];
+}
+EXPORT_SYMBOL_GPL(qcom_scm_pas_init_image_with_dev);
+
+int qcom_scm_pas_init_image(u32 peripheral, const void *metadata, size_t size,
+			    struct qcom_scm_pas_metadata *ctx)
+{
+	return qcom_scm_pas_init_image_with_dev(peripheral, metadata, size, ctx, NULL);
 }
 EXPORT_SYMBOL_GPL(qcom_scm_pas_init_image);
 
@@ -648,7 +660,9 @@ void qcom_scm_pas_metadata_release(struct qcom_scm_pas_metadata *ctx)
 	if (!ctx->ptr)
 		return;
 
-	dma_free_coherent(__scm->dev, ctx->size, ctx->ptr, ctx->phys);
+	dma_free_coherent(ctx->dma_dev, ctx->size, ctx->ptr, ctx->phys);
+	put_device(ctx->dma_dev);
+	ctx->dma_dev = NULL;
 
 	ctx->ptr = NULL;
 	ctx->phys = 0;
