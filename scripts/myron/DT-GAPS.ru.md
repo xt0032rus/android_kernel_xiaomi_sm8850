@@ -1,13 +1,13 @@
 # Оставшиеся совпадения с DT
 
-Список получен из восьми вариантов merged DTB. Совпадение совместимой строки
+Список получен из восьми вариантов merged DTB. После переноса msm_memshare и
+GLINK, включения CoreSight funnel и replicator остаётся проверить оборудование. Совпадение совместимой строки
 с включённым узлом даёт кандидата для проверки. Для решения о включении
 нужно уточнить вариант платы, зависимости и порядок загрузки.
 
 | Модуль | Следующая проверка |
 |---|---|
 | cpucp_fast | Ранний запуск. SCMI-клиент перенесён, вызов sched_walt_oscillate требует переноса WALT и проверки планировщика. |
-| msm_memshare | Проверить vendor GLINK и протокол передачи буферов, SCM assign и освобождение при SSR. |
 | cdsprm | Проверить RPMsg и интерфейсы голосов DCVS перед переносом. |
 | msm_geni_serial | Сопоставить UART DT и vendor API с upstream GENI, включая DMA и управление питанием. |
 | mitee_dlkm, gh_tlmm_vm_mem_access | Проверить интерфейсы виртуальных машин и доступ к памяти через Gunyah. |
@@ -15,7 +15,7 @@
 | cpu_mpam, mpam_msc_slc, mpam_msc, mpam, platform_mpam, slc_mpam | Проверить цепочку MPAM, зависимости контроллеров и поддержку прошивки. |
 | slc_perfmon, qcom_cache_allocation | Проверить интерфейсы мониторинга и выделения кеша, связи с LLCC. |
 | qcom_va_minidump | Проверить резервирование CMA, время жизни отображений и panic notifier. |
-| coresight_funnel, coresight_replicator, coresight_tpdm | Сопоставить topology и vendor bindings с драйверами CoreSight 6.18. |
+| coresight_tpdm | Статический vendor TPDM использует CSR. Проверить интерфейс перед переносом. |
 | msm_show_resume_irq | Проверить доступ к GIC и хуки suspend без копирования внутренней структуры GIC. |
 | pmic_glink_debug, spmi_pmic_arb_debug | Проверить необходимость отладочных интерфейсов в штатной ROM. |
 | eud | Проверить конфигурацию платы и роль USB debug. |
