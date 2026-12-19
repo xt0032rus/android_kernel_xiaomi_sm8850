@@ -19,6 +19,8 @@
 #include <linux/version.h>
 
 #include "si_core.h"
+#include <linux/firmware/qcom/qcom_scm.h>
+#include <linux/firmware/qcom/qcom_tzmem.h>
 #include "si_core_adci.h"
 #include "si_core_doorbell.h"
 
@@ -465,7 +467,26 @@ void __put_object_id(unsigned int object_id)
 
 #define OUT_BUFFER_SIZE SZ_32K
 
+static struct qcom_tzmem_pool *msg_pool;
+
 static DEFINE_IDA(si_object_invoke_ctxs_ida);
+
+static int si_shm_alloc(struct qcom_tzmem_pool *pool, size_t size,
+			struct qtee_shm *shm)
+{
+	shm->vaddr = qcom_tzmem_alloc(pool, size, GFP_KERNEL);
+	if (!shm->vaddr)
+		return -ENOMEM;
+	shm->paddr = qcom_tzmem_to_phys(shm->vaddr);
+	shm->size = size;
+	return 0;
+}
+
+static void si_shm_free(struct qtee_shm *shm)
+{
+	memzero_explicit(shm->vaddr, shm->size);
+	qcom_tzmem_free(shm->vaddr);
+}
 
 static int shmem_alloc(struct si_object_invoke_ctx *oic, struct si_arg u[])
 {
@@ -506,12 +527,12 @@ static int shmem_alloc(struct si_object_invoke_ctx *oic, struct si_arg u[])
 	oic->out.paddr = oic->shm.paddr + oic->shm.in_size;
 #else
 	/* Get inbound buffer. */
-	if (qtee_shmbridge_allocate_shm(size, &oic->in_shm))
+	if (si_shm_alloc(msg_pool, size, &oic->in_shm))
 		return -ENOMEM;
 
 	/* Get outbound buffer. */
-	if (qtee_shmbridge_allocate_shm(OUT_BUFFER_SIZE, &oic->out_shm)) {
-		qtee_shmbridge_free_shm(&oic->in_shm);
+	if (si_shm_alloc(msg_pool, OUT_BUFFER_SIZE, &oic->out_shm)) {
+		si_shm_free(&oic->in_shm);
 
 		return -ENOMEM;
 	}
@@ -564,8 +585,8 @@ static void si_object_invoke_ctx_uninit(struct si_object_invoke_ctx *oic)
 #if IS_ENABLED(CONFIG_QCOM_SI_CORE_MEM_FFA)
 	qtee_ffa_shm_free(oic->shm);
 #else
-	qtee_shmbridge_free_shm(&oic->in_shm);
-	qtee_shmbridge_free_shm(&oic->out_shm);
+	si_shm_free(&oic->in_shm);
+	si_shm_free(&oic->out_shm);
 #endif
 }
 
@@ -1285,7 +1306,19 @@ static struct kobject *si_core_kobj;
 
 static int si_core_probe(struct platform_device *pdev)
 {
+	const struct qcom_tzmem_pool_config pool_config = {
+		.policy = QCOM_TZMEM_POLICY_ON_DEMAND,
+		.max_size = SZ_32M,
+	};
 	int ret;
+
+	if (!qcom_scm_is_available())
+		return -EPROBE_DEFER;
+	if (!qcom_tzmem_shm_bridge_enabled())
+		return dev_err_probe(&pdev->dev, -EOPNOTSUPP, "QTEE SHM bridge unavailable\n");
+	msg_pool = devm_qcom_tzmem_pool_new(&pdev->dev, &pool_config);
+	if (IS_ERR(msg_pool))
+		return PTR_ERR(msg_pool);
 
 	ret = init_si_core_wq();
 	if (ret)

@@ -692,3 +692,8 @@ endmenu
 source "drivers/misc/hwid/Kconfig"
 
 source "drivers/misc/miev/Kconfig"
+
+config QSEECOM_PROXY
+	tristate "Qualcomm QSEE command proxy"
+	help
+	  Forward QSEE operations to a registered provider.

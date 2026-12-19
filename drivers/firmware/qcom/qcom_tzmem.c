@@ -79,6 +79,7 @@ bool qcom_tzmem_shm_bridge_enabled(void)
 {
 	return READ_ONCE(qcom_tzmem_using_shm_bridge);
 }
+EXPORT_SYMBOL_GPL(qcom_tzmem_shm_bridge_enabled);
 
 /* List of machines that are known to not support SHM bridge correctly. */
 static const char *const qcom_tzmem_blacklist[] = {
