@@ -245,3 +245,7 @@ config PHY_QCOM_SGMII_ETH
 	help
 	  Enable this to support the internal SerDes/SGMII PHY on various
 	  Qualcomm chipsets.
+
+config PHY_QCOM_UFS_QRBTC_SDM845
+	tristate "Qualcomm UFS QRBTC SDM845 PHY"
+	depends on PHY_QCOM_UFS

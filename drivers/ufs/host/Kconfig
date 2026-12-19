@@ -156,3 +156,7 @@ config SCSI_UFS_ROCKCHIP
 
 	  Select this if you have UFS controller on Rockchip chipset.
 	  If unsure, say N.
+
+config SCSI_UFS_CRYPTO_QTI
+	tristate "Qualcomm UFS crypto operations"
+	depends on SCSI_UFS_QCOM && SCSI_UFS_CRYPTO

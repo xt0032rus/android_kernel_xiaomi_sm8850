@@ -133,6 +133,11 @@ struct msm_gpio_wakeirq_map {
 	unsigned int wakeirq;
 };
 
+struct pinctrl_qup {
+	u32 mode;
+	u32 offset;
+};
+
 /**
  * struct msm_pinctrl_soc_data - Qualcomm pin controller driver configuration
  * @pins:	    An array describing all pins the pin controller affects.

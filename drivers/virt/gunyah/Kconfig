@@ -93,3 +93,7 @@ config GH_RM_HEAP_MANAGER
 	depends on GH_RM_DRV && MEM_PROT
 	help
 	  Supply protected memory to the Gunyah resource manager.
+
+config GH_VCPU_MGR
+	tristate "Gunyah VCPU manager"
+	depends on GUNYAH && GH_RM_DRV && ANDROID_VENDOR_HOOKS

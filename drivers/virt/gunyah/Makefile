@@ -24,3 +24,5 @@ obj-$(CONFIG_GH_ARM64_DRV) += gh_arm_drv.o
 gh_arm_drv-y := myron_arm_gh_arm.o myron_arm_irq.o myron_arm_reset.o
 
 obj-$(CONFIG_GH_RM_HEAP_MANAGER) += gh_rm_heap_manager.o
+
+obj-$(CONFIG_GH_VCPU_MGR) += gh_vcpu_mgr.o

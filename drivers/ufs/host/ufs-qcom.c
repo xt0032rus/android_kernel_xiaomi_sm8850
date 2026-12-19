@@ -32,6 +32,7 @@
 #include <ufs/unipro.h>
 #include "ufshcd-pltfrm.h"
 #include "ufs-qcom.h"
+#include "ufshcd-crypto-qti.h"
 
 /* Retain the failing probe step in the boot log for the Canoe screen test. */
 static bool trace_canoe_probe;
@@ -211,7 +212,10 @@ static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 	if (err)
 		return err;
 
-	profile->ll_ops = ufs_qcom_crypto_ops;
+	if (IS_REACHABLE(CONFIG_SCSI_UFS_CRYPTO_QTI))
+		profile->ll_ops = ufshcd_qti_crypto_ops;
+	else
+		profile->ll_ops = ufs_qcom_crypto_ops;
 	profile->max_dun_bytes_supported = 8;
 	profile->key_types_supported = qcom_ice_get_supported_key_type(ice);
 	profile->dev = dev;
