@@ -2731,3 +2731,7 @@ endif # HWMON
 config SENSORS_QTI_BTL
 	tristate "QTI battery temperature logging"
 	depends on HWMON && SPMI
+
+config SENSORS_QTI_AMOLED_ECM
+	tristate "Qualcomm Technologies, Inc. AMOLED Current Monitor"
+	depends on SPMI

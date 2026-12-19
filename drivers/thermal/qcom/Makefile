@@ -16,3 +16,4 @@ obj-$(CONFIG_QCOM_CPU_HOTPLUG_MYRON) += cpu_hotplug.o
 obj-$(CONFIG_QCOM_THERMAL_PAUSE_MYRON) += thermal_pause.o
 obj-$(CONFIG_QTI_CPUFREQ_CDEV) += qti_cpufreq_cdev.o
 obj-$(CONFIG_QTI_DEVFREQ_CDEV) += qti_devfreq_cdev.o
+obj-$(CONFIG_QTI_USERSPACE_CDEV) += qti_userspace_cdev.o

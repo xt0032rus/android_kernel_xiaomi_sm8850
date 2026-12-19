@@ -2573,3 +2573,9 @@ config MFD_MAX7360
 
 endmenu
 endif
+
+config MFD_I2C_PMIC
+	tristate "QTI I2C PMIC support"
+	depends on I2C && OF
+	select IRQ_DOMAIN
+	select REGMAP_I2C

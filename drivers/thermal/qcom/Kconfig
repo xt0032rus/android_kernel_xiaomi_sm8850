@@ -76,3 +76,7 @@ config QTI_CPUFREQ_CDEV
 config QTI_DEVFREQ_CDEV
 	tristate "QTI devfreq cooling device"
 	depends on PM_DEVFREQ && THERMAL && PM_OPP
+
+config QTI_USERSPACE_CDEV
+	tristate "QTI Userspace cooling device"
+	depends on THERMAL_OF

@@ -119,3 +119,7 @@ CFLAGS_qcom_cache_allocation.o += -I$(src)
 obj-$(CONFIG_QCOM_CPUSS_SLEEP_STATS) += qcom_cpuss_sleep_stats.o
 obj-$(CONFIG_QCOM_CPUSS_SLEEP_STATS_V4) += qcom_cpuss_sleep_stats_v4.o
 obj-$(CONFIG_QCOM_CPUSS_TELEMETRY) += cpuss_telemetry.o
+obj-$(CONFIG_MSM_BOOT_STATS) += boot_stats.o
+obj-$(CONFIG_QCOM_DCC_V2) += dcc_v2.o
+obj-$(CONFIG_QTI_BATTERY_GLINK_DEBUG) += qti_battery_debug.o
+obj-$(CONFIG_QCOM_SYSMON_SUBSYSTEM_STATS) += sysmon_subsystem_stats.o
