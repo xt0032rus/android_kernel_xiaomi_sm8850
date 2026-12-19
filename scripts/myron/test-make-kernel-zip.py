@@ -17,12 +17,15 @@ class PackagingTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         images = {}
-        for part in ('boot', 'vendor_boot', 'vendor_dlkm', 'system_dlkm'):
+        parts = ('boot', 'vendor_boot', 'vendor_dlkm', 'system_dlkm', 'vbmeta', 'vbmeta_system')
+        for part in parts:
             data = bytearray(4096)
             if part == 'boot':
                 data[:8] = b'ANDROID!'
             elif part == 'vendor_boot':
                 data[:8] = b'VNDRBOOT'
+            elif part.startswith('vbmeta'):
+                data[:4] = b'AVB0'
             else:
                 data[1080:1082] = b'\x53\xef'
             path = self.root / (part + '.img')
@@ -30,8 +33,7 @@ class PackagingTest(unittest.TestCase):
             images[part] = {'path': path.name, 'partition_size': len(data),
                             'sha256': hashlib.sha256(data).hexdigest()}
         self.manifest = {'device': 'myron', 'kernel_release': '6.18.32-test',
-                         'images': images, 'base_sha256': {
-            'boot': 'a' * 64, 'vendor_boot': 'b' * 64}}
+                         'images': images, 'base_sha256': {part: 'a' * 64 for part in parts}}
 
     def run_tool(self):
         manifest = self.root / 'manifest.json'
@@ -48,6 +50,7 @@ class PackagingTest(unittest.TestCase):
             for part, image in self.manifest['images'].items():
                 data = archive.read(f'kernel/{part}.img')
                 self.assertEqual(hashlib.sha256(data).hexdigest(), image['sha256'])
+                self.assertIn(f'kernel/{part}.base-sha256', archive.namelist())
 
     def test_rejects_bad_hash(self):
         self.manifest['images']['boot']['sha256'] = '0' * 64
@@ -56,6 +59,14 @@ class PackagingTest(unittest.TestCase):
 
     def test_rejects_missing_base_hashes(self):
         del self.manifest['base_sha256']
+        self.assertNotEqual(self.run_tool().returncode, 0)
+
+    def test_rejects_missing_avb_metadata(self):
+        del self.manifest['images']['vbmeta']
+        self.assertNotEqual(self.run_tool().returncode, 0)
+
+    def test_rejects_missing_base_metadata_hash(self):
+        del self.manifest['base_sha256']['vbmeta_system']
         self.assertNotEqual(self.run_tool().returncode, 0)
 
     def test_rejects_wrong_device(self):

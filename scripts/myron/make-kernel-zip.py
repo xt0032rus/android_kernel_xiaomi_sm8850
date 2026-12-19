@@ -13,7 +13,7 @@ from pathlib import Path
 import tempfile
 import zipfile
 
-PARTS = ('boot', 'vendor_boot', 'vendor_dlkm', 'system_dlkm')
+PARTS = ('system_dlkm', 'vendor_dlkm', 'vendor_boot', 'boot', 'vbmeta_system', 'vbmeta')
 
 
 def sha256(stream):
@@ -30,6 +30,8 @@ def validate_format(path, part):
         valid = header.startswith(b'ANDROID!')
     elif part == 'vendor_boot':
         valid = header.startswith(b'VNDRBOOT')
+    elif part in ('vbmeta', 'vbmeta_system'):
+        valid = header.startswith(b'AVB0')
     else:
         valid = (header[1080:1082] == b'\x53\xef' or
                  header[1024:1028] == b'\xe2\xe1\xf5\xe0')
@@ -48,14 +50,14 @@ def main():
     if not manifest.get('kernel_release', '').startswith('6.18.'):
         parser.error('manifest must identify a 6.18 kernel release')
     base_hashes = manifest.get('base_sha256', {})
-    if set(base_hashes) != {'boot', 'vendor_boot'} or any(
+    if set(base_hashes) != set(PARTS) or any(
             not isinstance(value, str) or len(value) != 64 or
             any(c not in '0123456789abcdef' for c in value)
             for value in base_hashes.values()):
-        parser.error('base_sha256 must contain boot and vendor_boot SHA-256 hashes')
+        parser.error('base_sha256 must contain SHA-256 hashes for all six partitions')
     images = manifest.get('images', {})
     if set(images) != set(PARTS):
-        parser.error('manifest must contain exactly the four kernel partitions')
+        parser.error('manifest must contain the four kernel partitions and both vbmeta images')
     if args.output.exists():
         parser.error('output already exists')
 
