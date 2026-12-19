@@ -86,3 +86,5 @@ obj-$(CONFIG_QCOM_CPU_PHYS_LOG_MAP) += cpu_phys_log_map.o
 
 obj-$(CONFIG_GIC_INTERRUPT_ROUTING) += gic_intr_routing.o
 obj-$(CONFIG_QCOM_LLCC_HEURISTICS) += llcc_heuristics.o
+obj-$(CONFIG_QCOM_MEMSHARE) += memshare/
+obj-$(CONFIG_QCOM_RAMDUMP) += qcom_ramdump.o

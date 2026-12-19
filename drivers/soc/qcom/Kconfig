@@ -444,3 +444,15 @@ config QCOM_LLCC_HEURISTICS
 	depends on QCOM_SCMI_CLIENT && QCOM_LLCC
 	help
 	  Configure LLCC SCID heuristics through Qualcomm SCMI.
+
+config QCOM_MEMSHARE
+	tristate "Qualcomm shared heap QMI service"
+	depends on QCOM_QMI_HELPERS && RPMSG_QCOM_GLINK && QCOM_SCM
+	depends on QCOM_RPROC_COMMON && QCOM_RAMDUMP
+	help
+	  Provide the shared heap QMI service for remote processors.
+
+config QCOM_RAMDUMP
+	bool "Qualcomm ramdump support"
+	help
+	  Provide Qualcomm ELF ramdump collection interfaces.
