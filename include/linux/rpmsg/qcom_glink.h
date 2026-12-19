@@ -4,8 +4,25 @@
 #define _LINUX_RPMSG_QCOM_GLINK_H
 
 #include <linux/device.h>
+#include <linux/dma-mapping.h>
+#include <linux/err.h>
 
 struct qcom_glink_smem;
+struct qcom_glink_mem_entry;
+
+#if IS_REACHABLE(CONFIG_RPMSG_QCOM_GLINK)
+/* Coherent DMA memory remains owned by the registering driver. */
+struct qcom_glink_mem_entry *
+qcom_glink_mem_entry_add(void *va, dma_addr_t dma, size_t len);
+void qcom_glink_mem_entry_remove(struct qcom_glink_mem_entry *entry);
+#else
+static inline struct qcom_glink_mem_entry *
+qcom_glink_mem_entry_add(void *va, dma_addr_t dma, size_t len)
+{
+	return ERR_PTR(-ENODEV);
+}
+static inline void qcom_glink_mem_entry_remove(struct qcom_glink_mem_entry *entry) {}
+#endif
 
 #if IS_ENABLED(CONFIG_RPMSG_QCOM_GLINK)
 void qcom_glink_ssr_notify(const char *ssr_name);
