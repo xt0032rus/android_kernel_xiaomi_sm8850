@@ -1826,3 +1826,19 @@ config REGULATOR_QCOM_LABIBB
 	  for LCD display panel.
 
 endif
+
+config REGULATOR_QTI_OCP_NOTIFIER
+	tristate "Qualcomm regulator overcurrent notifier"
+	depends on REGULATOR && OF
+
+config REGULATOR_PROXY_CONSUMER
+	tristate "Qualcomm regulator proxy consumers"
+	depends on OF
+
+config REGULATOR_DEBUG_CONTROL
+	tristate "Qualcomm regulator debug control"
+	depends on DEBUG_FS
+
+config REGULATOR_QTI_FIXED_VOLTAGE
+	tristate "Qualcomm fixed voltage regulators"
+	depends on OF && REGULATOR_PROXY_CONSUMER && REGULATOR_DEBUG_CONTROL
