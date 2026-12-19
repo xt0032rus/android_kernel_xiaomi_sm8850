@@ -389,3 +389,7 @@ config QCOM_PANEL_EVENT_NOTIFIER
 config QTI_PMIC_PON_LOG
 	tristate "Qualcomm PMIC PON log parser"
 	depends on OF && NVMEM
+
+config QCOM_SDEI
+	tristate "Qualcomm SDEI watchdog events"
+	depends on ARM_SDE_INTERFACE

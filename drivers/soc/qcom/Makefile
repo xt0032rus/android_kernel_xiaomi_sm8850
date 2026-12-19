@@ -61,3 +61,5 @@ obj-$(CONFIG_QCOM_CPUCP) += qcom_cpucp.o
 obj-$(CONFIG_QCOM_PANEL_EVENT_NOTIFIER) += panel_event_notifier.o
 
 obj-$(CONFIG_QTI_PMIC_PON_LOG) += pmic-pon-log.o
+
+obj-$(CONFIG_QCOM_SDEI) += qcom_sdei.o
