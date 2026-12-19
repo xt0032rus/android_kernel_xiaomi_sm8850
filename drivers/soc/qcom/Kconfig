@@ -360,3 +360,9 @@ config QCOM_SECURE_BUFFER
 	depends on QCOM_SCM && ARCH_QCOM
 
 source "drivers/soc/qcom/mem_buf/Kconfig"
+
+config MEM_PROT
+	tristate "Qualcomm DDR memory protection"
+	depends on ARCH_QCOM && QCOM_SCM
+	help
+	  Manage dynamically protected DDR pools for Qualcomm clients.

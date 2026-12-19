@@ -50,3 +50,5 @@ CFLAGS_crm-v2.o += -I$(src)
 obj-$(CONFIG_QCOM_SECURE_BUFFER) += secure_buffer.o
 
 obj-y += mem_buf/
+
+obj-$(CONFIG_MEM_PROT) += mem-prot.o

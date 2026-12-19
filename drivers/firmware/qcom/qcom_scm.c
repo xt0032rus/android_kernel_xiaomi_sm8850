@@ -34,6 +34,7 @@
 #include <linux/types.h>
 
 #include "qcom_scm.h"
+#include "lcp-ppddr-internal.h"
 #include "qcom_tzmem.h"
 
 static u32 download_mode;
@@ -3047,3 +3048,80 @@ int qcom_scm_io_reset(void)
 	return qcom_scm_call_atomic(__scm->dev, &desc, NULL);
 }
 EXPORT_SYMBOL_GPL(qcom_scm_io_reset);
+
+
+/* Firmware ABI for configuring physical DDR protection regions. */
+int qcom_scm_cfg_pddr_protected_region(struct ppddr_region *region)
+{
+	struct qcom_scm_res res;
+	struct phys_protected_ddr_region *data;
+	enum cfg_phys_ddr_protection_cmd cmd;
+	phys_addr_t phys;
+	u32 *resp;
+	int ret, tries;
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_DDR,
+		.cmd = QCOM_SCM_SVC_DDR_CFG_PHYS_DDR_PROTECTION,
+		.arginfo = QCOM_SCM_ARGS(6, QCOM_SCM_VAL, QCOM_SCM_RW,
+					 QCOM_SCM_VAL, QCOM_SCM_RW,
+						 QCOM_SCM_VAL, QCOM_SCM_VAL),
+		.args[0] = 1,
+		.args[2] = sizeof(*data),
+		.args[4] = sizeof(*resp),
+		.owner = ARM_SMCCC_OWNER_SIP,
+	};
+
+	if (!region || !__scm)
+		return -EINVAL;
+	if (!IS_ENABLED(CONFIG_QCOM_TZMEM_MODE_SHMBRIDGE))
+		return -EOPNOTSUPP;
+	cmd = region->lcp_mem_type;
+	if (cmd <= CFG_PHYS_DDR_PROTECTION_CMD_GET_CMD_RESULT_FOR_REGIONS ||
+	    cmd >= CFG_PHYS_DDR_PROTECTION_CMD_MAX)
+		return -EINVAL;
+
+	/* Keep each firmware buffer on a separate cache line. */
+	void *ptr __free(qcom_tzmem) = qcom_tzmem_alloc(__scm->mempool,
+						      ALIGN(sizeof(*data), 64) + sizeof(*resp),
+						      GFP_KERNEL);
+	if (!ptr)
+		return -ENOMEM;
+	memset(ptr, 0, ALIGN(sizeof(*data), 64) + sizeof(*resp));
+	data = ptr;
+	resp = ptr + ALIGN(sizeof(*data), 64);
+	phys = qcom_tzmem_to_phys(ptr);
+	data->ppddr_data_region = region->data_region;
+	data->ppddr_init_data_region = region->data_region;
+	desc.args[1] = phys;
+	desc.args[3] = phys + ALIGN(sizeof(*data), 64);
+	desc.args[5] = cmd;
+
+	for (tries = 0; tries < 1000; tries++) {
+		ret = qcom_scm_call(__scm->dev, &desc, &res);
+		if (ret)
+			return ret;
+		if (res.result[0])
+			return -EIO;
+		if (READ_ONCE(*resp) != CFG_PHYS_DDR_PROTECTION_RSP_CMD_PROCESSING)
+			break;
+		desc.args[5] = CFG_PHYS_DDR_PROTECTION_CMD_GET_CMD_RESULT_FOR_REGIONS;
+		usleep_range(1000, 2000);
+	}
+	if (tries == 1000)
+		return -ETIMEDOUT;
+	switch (*resp) {
+	case CFG_PHYS_DDR_PROTECTION_RSP_CMD_COMPLETE:
+		return 0;
+	case CFG_PHYS_DDR_PROTECTION_RSP_ERR_HW_IS_BUSY:
+		return -EBUSY;
+	case CFG_PHYS_DDR_PROTECTION_RSP_ERR_REGION_NOT_PROTECTABLE:
+	case CFG_PHYS_DDR_PROTECTION_RSP_ERR_NO_CFG_ALLOWED:
+	case CFG_PHYS_DDR_PROTECTION_RSP_ERR_REGION_ALREADY_IN_USE:
+		return -EINVAL;
+	case CFG_PHYS_DDR_PROTECTION_RSP_ERR_PARTIAL_ENABLE_NOT_SUPPORTED:
+		return -EOPNOTSUPP;
+	default:
+		return -EIO;
+	}
+}
+EXPORT_SYMBOL_GPL(qcom_scm_cfg_pddr_protected_region);
