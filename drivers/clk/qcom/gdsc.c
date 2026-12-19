@@ -12,6 +12,7 @@
 #include <linux/ktime.h>
 #include <linux/pm_domain.h>
 #include <linux/regmap.h>
+#include <linux/interconnect.h>
 #include <linux/regulator/consumer.h>
 #include <linux/reset-controller.h>
 #include <linux/slab.h>
@@ -147,6 +148,15 @@ static int gdsc_toggle_logic(struct gdsc *sc, enum gdsc_status status,
 			return ret;
 	}
 
+	if (status == GDSC_ON && sc->path) {
+		ret = icc_set_bw(sc->path, 0, 1);
+		if (ret) {
+			if (sc->rsupply)
+				regulator_disable(sc->rsupply);
+			return ret;
+		}
+	}
+
 	ret = gdsc_update_collapse_bit(sc, status == GDSC_OFF);
 
 	/* If disabling votable gdscs, don't poll on status */
@@ -176,6 +186,12 @@ static int gdsc_toggle_logic(struct gdsc *sc, enum gdsc_status status,
 
 	ret = gdsc_poll_status(sc, status);
 	WARN(ret, "%s status stuck at 'o%s'", sc->pd.name, status ? "ff" : "n");
+
+	if (!ret && status == GDSC_OFF && sc->path) {
+		ret = icc_set_bw(sc->path, 0, 0);
+		if (ret)
+			return ret;
+	}
 
 	if (!ret && status == GDSC_OFF && sc->rsupply) {
 		ret = regulator_disable(sc->rsupply);
@@ -321,6 +337,12 @@ static int gdsc_disable(struct generic_pm_domain *domain)
 
 	if (sc->pwrsts == PWRSTS_ON)
 		return gdsc_assert_reset(sc);
+
+	if (sc->flags & SKIP_DIS) {
+		if (sc->rsupply)
+			return regulator_disable(sc->rsupply);
+		return 0;
+	}
 
 	/* Turn off HW trigger mode if supported */
 	if (sc->flags & HW_CTRL) {
@@ -588,6 +610,14 @@ int gdsc_register(struct gdsc_desc *desc,
 		}
 	}
 
+	for (i = 0; i < num; i++) {
+		if (!scs[i] || !scs[i]->path_name)
+			continue;
+		scs[i]->path = devm_of_icc_get(dev, scs[i]->path_name);
+		if (IS_ERR(scs[i]->path))
+			return PTR_ERR(scs[i]->path);
+	}
+
 	data->num_domains = num;
 	for (i = 0; i < num; i++) {
 		if (!scs[i])
@@ -665,3 +695,39 @@ int gdsc_gx_do_nothing_enable(struct generic_pm_domain *domain)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(gdsc_gx_do_nothing_enable);
+
+void gdsc_pm_restore(struct gdsc *sc)
+{
+	u32 mask, val;
+	int ret;
+
+	if (!sc || !sc->regmap)
+		return;
+
+	mask = HW_CONTROL_MASK  | EN_REST_WAIT_MASK |
+	       EN_FEW_WAIT_MASK | CLK_DIS_WAIT_MASK;
+
+	val = sc->en_rest_wait_val << EN_REST_WAIT_SHIFT |
+	      sc->en_few_wait_val << EN_FEW_WAIT_SHIFT |
+	      sc->clk_dis_wait_val << CLK_DIS_WAIT_SHIFT;
+
+	if (sc->hw_ctrl_mode)
+		val |= HW_CONTROL_MASK;
+
+	if (sc->rsupply) {
+		ret = regulator_enable(sc->rsupply);
+		if (ret < 0) {
+			pr_err("%s: Failed to enable rsupply\n", sc->pd.name);
+			return;
+		}
+	}
+
+	regmap_update_bits(sc->regmap, sc->gdscr, mask, val);
+
+	if (sc->rsupply) {
+		ret = regulator_disable(sc->rsupply);
+		if (ret < 0)
+			pr_err("%s: Failed to disable rsupply\n", sc->pd.name);
+	}
+}
+EXPORT_SYMBOL_GPL(gdsc_pm_restore);

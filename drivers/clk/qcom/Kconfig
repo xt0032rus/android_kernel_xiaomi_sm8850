@@ -1582,3 +1582,62 @@ config SM_VIDEOCC_8450
 	  Say Y if you want to support video devices and functionality such as
 	  video encode/decode.
 endif
+
+config SM_EVACC_CANOE
+	tristate "CANOE EVA Clock Controller"
+	depends on SM_GCC_CANOE
+	help
+	  Support for the EVA clock controller on Qualcomm Technologies, Inc
+	  CANOE devices.
+	  Say Y if you want to support EVA devices to get better
+	  visual analysis.
+
+
+config SM_DISPCC_CANOE
+	tristate "CANOE Display Clock Controller"
+	depends on SM_GCC_CANOE
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  Canoe devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+
+config SM_GPUCC_CANOE
+	tristate "CANOE Graphics Clock Controller"
+	depends on SM_GCC_CANOE
+	help
+	  Support for the graphics clock controller on Qualcomm Technologies, Inc
+	  Canoe devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
+
+config SM_CAMCC_CANOE
+	tristate "CANOE Camera Clock Controller"
+	depends on SM_GCC_CANOE
+	help
+	  Support for the camera clock controller on Qualcomm Technologies, Inc
+	  Canoe devices.
+	  Say Y if you want to support camera devices and functionality such as
+	  capturing pictures.
+
+
+config SM_CAMBISTMCLKCC_CANOE
+	tristate "CANOE CAMBISTMCLK Clock Controller"
+	depends on SM_GCC_CANOE
+	help
+	  Support for the CAMBISTMCLK clock controller on Qualcomm Technologies,
+	  Inc Canoe devices.
+	  Say Y if you want to support camera devices for a better low-latency
+	  clock.
+
+
+config SM_VIDEOCC_CANOE
+	tristate "CANOE Video Clock Controller"
+	depends on SM_GCC_CANOE
+	help
+	  Support for the video clock controller on Qualcomm Technologies, Inc
+	  Canoe devices.
+	  Say Y if you want to support video devices and functionality such as
+	  video encode/decode.

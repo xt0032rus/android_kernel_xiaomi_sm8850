@@ -193,3 +193,10 @@ obj-$(CONFIG_QCOM_HFPLL) += hfpll.o
 obj-$(CONFIG_KRAITCC) += krait-cc.o
 
 clk-qcom-y += vdd-class.o
+
+obj-$(CONFIG_SM_CAMCC_CANOE) += camcc-canoe.o
+obj-$(CONFIG_SM_GPUCC_CANOE) += gpucc-canoe.o
+obj-$(CONFIG_SM_DISPCC_CANOE) += dispcc-canoe.o
+obj-$(CONFIG_SM_VIDEOCC_CANOE) += videocc-canoe.o
+obj-$(CONFIG_SM_EVACC_CANOE) += evacc-canoe.o
+obj-$(CONFIG_SM_CAMBISTMCLKCC_CANOE) += cambistmclkcc-canoe.o

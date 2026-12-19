@@ -12,6 +12,9 @@
 #include <linux/clk-provider.h>
 #include <linux/interconnect-clk.h>
 #include <linux/pm_runtime.h>
+#include <linux/pm_clock.h>
+#include <linux/interconnect.h>
+#include <linux/clk.h>
 #include <linux/reset-controller.h>
 #include <linux/of.h>
 
@@ -327,6 +330,7 @@ int qcom_cc_really_probe(struct device *dev,
 			 const struct qcom_cc_desc *desc, struct regmap *regmap)
 {
 	int i, ret;
+	bool regulators_ready = false, proxy_voted = false;
 	struct qcom_reset_controller *reset;
 	struct qcom_cc *cc;
 	struct gdsc_desc *scd;
@@ -352,6 +356,16 @@ int qcom_cc_really_probe(struct device *dev,
 		if (ret)
 			return ret;
 	}
+
+	ret = clk_regulator_init(dev, desc);
+	if (ret)
+		goto put_rpm;
+
+	regulators_ready = true;
+	ret = clk_vdd_proxy_vote(dev, desc);
+	if (ret)
+		goto put_rpm;
+	proxy_voted = true;
 
 	if (desc->driver_data) {
 		ret = qcom_cc_clk_pll_configure(desc->driver_data, regmap);
@@ -435,6 +449,12 @@ int qcom_cc_really_probe(struct device *dev,
 	ret = qcom_cc_icc_register(dev, desc);
 
 put_rpm:
+	if (ret) {
+		if (proxy_voted)
+			clk_vdd_proxy_unvote(dev, desc);
+		if (regulators_ready)
+			clk_regulator_deinit(desc);
+	}
 	if (desc->use_rpm)
 		pm_runtime_put(dev);
 
@@ -642,3 +662,135 @@ int qcom_clk_set_flags(struct clk *clk, unsigned long flags)
 	return rclk->set_flags(hw, flags);
 }
 EXPORT_SYMBOL_GPL(qcom_clk_set_flags);
+
+void qcom_cc_sync_state(struct device *dev, const struct qcom_cc_desc *desc)
+{
+	dev_info(dev, "sync_state\n");
+	clk_sync_state(dev);
+
+	clk_vdd_proxy_unvote(dev, desc);
+}
+EXPORT_SYMBOL(qcom_cc_sync_state);
+
+
+int qcom_cc_runtime_init(struct platform_device *pdev,
+			 struct qcom_cc_desc *desc)
+{
+	struct device *dev = &pdev->dev;
+	struct clk *clk;
+	int ret;
+
+	clk = clk_get_optional(dev, "iface");
+	if (IS_ERR(clk)) {
+		if (PTR_ERR(clk) != -EPROBE_DEFER)
+			dev_err(dev, "unable to get iface clock\n");
+		return PTR_ERR(clk);
+	}
+	clk_put(clk);
+
+	ret = clk_regulator_init(dev, desc);
+	if (ret)
+		return ret;
+
+	desc->path = of_icc_get(dev, NULL);
+	if (IS_ERR(desc->path)) {
+		if (PTR_ERR(desc->path) != -EPROBE_DEFER)
+			dev_err(dev, "error getting path\n");
+		ret = PTR_ERR(desc->path);
+		goto deinit_clk_regulator;
+	}
+
+	platform_set_drvdata(pdev, desc);
+	ret = devm_pm_runtime_enable(dev);
+	if (ret)
+		goto disable_icc;
+
+	ret = pm_clk_create(dev);
+	if (ret)
+		goto disable_icc;
+
+	ret = pm_clk_add(dev, "iface");
+	if (ret < 0) {
+		dev_err(dev, "failed to acquire iface clock\n");
+		goto destroy_pm_clk;
+	}
+
+	return 0;
+
+destroy_pm_clk:
+	pm_clk_destroy(dev);
+disable_icc:
+	icc_put(desc->path);
+deinit_clk_regulator:
+	clk_regulator_deinit(desc);
+
+	return ret;
+}
+EXPORT_SYMBOL(qcom_cc_runtime_init);
+
+int qcom_cc_runtime_resume(struct device *dev)
+{
+	struct qcom_cc_desc *desc = dev_get_drvdata(dev);
+	struct clk_vdd_class_data vdd_data = {0};
+	int ret;
+	int i;
+
+	for (i = 0; i < desc->num_clk_regulators; i++) {
+		vdd_data.vdd_class = desc->clk_regulators[i];
+		if (!vdd_data.vdd_class)
+			continue;
+
+		ret = clk_vote_vdd_level(&vdd_data, 1);
+		if (ret) {
+			dev_warn(dev, "%s: failed to vote voltage\n", __func__);
+			return ret;
+		}
+	}
+
+	if (desc->path) {
+		ret = icc_set_bw(desc->path, 0, 1);
+		if (ret) {
+			dev_warn(dev, "%s: failed to vote bw\n", __func__);
+			return ret;
+		}
+	}
+
+	ret = pm_clk_resume(dev);
+	if (ret)
+		dev_warn(dev, "%s: failed to enable clocks\n", __func__);
+
+	return ret;
+}
+EXPORT_SYMBOL(qcom_cc_runtime_resume);
+
+int qcom_cc_runtime_suspend(struct device *dev)
+{
+	struct qcom_cc_desc *desc = dev_get_drvdata(dev);
+	struct clk_vdd_class_data vdd_data = {0};
+	int ret;
+	int i;
+
+	ret = pm_clk_suspend(dev);
+	if (ret)
+		dev_warn(dev, "%s: failed to disable clocks\n", __func__);
+
+	if (desc->path) {
+		ret = icc_set_bw(desc->path, 0, 0);
+		if (ret)
+			dev_warn(dev, "%s: failed to unvote bw\n", __func__);
+	}
+
+	for (i = 0; i < desc->num_clk_regulators; i++) {
+		vdd_data.vdd_class = desc->clk_regulators[i];
+		if (!vdd_data.vdd_class)
+			continue;
+
+		ret = clk_unvote_vdd_level(&vdd_data, 1);
+		if (ret)
+			dev_warn(dev, "%s: failed to unvote voltage\n",
+				 __func__);
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL(qcom_cc_runtime_suspend);
