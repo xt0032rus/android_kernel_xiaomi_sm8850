@@ -528,3 +528,15 @@ config QCOM_BOOTTIME_MYRON
 	help
 	  Record initcall timing and boot events for the Myron ROM.
 	  The vendor record layout requires device validation.
+
+config QCOM_WDT_CORE_MYRON
+	tristate "Qualcomm Myron watchdog core"
+	depends on ARCH_QCOM && OF && PM_SLEEP
+	help
+	  Experimental watchdog core for the Myron platform.
+
+config QCOM_SOC_WDT_MYRON
+	tristate "Qualcomm Myron SoC watchdog"
+	depends on QCOM_WDT_CORE_MYRON
+	help
+	  Register the Myron watchdog hardware with the watchdog core.

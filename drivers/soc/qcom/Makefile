@@ -105,3 +105,6 @@ obj-$(CONFIG_QCOM_DCVS_FP) += dcvs/
 obj-$(CONFIG_QCOM_DCVS) += dcvs/
 
 obj-$(CONFIG_QCOM_BOOTTIME_MYRON) += boottime.o
+
+obj-$(CONFIG_QCOM_WDT_CORE_MYRON) += qcom_wdt_core.o
+obj-$(CONFIG_QCOM_SOC_WDT_MYRON) += qcom_soc_wdt.o
