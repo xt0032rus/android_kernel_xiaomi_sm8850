@@ -58,3 +58,9 @@ usb_f_tcm-y			:= f_tcm.o
 obj-$(CONFIG_USB_F_TCM)		+= usb_f_tcm.o
 usb_f_acc-y			:= android_f_accessory.o
 obj-$(CONFIG_ANDROID_USB_F_ACC)	+= usb_f_acc.o
+
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += usb_f_ccid.o usb_f_cdev.o usb_f_gsi.o usb_f_qdss.o
+usb_f_ccid-y := f_ccid.o
+usb_f_cdev-y := f_cdev.o
+usb_f_gsi-y := f_gsi.o rndis.o
+usb_f_qdss-y := f_qdss.o u_qdss.o

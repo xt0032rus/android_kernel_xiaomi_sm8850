@@ -199,7 +199,7 @@ struct ipa_usb_ops {
 		(enum ipa_usb_teth_prot usb_teth_prot);
 };
 
-#if IS_ENABLED(CONFIG_USB_F_GSI)
+#if IS_ENABLED(CONFIG_USB_F_GSI) || IS_ENABLED(CONFIG_MYRON_VENDOR_PORTS)
 void ipa_ready_callback(void *ops);
 void ipa_exit_callback(void);
 #else
