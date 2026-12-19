@@ -42,6 +42,8 @@ for part in $parts; do
         fi
     done
     [ -n "$target" ] || fail "Missing block device for $part$slot"
+    readonly=$(blockdev --getro "$target") || fail "Cannot check write access for $part"
+    [ "$readonly" = 0 ] || fail "$part is read-only"
     capacity=$(blockdev --getsize64 "$target") || fail "Cannot read size of $part"
     [ "$capacity" = "$size" ] || fail "Partition size mismatch for $part"
     bytes=$(wc -c < "$tmp/$part.img") || fail "Cannot size $part"
