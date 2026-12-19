@@ -30,7 +30,8 @@ def inspect_module(path, release):
                  'softdep': modinfo(path, 'softdep'), 'source': 'explicit build'}
 
 
-def extend(plan, additions):
+def extend(plan, additions, dependencies=None):
+    dependencies = dependencies or {}
     groups = plan['groups']
     for key in additions:
         rows = [g['modules'][key] for g in groups.values() if key in g['modules']]
@@ -43,7 +44,13 @@ def extend(plan, additions):
                 if key in known and known[key] != row:
                     raise ValueError(f'inconsistent existing candidate: {key}')
                 known[key] = row
+    for key in dependencies:
+        if key in known or key in additions or any(
+                key in group['modules'] for group in groups.values()):
+            raise ValueError(f'{key}: dependency already exists in plan')
+    known.update(dependencies)
     known.update(additions)
+    reached = set()
     for group in groups.values():
         rows = group['modules']
         pending = collections.deque(k for k in additions if k in rows)
@@ -53,6 +60,7 @@ def extend(plan, additions):
             if key in visited:
                 continue
             visited.add(key)
+            reached.add(key)
             if key not in known:
                 raise ValueError(f'{key}: dependency has no verified candidate or builtin')
             row = known[key]
@@ -61,6 +69,8 @@ def extend(plan, additions):
             rows[key] = dict(row)
             pending.extend(row.get('depends', []))
         group['closure_counts'] = dict(collections.Counter(r['status'] for r in rows.values()))
+    if dependencies.keys() - reached:
+        raise ValueError(f'unused dependencies: {sorted(dependencies.keys() - reached)}')
     plan['flashable'] = False
 
 
@@ -68,6 +78,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--plan', type=Path, required=True)
     parser.add_argument('--module', type=Path, action='append', required=True)
+    parser.add_argument('--dependency-module', type=Path, action='append', default=[])
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     plan = json.loads(args.plan.read_text())
@@ -77,7 +88,13 @@ def main():
         if key in additions:
             parser.error(f'duplicate module: {key}')
         additions[key] = row
-    extend(plan, additions)
+    dependencies = {}
+    for path in args.dependency_module:
+        key, row = inspect_module(path, plan['kernel_release'])
+        if key in dependencies or key in additions:
+            parser.error(f'duplicate module: {key}')
+        dependencies[key] = row
+    extend(plan, additions, dependencies)
     with args.output.open('x') as out:
         json.dump(plan, out, indent=2, ensure_ascii=False)
         out.write('\n')

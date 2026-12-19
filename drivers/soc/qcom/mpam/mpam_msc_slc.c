@@ -1623,6 +1623,9 @@ static int slc_client_info_read(struct device *dev, struct device_node *node)
 			    num_part_ids > qcom_msc->mon_size / sizeof(struct qcom_slc_mon_data))
 				continue;
 
+			client_cap->client_name = devm_kasprintf(dev, GFP_KERNEL, "client%d", client_idx);
+			if (!client_cap->client_name)
+				return -ENOMEM;
 			client_cap->enabled = true;
 			client_cap->slc_partid_cap = devm_kcalloc(dev, num_part_ids,
 					sizeof(union slc_partid_capability_def), GFP_KERNEL);

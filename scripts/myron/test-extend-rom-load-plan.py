@@ -23,6 +23,17 @@ class ExtendTests(unittest.TestCase):
         self.assertEqual(plan['groups']['recovery']['modules']['dep']['status'], 'builtin')
         self.assertFalse(plan['flashable'])
 
+    def test_new_dependency(self):
+        plan = self.plan()
+        extend.extend(plan, {'eud': {'status': 'candidate', 'depends': ['new']}},
+                      {'new': {'status': 'candidate', 'depends': []}})
+        self.assertIn('new', plan['groups']['recovery']['modules'])
+
+    def test_reject_unused_dependency(self):
+        with self.assertRaisesRegex(ValueError, 'unused dependencies'):
+            extend.extend(self.plan(), {'eud': {'status': 'candidate'}},
+                          {'new': {'status': 'candidate'}})
+
     def test_reject_unresolved(self):
         with self.assertRaisesRegex(ValueError, 'no verified candidate'):
             extend.extend(self.plan(), {'eud': {'status': 'candidate', 'depends': ['absent']}})

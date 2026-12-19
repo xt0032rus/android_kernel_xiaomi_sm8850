@@ -19,3 +19,16 @@ config QTI_MPAM_MSC_SLC
 	depends on QTI_MPAM_MSC && QCOM_SCMI_CLIENT && QCOM_SCMI_VENDOR_PROTOCOL
 	help
 	  Support SLC partition and monitor operations through Qualcomm SCMI.
+
+config QTI_MPAM_CONFIGFS
+	tristate "Qualcomm MPAM configfs root"
+	depends on CONFIGFS_FS
+	help
+	  Provide the shared platform_mpam configfs hierarchy.
+
+config QTI_SLC_MPAM_INTERFACE
+	tristate "Qualcomm SLC MPAM configfs interface"
+	depends on QTI_MPAM_MSC_SLC && CONFIGFS_FS
+	select QTI_MPAM_CONFIGFS
+	help
+	  Expose SLC partition and monitor controls through configfs.
