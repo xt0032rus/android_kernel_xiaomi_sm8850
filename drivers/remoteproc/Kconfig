@@ -381,3 +381,10 @@ config XLNX_R5_REMOTEPROC
 endif # REMOTEPROC
 
 endmenu
+
+config QCOM_SPSS
+	tristate "Qualcomm SPSS remote processor"
+	depends on OF && ARCH_QCOM && QCOM_SMEM && RPMSG_QCOM_GLINK_SPSS
+	select QCOM_MDT_LOADER
+	select QCOM_RPROC_COMMON
+	select QCOM_SCM

@@ -82,3 +82,7 @@ config RPMSG_VIRTIO
 	select VIRTIO
 
 endmenu
+
+config RPMSG_QCOM_GLINK_SPSS
+	tristate "Qualcomm SPSS GLINK transport"
+	depends on RPMSG_QCOM_GLINK && QCOM_SMEM && MAILBOX

@@ -31,4 +31,16 @@ qcom_glink_smem_register(struct device *parent,
 static inline void qcom_glink_smem_unregister(struct qcom_glink_smem *glink) {}
 #endif
 
+#if IS_ENABLED(CONFIG_RPMSG_QCOM_GLINK_SPSS)
+struct qcom_glink_spss;
+struct qcom_glink_spss *qcom_glink_spss_register(struct device *parent,
+                                                struct device_node *node);
+void qcom_glink_spss_unregister(struct qcom_glink_spss *spss);
+#else
+struct qcom_glink_spss;
+static inline struct qcom_glink_spss *qcom_glink_spss_register(
+        struct device *parent, struct device_node *node) { return ERR_PTR(-ENODEV); }
+static inline void qcom_glink_spss_unregister(struct qcom_glink_spss *spss) { }
+#endif
+
 #endif
