@@ -44,6 +44,14 @@ def check_raw_ext4(path):
             raise ValueError(f'{path}: expected a raw ext4 image')
 
 
+def system_inode_count(tree, requested):
+    """Reserve inodes for ext4 metadata as well as all tree entries."""
+    entries = sum(1 for _ in tree.rglob('*')) + 1
+    if requested < entries + 32:
+        raise ValueError(f'system inode count must be at least {entries + 32}')
+    return str(requested)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--layout', type=Path, required=True, help='Android metadata review layout')
@@ -52,6 +60,8 @@ def main():
     parser.add_argument('--host-bin', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True, help='New review directory')
     parser.add_argument('--allow-incomplete', action='store_true')
+    parser.add_argument('--system-inode-count', type=int,
+                        help='Explicit ext4 inode count for system_dlkm')
     args = parser.parse_args()
     if args.output.exists() or any(args.output.resolve().is_relative_to(p.resolve())
                                    for p in (args.layout, args.target_files, args.rom_output)):
@@ -95,6 +105,8 @@ def main():
                 'avb_add_hashtree_footer_args': info['avb_' + part + '_add_hashtree_footer_args'],
                 'skip_fsck': 'true',
             }
+            if part == 'system_dlkm' and args.system_inode_count is not None:
+                props['extfs_inode_count'] = system_inode_count(tree, args.system_inode_count)
             propfile = tmp / (part + '.properties')
             propfile.write_text(''.join(f'{k}={v}\n' for k, v in props.items()))
             image = output / (part + '.img')

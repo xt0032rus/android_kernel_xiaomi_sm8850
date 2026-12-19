@@ -11,6 +11,14 @@ spec.loader.exec_module(dlkm)
 
 
 class DlkmTests(unittest.TestCase):
+    def test_system_inode_count_reserves_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / 'module.ko').touch()
+            self.assertEqual(dlkm.system_inode_count(tree, 160), '160')
+            with self.assertRaises(ValueError):
+                dlkm.system_inode_count(tree, 33)
+
     def test_fs_config_preserves_existing_and_adds_modules(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
