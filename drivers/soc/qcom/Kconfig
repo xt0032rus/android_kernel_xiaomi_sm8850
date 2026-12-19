@@ -397,3 +397,7 @@ config QCOM_SDEI
 config QCOM_PCIE_PDC
 	tristate "Qualcomm PCIe PDC"
 	depends on QCOM_CRM_V2 && ARCH_QCOM
+
+config QCOM_PMIC_ECID
+	tristate "Qualcomm PMIC ECID"
+	depends on OF && REGMAP
