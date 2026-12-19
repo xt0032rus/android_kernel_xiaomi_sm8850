@@ -396,3 +396,21 @@ config QCOM_ICC_DEBUG
 	depends on INTERCONNECT && DEBUG_FS && TRACEPOINTS
 	help
 	  Provide vendor interconnect diagnostic registration and debugfs.
+
+config INTERCONNECT_QCOM_ALOR_MYRON
+	tristate "Qualcomm ALOR interconnect"
+	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
+	select INTERCONNECT_QCOM_RPMH
+	select INTERCONNECT_QCOM_BCM_VOTER
+
+config INTERCONNECT_QCOM_CHORA_MYRON
+	tristate "Qualcomm CHORA interconnect"
+	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
+	select INTERCONNECT_QCOM_RPMH
+	select INTERCONNECT_QCOM_BCM_VOTER
+
+config INTERCONNECT_QCOM_RAVELIN_MYRON
+	tristate "Qualcomm RAVELIN interconnect"
+	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
+	select INTERCONNECT_QCOM_RPMH
+	select INTERCONNECT_QCOM_BCM_VOTER

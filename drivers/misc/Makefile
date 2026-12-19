@@ -83,3 +83,4 @@ obj-$(CONFIG_MI_HARDWARE_ID) += hwid/
 
 obj-$(CONFIG_MIEV) += miev/
 obj-$(CONFIG_QSEECOM_PROXY) += qseecom_proxy.o
+obj-$(CONFIG_DIO_DMA_MAPPER) += dio_dma_mapper/

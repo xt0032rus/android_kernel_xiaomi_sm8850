@@ -207,3 +207,7 @@ clk-qcom-y += clk-debug.o
 obj-$(CONFIG_SM_DEBUGCC_CANOE) += debugcc-canoe.o
 obj-$(CONFIG_SM_CAMCC_ALOR) += camcc-alor.o
 obj-$(CONFIG_SM_GCC_ALOR) += gcc-alor.o
+obj-$(CONFIG_SM_GCC_CHORA) += gcc-chora.o
+obj-$(CONFIG_SM_DISPCC_CHORA) += dispcc-chora.o
+obj-$(CONFIG_SM_TCSRCC_CHORA) += tcsrcc-chora.o
+obj-$(CONFIG_SM_VIDEOCC_CHORA) += videocc-chora.o

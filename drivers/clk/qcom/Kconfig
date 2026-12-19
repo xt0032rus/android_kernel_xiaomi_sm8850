@@ -1668,3 +1668,19 @@ config SM_CAMCC_ALOR
 config SM_GCC_ALOR
 	tristate "Qualcomm gcc-alor controller"
 	depends on COMMON_CLK_QCOM && OF
+
+config SM_GCC_CHORA
+	tristate "Qualcomm CHORA GCC"
+	depends on COMMON_CLK_QCOM
+
+config SM_DISPCC_CHORA
+	tristate "Qualcomm CHORA DISPCC"
+	depends on COMMON_CLK_QCOM
+
+config SM_TCSRCC_CHORA
+	tristate "Qualcomm CHORA TCSRCC"
+	depends on COMMON_CLK_QCOM
+
+config SM_VIDEOCC_CHORA
+	tristate "Qualcomm CHORA VIDEOCC"
+	depends on COMMON_CLK_QCOM

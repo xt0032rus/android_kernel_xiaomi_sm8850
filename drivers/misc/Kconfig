@@ -697,3 +697,7 @@ config QSEECOM_PROXY
 	tristate "Qualcomm QSEE command proxy"
 	help
 	  Forward QSEE operations to a registered provider.
+
+config DIO_DMA_MAPPER
+	tristate "Qualcomm DIO DMA-BUF mapper"
+	depends on DMA_SHARED_BUFFER

@@ -92,3 +92,11 @@ obj-$(CONFIG_INTERCONNECT_QCOM_SM8750) += qnoc-sm8750.o
 obj-$(CONFIG_INTERCONNECT_QCOM_X1E80100) += qnoc-x1e80100.o
 obj-$(CONFIG_INTERCONNECT_QCOM_SMD_RPM) += icc-smd-rpm.o
 obj-$(CONFIG_QCOM_ICC_DEBUG) += icc-debug.o
+
+CFLAGS_bcm-voter.o += -I$(src)
+obj-$(CONFIG_INTERCONNECT_QCOM_ALOR_MYRON) += qnoc-alor.o
+qnoc-alor-y := alor.o
+obj-$(CONFIG_INTERCONNECT_QCOM_CHORA_MYRON) += qnoc-chora.o
+qnoc-chora-y := chora.o
+obj-$(CONFIG_INTERCONNECT_QCOM_RAVELIN_MYRON) += qnoc-ravelin.o
+qnoc-ravelin-y := ravelin.o

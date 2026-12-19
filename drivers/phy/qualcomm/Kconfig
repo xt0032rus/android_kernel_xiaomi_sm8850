@@ -249,3 +249,7 @@ config PHY_QCOM_SGMII_ETH
 config PHY_QCOM_UFS_QRBTC_SDM845
 	tristate "Qualcomm UFS QRBTC SDM845 PHY"
 	depends on PHY_QCOM_UFS
+
+config PHY_QCOM_UFS_V4_CROW
+	tristate "Qualcomm CROW UFS QMP v4 PHY"
+	depends on PHY_QCOM_UFS
