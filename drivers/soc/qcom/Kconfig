@@ -438,3 +438,9 @@ config QCOM_CPU_PHYS_LOG_MAP
 config GIC_INTERRUPT_ROUTING
 	tristate "Qualcomm GIC interrupt routing"
 	depends on ARM_GIC_V3 && QCOM_SCM && QCOM_CPU_PHYS_LOG_MAP && ANDROID_VENDOR_HOOKS
+
+config QCOM_LLCC_HEURISTICS
+	tristate "Qualcomm LLCC SCID heuristics"
+	depends on QCOM_SCMI_CLIENT && QCOM_LLCC
+	help
+	  Configure LLCC SCID heuristics through Qualcomm SCMI.
