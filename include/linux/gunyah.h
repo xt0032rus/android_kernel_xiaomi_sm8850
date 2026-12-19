@@ -650,4 +650,8 @@ static inline int gunyah_arch_timer_init(void)
  */
 bool gunyah_arch_deadline_to_ktime(u64 timeout_ticks, ktime_t *expires);
 
+struct notifier_block;
+int gunyah_rm_register_global_notifier(struct notifier_block *nb);
+int gunyah_rm_unregister_global_notifier(struct notifier_block *nb);
+
 #endif

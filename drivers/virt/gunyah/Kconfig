@@ -70,3 +70,7 @@ config GUNYAH_QCOM_TRUSTED_VM
 config GH_DBL
 	tristate "Qualcomm Gunyah doorbell driver"
 	depends on ARM64 && GUNYAH
+
+config GH_MEM_NOTIFIER
+	tristate "Qualcomm Gunyah memory notifier"
+	depends on GUNYAH
