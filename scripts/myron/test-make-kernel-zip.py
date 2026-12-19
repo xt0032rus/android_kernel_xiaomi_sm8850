@@ -57,6 +57,13 @@ class PackagingTest(unittest.TestCase):
         self.assertNotEqual(self.run_tool().returncode, 0)
         self.assertFalse((self.root / 'test.zip').exists())
 
+    def test_rejects_review_images(self):
+        self.manifest['flashable'] = False
+        result = self.run_tool()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('non-flashable', result.stderr)
+        self.assertFalse((self.root / 'test.zip').exists())
+
     def test_rejects_missing_base_hashes(self):
         del self.manifest['base_sha256']
         self.assertNotEqual(self.run_tool().returncode, 0)

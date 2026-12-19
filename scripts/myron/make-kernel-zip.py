@@ -45,6 +45,8 @@ def main():
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text())
+    if manifest.get('flashable') is False:
+        parser.error('manifest explicitly marks images as non-flashable')
     if manifest.get('device') != 'myron':
         parser.error('manifest device must be myron')
     if not manifest.get('kernel_release', '').startswith('6.18.'):
