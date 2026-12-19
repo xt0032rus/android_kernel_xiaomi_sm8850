@@ -1,0 +1,112 @@
+--- a/securemsm-kernel/tz_log/tz_log.c
++++ b/securemsm-kernel/tz_log/tz_log.c
+@@ -16,13 +16,13 @@
+ #include <linux/ktime.h>
+ #include <linux/list.h>
+ #include <linux/module.h>
+-#include <linux/msm_ion.h>
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/poll.h>
+ #include <linux/proc_fs.h>
+-#include <linux/qtee_shmbridge.h>
++#include <linux/firmware/qcom/qcom_tzmem.h>
++#include <soc/qcom/secure_buffer.h>
+ #include <linux/rtc.h>
+ #include <linux/slab.h>
+ #include <linux/string.h>
+@@ -42,6 +42,26 @@
+ #include <linux/wait.h>
+ 
+ 
++/*
++ * The log buffers are shared with HLOS and TZ. The 6.18 TZ allocator
++ * exposes this bridge directly, with the same HLOS read/write permissions.
++ */
++static int tzlog_register_bridge(phys_addr_t paddr, size_t size, u32 *vmids,
++				 u32 *perms, u32 count, u32 tz_perm, u64 *handle)
++{
++	if (!handle || !vmids || !perms || count != 1 ||
++	    vmids[0] != VMID_HLOS || perms[0] != (PERM_READ | PERM_WRITE) ||
++	    tz_perm != (PERM_READ | PERM_WRITE))
++		return -EINVAL;
++	*handle = 0;
++	return qcom_tzmem_shm_bridge_create(paddr, PAGE_ALIGN(size), handle);
++}
++
++static void tzlog_deregister_bridge(u64 handle)
++{
++	qcom_tzmem_shm_bridge_delete(handle);
++}
++
+ /* QSEE_LOG_BUF_SIZE = 32K */
+ #define QSEE_LOG_BUF_SIZE 0x8000
+ 
+@@ -2208,7 +2228,7 @@
+ 	uint32_t ns_vm_nums = 1;
+ 
+ 	if (!tzdbg.is_encrypted_log_enabled) {
+-		ret = qtee_shmbridge_register(coh_pmem,
++		ret = tzlog_register_bridge(coh_pmem,
+ 			qseelog_buf_size, ns_vmids, ns_vm_perms, ns_vm_nums,
+ 			PERM_READ | PERM_WRITE,
+ 			&qseelog_shmbridge_handle);
+@@ -2231,7 +2251,7 @@
+ 	return ret;
+ exit:
+ 	if (!tzdbg.is_encrypted_log_enabled)
+-		qtee_shmbridge_deregister(qseelog_shmbridge_handle);
++		tzlog_deregister_bridge(qseelog_shmbridge_handle);
+ 	return ret;
+ }
+ 
+@@ -2277,7 +2297,7 @@
+ static void tzdbg_free_qsee_log_buf(struct device *dev)
+ {
+ 	if (!tzdbg.is_encrypted_log_enabled)
+-		qtee_shmbridge_deregister(qseelog_shmbridge_handle);
++		tzlog_deregister_bridge(qseelog_shmbridge_handle);
+ 	dma_free_coherent(dev, qseelog_buf_size,
+ 				(void *)g_qsee_log, coh_pmem);
+ }
+@@ -2292,7 +2312,7 @@
+ 	if (!tzdbg.is_encrypted_log_enabled)
+ 		return 0;
+ 
+-	ret = qtee_shmbridge_register(enc_qseelog_info.paddr,
++	ret = tzlog_register_bridge(enc_qseelog_info.paddr,
+ 			enc_qseelog_info.size, ns_vmids,
+ 			ns_vm_perms, ns_vm_nums,
+ 			PERM_READ | PERM_WRITE, &enc_qseelog_info.shmb_handle);
+@@ -2301,7 +2321,7 @@
+ 		return ret;
+ 	}
+ 
+-	ret = qtee_shmbridge_register(enc_tzlog_info.paddr,
++	ret = tzlog_register_bridge(enc_tzlog_info.paddr,
+ 			enc_tzlog_info.size, ns_vmids, ns_vm_perms, ns_vm_nums,
+ 			PERM_READ | PERM_WRITE, &enc_tzlog_info.shmb_handle);
+ 	if (ret) {
+@@ -2312,7 +2332,7 @@
+ 	return ret;
+ 
+ exit:
+-	qtee_shmbridge_deregister(enc_qseelog_info.shmb_handle);
++	tzlog_deregister_bridge(enc_qseelog_info.shmb_handle);
+ 	return ret;
+ }
+ 
+@@ -2365,10 +2385,10 @@
+ 
+ static void tzdbg_free_encrypted_log_buf(struct device *dev)
+ {
+-	qtee_shmbridge_deregister(enc_tzlog_info.shmb_handle);
++	tzlog_deregister_bridge(enc_tzlog_info.shmb_handle);
+ 	dma_free_coherent(dev, enc_tzlog_info.size,
+ 			enc_tzlog_info.vaddr, enc_tzlog_info.paddr);
+-	qtee_shmbridge_deregister(enc_qseelog_info.shmb_handle);
++	tzlog_deregister_bridge(enc_qseelog_info.shmb_handle);
+ 	dma_free_coherent(dev, enc_qseelog_info.size,
+ 			enc_qseelog_info.vaddr, enc_qseelog_info.paddr);
+ }

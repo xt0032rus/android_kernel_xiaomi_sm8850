@@ -37,7 +37,7 @@ name = "qca_cld3_" + args.chip.replace("-", "_")
 template = template.replace("qca_cld3_peach_v2", name)
 chipdir, apidir = ("kiwi", "kiwi/v2") if args.chip == "kiwi-v2" else ("wcn7750", "wcn7750/v1")
 template = template.replace("api/hw/peach/v2", "api/hw/" + apidir)
-template = template.replace("cmn/hal/wifi3.0/peach", "cmn/hal/wifi3.0/" + chipdir)
+template = template.replace("-I$(src)/cmn/hal/wifi3.0/peach", "-I$(src)/cmn/hal/wifi3.0/" + chipdir)
 for source in sorted(removed):
     obj = source[:-2] + ".o"
     template = re.sub(r"(?m)^[ \t]*" + re.escape(obj) + r" \\\n", "", template)
@@ -59,4 +59,6 @@ for key in sorted(base.keys() | target.keys()):
         symbol = key + "_MODULE" if value == "m" else key
         value = "1" if value in ("y", "m") else value
         header += f"#ifndef {symbol}\n#define {symbol} {value}\n#endif\n"
-(root / "configs/canoe_config.h").write_text(header)
+out = root / "configs/canoe_config.h"
+if out.read_text() != header:
+    out.write_text(header)

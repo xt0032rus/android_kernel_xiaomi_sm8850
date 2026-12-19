@@ -273,4 +273,13 @@ int qcom_scm_dcvs_update(int level, s64 total_time, s64 busy_time);
 int qcom_scm_dcvs_update_v2(int level, s64 total_time, s64 busy_time);
 int qcom_scm_dcvs_update_ca_v2(int level, s64 total_time, s64 busy_time, int context_count);
 int qcom_scm_set_gic_cpuclass(u32 mpidr, u32 clss);
+int qcom_scm_get_tz_log_feat_id(u64 *version);
+int qcom_scm_get_tz_feat_id_version(u64 feat_id, u64 *version);
+int qcom_scm_register_qsee_log_buf(phys_addr_t buf, size_t len);
+int qcom_scm_query_encrypted_log_feature(u64 *enabled);
+int qcom_scm_request_encrypted_log(phys_addr_t buf, size_t len, u32 log_id,
+				   bool full_supported, bool full_enabled);
+int qcom_scm_query_log_status(u64 *status);
+int qcom_scm_query_tz_time(u64 *ticks, u32 *frequency);
+
 #endif

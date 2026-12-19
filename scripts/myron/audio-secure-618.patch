@@ -21,7 +21,7 @@
 +wsa885x_i2c_dlkm-y := asoc/codecs/wsa885x-i2c.o
 --- a/securemsm-kernel/Kbuild.canoe
 +++ b/securemsm-kernel/Kbuild.canoe
-@@ -46,3 +46,8 @@
+@@ -46,3 +46,19 @@
  CFLAGS_smcinvoke/si_core_xts/smci.o += -DCONFIG_QSEECOM_PROXY_MODULE=1
  
  CFLAGS_smcinvoke/si_core_xts/smci_kernel.o += -DCONFIG_QSEECOM_PROXY_MODULE=1
@@ -30,3 +30,14 @@
 +obj-m += qcrypto-msm_dlkm.o qrng_dlkm.o
 +qcrypto-msm_dlkm-y := crypto-qti/qcrypto.o
 +qrng_dlkm-y := qrng/msm_rng.o
++
++# TME communication over the Qualcomm QMP mailbox.
++obj-m += tmecom-intf_dlkm.o
++tmecom-intf_dlkm-y := tmecom/tmecom.o tmecom/tmelog.o
++CFLAGS_tmecom/tmecom.o += -DCONFIG_MSM_TMECOM_QMP=1 -DCONFIG_MSM_QMP=1
++CFLAGS_tmecom/tmelog.o += -DCONFIG_MSM_TMECOM_QMP=1
++
++# TrustZone logs, including TME log retrieval.
++obj-m += tz_log_dlkm.o
++tz_log_dlkm-y := tz_log/tz_log.o
++CFLAGS_tz_log/tz_log.o += -I$(src)/include -DCONFIG_MSM_TMECOM_QMP=1 -DCONFIG_TZLOG_TIME_CONSOLIDATE=1
