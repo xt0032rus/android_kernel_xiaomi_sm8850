@@ -15,6 +15,8 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
+#include <linux/soc/qcom/spmi-pmic-arb.h>
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
 #include <linux/platform_device.h>
@@ -2013,6 +2015,66 @@ static void spmi_pmic_arb_deregister_buses(struct spmi_pmic_arb *pmic_arb)
 		irq_domain_remove(bus->domain);
 	}
 }
+
+int spmi_pmic_arb_map_address(const struct device *dev, u32 spmi_address,
+			      struct resource *res_out)
+{
+	struct device_node *node;
+	struct platform_device *pdev;
+	struct spmi_pmic_arb *arb;
+	struct resource *res;
+	resource_size_t size;
+	int i, offset, ret = -ENODEV;
+
+	if (!dev || !dev->of_node || !res_out)
+		return -EINVAL;
+	node = of_parse_phandle(dev->of_node, "qcom,pmic-arb", 0);
+	if (!node)
+		return -ENODEV;
+	pdev = of_find_device_by_node(of_device_is_compatible(node,
+				"qcom,spmi-pmic-arb") ? node : node->parent);
+	if (!pdev) {
+		of_node_put(node);
+		return -EPROBE_DEFER;
+	}
+	arb = platform_get_drvdata(pdev);
+	if (!arb) {
+		ret = -EPROBE_DEFER;
+		goto out;
+	}
+	for (i = 0; i < arb->buses_available; i++) {
+		struct spmi_pmic_arb_bus *bus = arb->buses[i];
+
+		if (!bus || !bus->spmic || bus->spmic->dev.of_node != node)
+			continue;
+		offset = arb->ver_ops->offset(bus, (spmi_address >> 16) & 0x1f,
+					      spmi_address & 0xffff, PMIC_ARB_CHANNEL_RW);
+		if (offset < 0) {
+			ret = offset;
+			goto out;
+		}
+		res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
+				arb->ver_ops == &pmic_arb_v1 ? "core" : "chnls");
+		size = arb->ver_ops == &pmic_arb_v1 ? 0x80 :
+			arb->ver_ops == &pmic_arb_v5 ? 0x10000 :
+			arb->ver_ops == &pmic_arb_v8 ? 0x200 : 0x1000;
+		if (!res || (resource_size_t)offset > resource_size(res) ||
+		    size > resource_size(res) - offset) {
+			ret = -EINVAL;
+			goto out;
+		}
+		res_out->start = res->start + offset;
+		res_out->end = res_out->start + size - 1;
+		res_out->flags = IORESOURCE_MEM;
+		ret = 0;
+		break;
+	}
+out:
+	put_device(&pdev->dev);
+	of_node_put(node);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(spmi_pmic_arb_map_address);
 
 static int spmi_pmic_arb_probe(struct platform_device *pdev)
 {
