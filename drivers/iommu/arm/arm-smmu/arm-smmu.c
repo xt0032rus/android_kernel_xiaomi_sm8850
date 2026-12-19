@@ -1797,6 +1797,47 @@ int qcom_iommu_enable_s1_translation(struct iommu_domain *domain)
 }
 EXPORT_SYMBOL_GPL(qcom_iommu_enable_s1_translation);
 
+int qcom_iommu_get_fault_ids(struct iommu_domain *domain,
+			    struct qcom_iommu_fault_ids *ids)
+{
+	struct arm_smmu_domain *smmu_domain;
+	struct arm_smmu_device *smmu;
+	u32 fsr, fsynr1;
+	int idx, ret;
+
+	if (!domain || !ids)
+		return -EINVAL;
+	if (domain->ops != arm_smmu_ops.default_domain_ops)
+		return -EOPNOTSUPP;
+	smmu_domain = to_smmu_domain(domain);
+	mutex_lock(&smmu_domain->init_mutex);
+	smmu = smmu_domain->smmu;
+	if (!smmu) {
+		ret = -EPERM;
+		goto unlock;
+	}
+	ret = arm_smmu_rpm_get(smmu);
+	if (ret < 0)
+		goto unlock;
+	idx = smmu_domain->cfg.cbndx;
+	fsr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSR);
+	if (!(fsr & ARM_SMMU_CB_FSR_FAULT)) {
+		ret = -EINVAL;
+	} else {
+		fsynr1 = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSYNR1);
+		ids->bid = FIELD_GET(ARM_SMMU_FSYNR1_BID, fsynr1);
+		ids->pid = FIELD_GET(ARM_SMMU_FSYNR1_PID, fsynr1);
+		ids->mid = FIELD_GET(ARM_SMMU_FSYNR1_MID, fsynr1);
+		ret = 0;
+	}
+	arm_smmu_rpm_put(smmu);
+unlock:
+	mutex_unlock(&smmu_domain->init_mutex);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_get_fault_ids);
+
+
 struct myron_sid_switch {
 	enum sid_switch_direction dir;
 	bool validate;
