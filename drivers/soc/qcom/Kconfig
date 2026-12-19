@@ -385,3 +385,7 @@ config QCOM_PANEL_EVENT_NOTIFIER
 	tristate "Qualcomm panel event notifier"
 	depends on DRM
 	select SRCU
+
+config QTI_PMIC_PON_LOG
+	tristate "Qualcomm PMIC PON log parser"
+	depends on OF && NVMEM
