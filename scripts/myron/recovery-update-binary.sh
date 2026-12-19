@@ -70,11 +70,15 @@ for part in $parts; do
     printf '%s\n' "$target" > "$tmp/$part.target" || fail "Cannot save target"
 done
 
+ui "Experimental Myron kernel. Device boot has not been verified."
 ui "Installing Myron kernel components to slot $slot"
 for part in $parts; do
     IFS= read -r target < "$tmp/$part.target" || fail "Cannot read target"
     ui "Writing $part"
     dd if="$tmp/$part.img" of="$target" bs=4M conv=fsync || fail "Write failed for $part"
+    IFS=' ' read -r size expected < "$tmp/$part.meta" || fail "Cannot read $part metadata"
+    actual=$(sha256sum "$target") || fail "Cannot verify written $part"
+    [ "${actual%% *}" = "$expected" ] || fail "Readback mismatch for $part"
 done
 sync
 ui "Installation complete"

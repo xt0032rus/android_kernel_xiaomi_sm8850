@@ -35,11 +35,11 @@ class PackagingTest(unittest.TestCase):
         self.manifest = {'device': 'myron', 'kernel_release': '6.18.32-test',
                          'images': images, 'base_sha256': {part: 'a' * 64 for part in parts}}
 
-    def run_tool(self):
+    def run_tool(self, *options):
         manifest = self.root / 'manifest.json'
         manifest.write_text(json.dumps(self.manifest))
         return subprocess.run(['python3', str(TOOL), '--manifest', str(manifest),
-                               '--output', str(self.root / 'test.zip')],
+                               '--output', str(self.root / 'test.zip'), *options],
                               capture_output=True, text=True)
 
     def test_archive(self):
@@ -63,6 +63,19 @@ class PackagingTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('non-flashable', result.stderr)
         self.assertFalse((self.root / 'test.zip').exists())
+
+    def test_experimental_requires_explicit_opt_in_and_avb(self):
+        self.manifest.update(flashable=False, experimental_installation=True,
+                             offline_avb_verified=True)
+        self.assertNotEqual(self.run_tool().returncode, 0)
+        self.manifest['offline_avb_verified'] = False
+        self.assertNotEqual(self.run_tool('--experimental').returncode, 0)
+        self.manifest['offline_avb_verified'] = True
+        result = self.run_tool('--experimental')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.root / 'test.zip') as archive:
+            script = archive.read('META-INF/com/google/android/update-binary')
+            self.assertIn(b'Readback mismatch', script)
 
     def test_rejects_missing_base_hashes(self):
         del self.manifest['base_sha256']

@@ -43,10 +43,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--manifest', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--experimental', action='store_true',
+                        help='allow an explicitly marked, offline-verified experimental installer')
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text())
     if manifest.get('flashable') is False:
-        parser.error('manifest explicitly marks images as non-flashable')
+        if not (args.experimental and manifest.get('experimental_installation') is True):
+            parser.error('non-flashable manifest requires explicit experimental opt-in')
+        if manifest.get('offline_avb_verified') is not True:
+            parser.error('experimental installer requires offline AVB verification')
     if manifest.get('device') != 'myron':
         parser.error('manifest device must be myron')
     if not manifest.get('kernel_release', '').startswith('6.18.'):
@@ -98,6 +103,7 @@ def main():
                 with archive.open(f'kernel/{part}.img') as f:
                     if sha256(f) != digest:
                         raise ValueError(f'{part}: archived image changed')
+        os.chmod(temporary, 0o644)
         os.link(temporary, args.output)
     finally:
         os.unlink(temporary)
