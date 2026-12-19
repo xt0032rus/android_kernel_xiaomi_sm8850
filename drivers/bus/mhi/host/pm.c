@@ -459,6 +459,14 @@ static int mhi_pm_mission_mode_transition(struct mhi_controller *mhi_cntrl)
 	 */
 	mhi_create_devices(mhi_cntrl);
 
+	/* Start the IP control channel used by the UCI DTR driver. */
+	{
+		struct mhi_device *dtr = mhi_get_device_for_channel(mhi_cntrl, 19);
+
+		if (dtr)
+			mhi_notify(dtr, MHI_CB_DTR_START_CHANNELS);
+	}
+
 	read_lock_bh(&mhi_cntrl->pm_lock);
 
 error_mission_mode:

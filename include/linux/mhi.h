@@ -16,6 +16,7 @@
 #include <linux/workqueue.h>
 
 #define MHI_MAX_OEM_PK_HASH_SEGMENTS 16
+#define MHI_MAX_MTU 0xffff
 
 struct mhi_chan;
 struct mhi_event;
@@ -45,6 +46,8 @@ enum mhi_callback {
 	MHI_CB_SYS_ERROR,
 	MHI_CB_FATAL_ERROR,
 	MHI_CB_BW_REQ,
+	MHI_CB_DTR_SIGNAL,
+	MHI_CB_DTR_START_CHANNELS,
 };
 
 /**
@@ -472,7 +475,10 @@ struct mhi_device {
 	struct device dev;
 	enum mhi_device_type dev_type;
 	int ul_chan_id;
+	int ul_event_id;
 	int dl_chan_id;
+	int dl_event_id;
+	u32 tiocm;
 	u32 dev_wake;
 };
 
