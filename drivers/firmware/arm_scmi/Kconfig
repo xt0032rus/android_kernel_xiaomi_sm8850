@@ -90,6 +90,12 @@ config QCOM_SCMI_VENDOR_PROTOCOL
 	help
 	  Support Qualcomm vendor protocol 0x80 over SCMI.
 
+config QCOM_SCMI_CLIENT
+	tristate "Qualcomm SCMI vendor device client"
+	depends on QCOM_SCMI_VENDOR_PROTOCOL
+	help
+	  Provide linked access to Qualcomm SCMI vendor devices.
+
 endif #ARM_SCMI_PROTOCOL
 
 config ARM_SCMI_POWER_CONTROL
