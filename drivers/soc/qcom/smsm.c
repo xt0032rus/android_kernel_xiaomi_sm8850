@@ -2,10 +2,10 @@
 /*
  * Copyright (c) 2015, Sony Mobile Communications Inc.
  * Copyright (c) 2012-2013, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/interrupt.h>
+#include <linux/mailbox_client.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/of_irq.h>
@@ -14,25 +14,24 @@
 #include <linux/regmap.h>
 #include <linux/soc/qcom/smem.h>
 #include <linux/soc/qcom/smem_state.h>
-#include <linux/ipc_logging.h>
 
 /*
  * This driver implements the Qualcomm Shared Memory State Machine, a mechanism
  * for communicating single bit state information to remote processors.
  *
  * The implementation is based on two sections of shared memory; the first
- * holding the state bits and the second holding a map of subscription bits.
+ * holding the state bits and the second holding a matrix of subscription bits.
  *
  * The state bits are structured in entries of 32 bits, each belonging to one
  * system in the SoC. The entry belonging to the local system is considered
  * read-write, while the rest should be considered read-only.
  *
- * The subscription map consists of N bitmaps per entry, denoting interest
+ * The subscription matrix consists of N bitmaps per entry, denoting interest
  * in updates of the entry for each of the N hosts. Upon updating a state bit
  * each host's subscription bitmap should be queried and the remote system
  * should be interrupted if they request so.
  *
- * The subscription map is laid out in entry-major order:
+ * The subscription matrix is laid out in entry-major order:
  * entry0: [host0 ... hostN]
  *	.
  *	.
@@ -40,7 +39,7 @@
  *
  * A third, optional, shared memory region might contain information regarding
  * the number of entries in the state bitmap as well as number of columns in
- * the subscription map.
+ * the subscription matrix.
  */
 
 /*
@@ -55,13 +54,7 @@
  * Default sizes, in case SMEM_SMSM_SIZE_INFO is not found.
  */
 #define SMSM_DEFAULT_NUM_ENTRIES	8
-#define SMSM_DEFAULT_NUM_HOSTS		5
-
-/* IPC Logging */
-static void *smsm_ilc;
-#define SMSM_LOG_PAGE_CNT 2
-#define SMSM_INFO(x, ...)	\
-	ipc_log_string(smsm_ilc, "[%s]: "x, __func__, ##__VA_ARGS__)
+#define SMSM_DEFAULT_NUM_HOSTS		3
 
 struct smsm_entry;
 struct smsm_host;
@@ -69,16 +62,17 @@ struct smsm_host;
 /**
  * struct qcom_smsm - smsm driver context
  * @dev:	smsm device pointer
- * @local_host:	column in the subscription map representing this system
- * @num_hosts:	number of columns in the subscription map
+ * @local_host:	column in the subscription matrix representing this system
+ * @num_hosts:	number of columns in the subscription matrix
  * @num_entries: number of entries in the state map and rows in the subscription
- *		map
+ *		matrix
  * @local_state: pointer to the local processor's state bits
- * @subscription: pointer to local processor's row in subscription map
+ * @subscription: pointer to local processor's row in subscription matrix
  * @state:	smem state handle
  * @lock:	spinlock for read-modify-write of the outgoing state
  * @entries:	context for each of the entries
  * @hosts:	context for each of the hosts
+ * @mbox_client: mailbox client handle
  */
 struct qcom_smsm {
 	struct device *dev;
@@ -96,6 +90,8 @@ struct qcom_smsm {
 
 	struct smsm_entry *entries;
 	struct smsm_host *hosts;
+
+	struct mbox_client mbox_client;
 };
 
 /**
@@ -107,7 +103,7 @@ struct qcom_smsm {
  * @irq_falling: bitmap tracking if falling bits should be propagated
  * @last_value:	snapshot of state bits last time the interrupts where propagated
  * @remote_state: pointer to this entry's state bits
- * @subscription: pointer to a row in the subscription map representing this
+ * @subscription: pointer to a row in the subscription matrix representing this
  *		entry
  */
 struct smsm_entry {
@@ -128,11 +124,14 @@ struct smsm_entry {
  * @ipc_regmap:	regmap for outgoing interrupt
  * @ipc_offset:	offset in @ipc_regmap for outgoing interrupt
  * @ipc_bit:	bit in @ipc_regmap + @ipc_offset for outgoing interrupt
+ * @mbox_chan:	apcs ipc mailbox channel handle
  */
 struct smsm_host {
 	struct regmap *ipc_regmap;
 	int ipc_offset;
 	int ipc_bit;
+
+	struct mbox_chan *mbox_chan;
 };
 
 /**
@@ -165,14 +164,8 @@ static int smsm_update_bits(void *data, u32 mask, u32 value)
 	changes = val ^ orig;
 	if (!changes) {
 		spin_unlock_irqrestore(&smsm->lock, flags);
-		SMSM_INFO("No change: state 0x%08x (mask: 0x%08x, value: 0x%08x)\n",
-			  orig, mask, value);
 		goto done;
 	}
-
-	/* Log state update */
-	SMSM_INFO("State update: 0x%08x->0x%08x (mask: 0x%08x, value: 0x%08x)\n",
-		  orig, val, mask, value);
 
 	/* Write out the new value */
 	writel(val, smsm->local_state);
@@ -186,9 +179,13 @@ static int smsm_update_bits(void *data, u32 mask, u32 value)
 		hostp = &smsm->hosts[host];
 
 		val = readl(smsm->subscription + host);
-		if (val & changes && hostp->ipc_regmap) {
-			SMSM_INFO("IPC kick to host %d (subscription: 0x%08x)\n",
-				  host, val);
+		if (!(val & changes))
+			continue;
+
+		if (hostp->mbox_chan) {
+			mbox_send_message(hostp->mbox_chan, NULL);
+			mbox_client_txdone(hostp->mbox_chan, 0);
+		} else if (hostp->ipc_regmap) {
 			regmap_write(hostp->ipc_regmap,
 				     hostp->ipc_offset,
 				     BIT(hostp->ipc_bit));
@@ -214,17 +211,13 @@ static const struct qcom_smem_state_ops smsm_state_ops = {
 static irqreturn_t smsm_intr(int irq, void *data)
 {
 	struct smsm_entry *entry = data;
-	unsigned int i;
+	unsigned i;
 	int irq_pin;
 	u32 changed;
 	u32 val;
 
 	val = readl(entry->remote_state);
 	changed = val ^ xchg(&entry->last_value, val);
-
-	/* Log interrupt reception with state changes */
-	SMSM_INFO("IRQ %d: state 0x%08lx->0x%08x (changed: 0x%08x)\n",
-		  irq, entry->last_value, val, changed);
 
 	for_each_set_bit(i, entry->irq_enabled, 32) {
 		if (!(changed & BIT(i)))
@@ -233,15 +226,11 @@ static irqreturn_t smsm_intr(int irq, void *data)
 		if (val & BIT(i)) {
 			if (test_bit(i, entry->irq_rising)) {
 				irq_pin = irq_find_mapping(entry->domain, i);
-				SMSM_INFO("Trigger rising IRQ %d (bit %d)\n",
-					  irq_pin, i);
 				handle_nested_irq(irq_pin);
 			}
 		} else {
 			if (test_bit(i, entry->irq_falling)) {
 				irq_pin = irq_find_mapping(entry->domain, i);
-				SMSM_INFO("Trigger falling IRQ %d (bit %d)\n",
-					  irq_pin, i);
 				handle_nested_irq(irq_pin);
 			}
 		}
@@ -264,13 +253,10 @@ static void smsm_mask_irq(struct irq_data *irqd)
 	struct qcom_smsm *smsm = entry->smsm;
 	u32 val;
 
-	SMSM_INFO("Mask IRQ %lu\n", irq);
-
 	if (entry->subscription) {
 		val = readl(entry->subscription + smsm->local_host);
 		val &= ~BIT(irq);
 		writel(val, entry->subscription + smsm->local_host);
-		SMSM_INFO("Updated subscription: 0x%08x\n", val);
 	}
 
 	clear_bit(irq, entry->irq_enabled);
@@ -290,8 +276,6 @@ static void smsm_unmask_irq(struct irq_data *irqd)
 	struct qcom_smsm *smsm = entry->smsm;
 	u32 val;
 
-	SMSM_INFO("Unmask IRQ %lu\n", irq);
-
 	/* Make sure our last cached state is up-to-date */
 	if (readl(entry->remote_state) & BIT(irq))
 		set_bit(irq, &entry->last_value);
@@ -304,7 +288,6 @@ static void smsm_unmask_irq(struct irq_data *irqd)
 		val = readl(entry->subscription + smsm->local_host);
 		val |= BIT(irq);
 		writel(val, entry->subscription + smsm->local_host);
-		SMSM_INFO("Updated subscription: 0x%08x\n", val);
 	}
 }
 
@@ -383,6 +366,28 @@ static const struct irq_domain_ops smsm_irq_ops = {
 };
 
 /**
+ * smsm_parse_mbox() - requests an mbox channel
+ * @smsm:	smsm driver context
+ * @host_id:	index of the remote host to be resolved
+ *
+ * Requests the desired channel using the mbox interface which is needed for
+ * sending the outgoing interrupts to a remove hosts - identified by @host_id.
+ */
+static int smsm_parse_mbox(struct qcom_smsm *smsm, unsigned int host_id)
+{
+	struct smsm_host *host = &smsm->hosts[host_id];
+	int ret = 0;
+
+	host->mbox_chan = mbox_request_channel(&smsm->mbox_client, host_id);
+	if (IS_ERR(host->mbox_chan)) {
+		ret = PTR_ERR(host->mbox_chan);
+		host->mbox_chan = NULL;
+	}
+
+	return ret;
+}
+
+/**
  * smsm_parse_ipc() - parses a qcom,ipc-%d device tree property
  * @smsm:	smsm driver context
  * @host_id:	index of the remote host to be resolved
@@ -390,7 +395,7 @@ static const struct irq_domain_ops smsm_irq_ops = {
  * Parses device tree to acquire the information needed for sending the
  * outgoing interrupts to a remote host - identified by @host_id.
  */
-static int smsm_parse_ipc(struct qcom_smsm *smsm, unsigned int host_id)
+static int smsm_parse_ipc(struct qcom_smsm *smsm, unsigned host_id)
 {
 	struct device_node *syscon;
 	struct device_node *node = smsm->dev->of_node;
@@ -442,8 +447,6 @@ static int smsm_inbound_entry(struct qcom_smsm *smsm,
 		return -EINVAL;
 	}
 
-	SMSM_INFO("Setting up inbound entry, IRQ %d\n", irq);
-
 	ret = devm_request_threaded_irq(smsm->dev, irq,
 					NULL, smsm_intr,
 					IRQF_ONESHOT,
@@ -453,13 +456,11 @@ static int smsm_inbound_entry(struct qcom_smsm *smsm,
 		return ret;
 	}
 
-	entry->domain = irq_domain_add_linear(node, 32, &smsm_irq_ops, entry);
+	entry->domain = irq_domain_create_linear(of_fwnode_handle(node), 32, &smsm_irq_ops, entry);
 	if (!entry->domain) {
 		dev_err(smsm->dev, "failed to add irq_domain\n");
 		return -ENOMEM;
 	}
-
-	SMSM_INFO("Inbound entry setup complete, IRQ %d\n", irq);
 
 	return 0;
 }
@@ -486,11 +487,10 @@ static int smsm_get_size_info(struct qcom_smsm *smsm)
 	} *info;
 
 	info = qcom_smem_get(QCOM_SMEM_HOST_ANY, SMEM_SMSM_SIZE_INFO, &size);
-	if (IS_ERR(info) && PTR_ERR(info) != -ENOENT) {
-		if (PTR_ERR(info) != -EPROBE_DEFER)
-			dev_err(smsm->dev, "unable to retrieve smsm size info\n");
-		return PTR_ERR(info);
-	} else if (IS_ERR(info) || size != sizeof(*info)) {
+	if (IS_ERR(info) && PTR_ERR(info) != -ENOENT)
+		return dev_err_probe(smsm->dev, PTR_ERR(info),
+				     "unable to retrieve smsm size info\n");
+	else if (IS_ERR(info) || size != sizeof(*info)) {
 		dev_warn(smsm->dev, "no smsm size info, using defaults\n");
 		smsm->num_entries = SMSM_DEFAULT_NUM_ENTRIES;
 		smsm->num_hosts = SMSM_DEFAULT_NUM_HOSTS;
@@ -519,10 +519,6 @@ static int qcom_smsm_probe(struct platform_device *pdev)
 	u32 id;
 	int ret;
 
-	/* Initialize IPC logging context */
-	if (!smsm_ilc)
-		smsm_ilc = ipc_log_context_create(SMSM_LOG_PAGE_CNT, "smsm", 0);
-
 	smsm = devm_kzalloc(&pdev->dev, sizeof(*smsm), GFP_KERNEL);
 	if (!smsm)
 		return -ENOMEM;
@@ -548,7 +544,7 @@ static int qcom_smsm_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	for_each_child_of_node(pdev->dev.of_node, local_node) {
-		if (of_find_property(local_node, "#qcom,smem-state-cells", NULL))
+		if (of_property_present(local_node, "#qcom,smem-state-cells"))
 			break;
 	}
 	if (!local_node) {
@@ -560,8 +556,16 @@ static int qcom_smsm_probe(struct platform_device *pdev)
 			     "qcom,local-host",
 			     &smsm->local_host);
 
+	smsm->mbox_client.dev = &pdev->dev;
+	smsm->mbox_client.knows_txdone = true;
+
 	/* Parse the host properties */
 	for (id = 0; id < smsm->num_hosts; id++) {
+		/* Try using mbox interface first, otherwise fall back to syscon */
+		ret = smsm_parse_mbox(smsm, id);
+		if (!ret)
+			continue;
+
 		ret = smsm_parse_ipc(smsm, id);
 		if (ret < 0)
 			goto out_put;
@@ -648,6 +652,9 @@ unwind_interfaces:
 
 	qcom_smem_state_unregister(smsm->state);
 out_put:
+	for (id = 0; id < smsm->num_hosts; id++)
+		mbox_free_channel(smsm->hosts[id].mbox_chan);
+
 	of_node_put(local_node);
 	return ret;
 }
@@ -655,11 +662,14 @@ out_put:
 static void qcom_smsm_remove(struct platform_device *pdev)
 {
 	struct qcom_smsm *smsm = platform_get_drvdata(pdev);
-	unsigned int id;
+	unsigned id;
 
 	for (id = 0; id < smsm->num_entries; id++)
 		if (smsm->entries[id].domain)
 			irq_domain_remove(smsm->entries[id].domain);
+
+	for (id = 0; id < smsm->num_hosts; id++)
+		mbox_free_channel(smsm->hosts[id].mbox_chan);
 
 	qcom_smem_state_unregister(smsm->state);
 }
@@ -673,12 +683,12 @@ MODULE_DEVICE_TABLE(of, qcom_smsm_of_match);
 static struct platform_driver qcom_smsm_driver = {
 	.probe = qcom_smsm_probe,
 	.remove = qcom_smsm_remove,
-	.driver  = {
-		.name  = "qcom-smsm",
+	.driver = {
+		.name = "qcom-smsm",
 		.of_match_table = qcom_smsm_of_match,
 	},
 };
 module_platform_driver(qcom_smsm_driver);
 
 MODULE_DESCRIPTION("Qualcomm Shared Memory State Machine driver");
-MODULE_LICENSE("GPL");
+MODULE_LICENSE("GPL v2");

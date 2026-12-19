@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/amba/bus.h>
@@ -15,19 +15,26 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
-#include <linux/platform_device.h>
-#include <linux/firmware/qcom/qcom_scm.h>
-#include <linux/suspend.h>
 
 #include "coresight-priv.h"
-#include "coresight-common.h"
-#include "coresight-tpda.h"
 #include "coresight-tpdm.h"
-#include "coresight-trace-noc.h"
 
 DEFINE_CORESIGHT_DEVLIST(tpdm_devs, "tpdm");
 
-static int coresight_get_aggre_atid(struct coresight_device *csdev);
+static bool tpdm_has_dsb_dataset(struct tpdm_drvdata *drvdata)
+{
+	return (drvdata->datasets & TPDM_PIDR0_DS_DSB);
+}
+
+static bool tpdm_has_cmb_dataset(struct tpdm_drvdata *drvdata)
+{
+	return (drvdata->datasets & TPDM_PIDR0_DS_CMB);
+}
+
+static bool tpdm_has_mcmb_dataset(struct tpdm_drvdata *drvdata)
+{
+	return (drvdata->datasets & TPDM_PIDR0_DS_MCMB);
+}
 
 /* Read dataset array member with the index number */
 static ssize_t tpdm_simple_dataset_show(struct device *dev,
@@ -206,8 +213,7 @@ static umode_t tpdm_cmb_is_visible(struct kobject *kobj,
 	struct device *dev = kobj_to_dev(kobj);
 	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev->parent);
 
-	if (drvdata && (tpdm_has_cmb_dataset(drvdata) ||
-			tpdm_has_mcmb_dataset(drvdata)))
+	if (drvdata && drvdata->cmb)
 		return attr->mode;
 
 	return 0;
@@ -267,10 +273,8 @@ static void tpdm_reset_datasets(struct tpdm_drvdata *drvdata)
 		drvdata->dsb->trig_type = false;
 	}
 
-	if (drvdata->cmb) {
+	if (drvdata->cmb)
 		memset(drvdata->cmb, 0, sizeof(struct cmb_dataset));
-		drvdata->cmb->trig_ts = true;
-	}
 }
 
 static void set_dsb_mode(struct tpdm_drvdata *drvdata, u32 *val)
@@ -411,8 +415,7 @@ static void tpdm_enable_cmb(struct tpdm_drvdata *drvdata)
 {
 	u32 val, i;
 
-	if (!(tpdm_has_cmb_dataset(drvdata) ||
-		tpdm_has_mcmb_dataset(drvdata)))
+	if (!drvdata->cmb)
 		return;
 
 	/* Configure pattern registers */
@@ -442,14 +445,14 @@ static void tpdm_enable_cmb(struct tpdm_drvdata *drvdata)
 
 	if (tpdm_has_mcmb_dataset(drvdata)) {
 		val &= ~TPDM_CMB_CR_XTRIG_LNSEL;
-		/*Set the lane participates in tghe output pattern*/
+		/* Set the lane participates in the output pattern */
 		val |= FIELD_PREP(TPDM_CMB_CR_XTRIG_LNSEL,
-			drvdata->cmb->mcmb->mcmb_trig_lane);
+			drvdata->cmb->mcmb.trig_lane);
 
 		/* Set the enablement of the lane */
 		val &= ~TPDM_CMB_CR_E_LN;
 		val |= FIELD_PREP(TPDM_CMB_CR_E_LN,
-			drvdata->cmb->mcmb->mcmb_lane_select);
+			drvdata->cmb->mcmb.lane_select);
 	}
 
 	/* Set the enable bit of CMB control register to 1 */
@@ -476,25 +479,24 @@ static void __tpdm_enable(struct tpdm_drvdata *drvdata)
 }
 
 static int tpdm_enable(struct coresight_device *csdev, struct perf_event *event,
-		       enum cs_mode mode)
+		       enum cs_mode mode,
+		       __maybe_unused struct coresight_path *path)
 {
 	struct tpdm_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
-	int ret = -EINVAL;
 
-	if (!coresight_take_mode(csdev, mode)) {
-		/* Someone is already using the tracer */
+	spin_lock(&drvdata->spinlock);
+	if (drvdata->enable) {
+		spin_unlock(&drvdata->spinlock);
 		return -EBUSY;
 	}
 
-	spin_lock(&drvdata->spinlock);
-	ret = coresight_get_aggre_atid(csdev);
-	if (ret < 0) {
+	if (!coresight_take_mode(csdev, mode)) {
 		spin_unlock(&drvdata->spinlock);
-		return ret;
+		return -EBUSY;
 	}
-	drvdata->traceid = ret;
-	coresight_csr_set_etr_atid(csdev, drvdata->traceid, true, NULL);
+
 	__tpdm_enable(drvdata);
+	drvdata->enable = true;
 	spin_unlock(&drvdata->spinlock);
 
 	dev_dbg(drvdata->dev, "TPDM tracing enabled\n");
@@ -518,8 +520,7 @@ static void tpdm_disable_cmb(struct tpdm_drvdata *drvdata)
 {
 	u32 val;
 
-	if (!(tpdm_has_cmb_dataset(drvdata) ||
-		tpdm_has_mcmb_dataset(drvdata)))
+	if (!drvdata->cmb)
 		return;
 
 	val = readl_relaxed(drvdata->base + TPDM_CMB_CR);
@@ -544,16 +545,18 @@ static void tpdm_disable(struct coresight_device *csdev,
 {
 	struct tpdm_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
 
-	if (coresight_get_mode(csdev) == CS_MODE_SYSFS) {
-		spin_lock(&drvdata->spinlock);
-		__tpdm_disable(drvdata);
-		coresight_csr_set_etr_atid(csdev, drvdata->traceid, false, NULL);
-		drvdata->traceid = 0;
+	spin_lock(&drvdata->spinlock);
+	if (!drvdata->enable) {
 		spin_unlock(&drvdata->spinlock);
-
-		coresight_set_mode(csdev, CS_MODE_DISABLED);
-		dev_dbg(drvdata->dev, "TPDM tracing disabled\n");
+		return;
 	}
+
+	__tpdm_disable(drvdata);
+	coresight_set_mode(csdev, CS_MODE_DISABLED);
+	drvdata->enable = false;
+	spin_unlock(&drvdata->spinlock);
+
+	dev_dbg(drvdata->dev, "TPDM tracing disabled\n");
 }
 
 static const struct coresight_ops_source tpdm_source_ops = {
@@ -579,22 +582,11 @@ static int tpdm_datasets_setup(struct tpdm_drvdata *drvdata)
 		if (!drvdata->dsb)
 			return -ENOMEM;
 	}
-	if (tpdm_has_cmb_dataset(drvdata) && (!drvdata->cmb)) {
+	if ((tpdm_has_cmb_dataset(drvdata) || tpdm_has_mcmb_dataset(drvdata))
+			&& (!drvdata->cmb)) {
 		drvdata->cmb = devm_kzalloc(drvdata->dev,
 						sizeof(*drvdata->cmb), GFP_KERNEL);
 		if (!drvdata->cmb)
-			return -ENOMEM;
-	}
-
-	if (tpdm_has_mcmb_dataset(drvdata) && (!drvdata->cmb)) {
-		drvdata->cmb = devm_kzalloc(drvdata->dev,
-						sizeof(*drvdata->cmb), GFP_KERNEL);
-		if (!drvdata->cmb)
-			return -ENOMEM;
-		drvdata->cmb->mcmb = devm_kzalloc(drvdata->dev,
-						sizeof(*drvdata->cmb->mcmb),
-						GFP_KERNEL);
-		if (!drvdata->cmb->mcmb)
 			return -ENOMEM;
 	}
 
@@ -641,91 +633,31 @@ static ssize_t integration_test_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	if (val != 1)
+	if (val != 1 && val != 2)
 		return -EINVAL;
 
-	if (coresight_get_mode(drvdata->csdev) != CS_MODE_SYSFS)
+	if (!drvdata->enable)
 		return -EINVAL;
 
+	if (val == 1)
+		val = ATBCNTRL_VAL_64;
+	else
+		val = ATBCNTRL_VAL_32;
 	CS_UNLOCK(drvdata->base);
 	writel_relaxed(0x1, drvdata->base + TPDM_ITCNTRL);
-	for (i = 1; i < INTEGRATION_TEST_CYCLE; i++) {
-		writel_relaxed(ATBCNTRL_VAL_32_CMB, drvdata->base +  TPDM_ITATBCNTRL);
-		writel_relaxed(ATBCNTRL_VAL_64_CMB, drvdata->base + TPDM_ITATBCNTRL);
-		writel_relaxed(ATBCNTRL_VAL_64, drvdata->base + TPDM_ITATBCNTRL);
-		writel_relaxed(ATBCNTRL_VAL_32, drvdata->base + TPDM_ITATBCNTRL);
-	}
+
+	for (i = 0; i < INTEGRATION_TEST_CYCLE; i++)
+		writel_relaxed(val, drvdata->base + TPDM_ITATBCNTRL);
+
 	writel_relaxed(0, drvdata->base + TPDM_ITCNTRL);
 	CS_LOCK(drvdata->base);
 	return size;
 }
 static DEVICE_ATTR_WO(integration_test);
 
-static bool coresight_is_tpda_device(struct coresight_device *csdev)
-{
-	if (strnstr(dev_name(&csdev->dev), TPDA_KEY,
-			strlen(dev_name(&csdev->dev))))
-		return true;
-
-	return false;
-}
-
-static bool coresight_is_trace_noc_device(struct coresight_device *csdev)
-{
-	if (strnstr(dev_name(&csdev->dev), TRACE_NOC_KEY,
-			strlen(dev_name(&csdev->dev))))
-		return true;
-
-	return false;
-}
-static int coresight_get_aggre_atid(struct coresight_device *csdev)
-{
-	int i, atid;
-	struct tpda_drvdata *tpda_drvdata;
-	struct trace_noc_drvdata *trace_noc_drvdata;
-
-	if (coresight_is_tpda_device(csdev)) {
-		tpda_drvdata = dev_get_drvdata(csdev->dev.parent);
-		return tpda_drvdata->atid;
-	} else if (coresight_is_trace_noc_device(csdev)) {
-		trace_noc_drvdata = dev_get_drvdata(csdev->dev.parent);
-		if (trace_noc_drvdata->atid)
-			return trace_noc_drvdata->atid;
-	}
-
-	/*
-	 * Recursively explore each port found on this element.
-	 */
-	for (i = 0; i < csdev->pdata->nr_outconns; i++) {
-		struct coresight_device *child_dev;
-
-		child_dev = csdev->pdata->out_conns[i]->dest_dev;
-		if (child_dev) {
-			atid = coresight_get_aggre_atid(child_dev);
-			if (atid > 0)
-				return atid;
-		}
-	}
-
-	return -EINVAL;
-}
-
-static ssize_t traceid_show(struct device *dev,
-			    struct device_attribute *attr, char *buf)
-{
-	unsigned long atid;
-	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-
-	atid = drvdata->traceid;
-
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", atid);
-}
-static DEVICE_ATTR_RO(traceid);
-
 static struct attribute *tpdm_attrs[] = {
 	&dev_attr_reset_dataset.attr,
 	&dev_attr_integration_test.attr,
-	&dev_attr_traceid.attr,
 	NULL,
 };
 
@@ -750,8 +682,7 @@ static ssize_t dsb_mode_store(struct device *dev,
 	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	unsigned long val;
 
-	if ((kstrtoul(buf, 0, &val)) || (val < 0) ||
-			(val & ~TPDM_DSB_MODE_MASK))
+	if ((kstrtoul(buf, 0, &val)) || (val & ~TPDM_DSB_MODE_MASK))
 		return -EINVAL;
 
 	spin_lock(&drvdata->spinlock);
@@ -1108,7 +1039,7 @@ static ssize_t mcmb_trig_lane_show(struct device *dev,
 	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev->parent);
 
 	return sysfs_emit(buf, "%u\n",
-			  (unsigned int)drvdata->cmb->mcmb->mcmb_trig_lane);
+			  (unsigned int)drvdata->cmb->mcmb.trig_lane);
 }
 
 static ssize_t mcmb_trig_lane_store(struct device *dev,
@@ -1123,7 +1054,7 @@ static ssize_t mcmb_trig_lane_store(struct device *dev,
 		return -EINVAL;
 
 	guard(spinlock)(&drvdata->spinlock);
-	drvdata->cmb->mcmb->mcmb_trig_lane = val;
+	drvdata->cmb->mcmb.trig_lane = val;
 
 	return size;
 }
@@ -1136,7 +1067,7 @@ static ssize_t mcmb_lanes_select_show(struct device *dev,
 	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev->parent);
 
 	return sysfs_emit(buf, "%u\n",
-			  (unsigned int)drvdata->cmb->mcmb->mcmb_lane_select);
+			  (unsigned int)drvdata->cmb->mcmb.lane_select);
 }
 
 static ssize_t mcmb_lanes_select_store(struct device *dev,
@@ -1147,11 +1078,11 @@ static ssize_t mcmb_lanes_select_store(struct device *dev,
 	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	unsigned long val;
 
-	if (kstrtoul(buf, 0, &val))
+	if (kstrtoul(buf, 0, &val) || (val & ~TPDM_MCMB_E_LN_MASK))
 		return -EINVAL;
 
 	guard(spinlock)(&drvdata->spinlock);
-	drvdata->cmb->mcmb->mcmb_lane_select = val & TPDM_MCMB_E_LN_MASK;
+	drvdata->cmb->mcmb.lane_select = val & TPDM_MCMB_E_LN_MASK;
 
 	return size;
 }
@@ -1418,7 +1349,6 @@ static int tpdm_probe(struct amba_device *adev, const struct amba_id *id)
 	struct coresight_platform_data *pdata;
 	struct tpdm_drvdata *drvdata;
 	struct coresight_desc desc = { 0 };
-	u32 dump_state = 0;
 	int ret;
 
 	pdata = coresight_get_platform_data(dev);
@@ -1426,25 +1356,12 @@ static int tpdm_probe(struct amba_device *adev, const struct amba_id *id)
 		return PTR_ERR(pdata);
 	adev->dev.platform_data = pdata;
 
-	if (of_property_read_bool(adev->dev.of_node, "qcom,hw-enable-check")) {
-		ret = qcom_scm_get_sec_dump_state(&dump_state);
-		if (ret || !dump_state)
-			return -ENXIO;
-	}
-
 	/* driver data*/
 	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
 	if (!drvdata)
 		return -ENOMEM;
 	drvdata->dev = &adev->dev;
 	dev_set_drvdata(dev, drvdata);
-
-	drvdata->atclk = devm_clk_get_optional_enabled(dev, "atclk"); /* optional */
-	if (IS_ERR(drvdata->atclk)) {
-		ret = PTR_ERR(drvdata->atclk);
-		dev_err(dev, "enable/get atclk fail, ret = %d\n", ret);
-		return  ret == -ETIMEDOUT ? -EPROBE_DEFER : ret;
-	}
 
 	base = devm_ioremap_resource(dev, &adev->res);
 	if (IS_ERR(base))
@@ -1482,7 +1399,8 @@ static int tpdm_probe(struct amba_device *adev, const struct amba_id *id)
 	spin_lock_init(&drvdata->spinlock);
 
 	/* Decrease pm refcount when probe is done.*/
-	pm_runtime_put_sync(&adev->dev);
+	pm_runtime_put(&adev->dev);
+
 	return 0;
 }
 
@@ -1493,70 +1411,14 @@ static void tpdm_remove(struct amba_device *adev)
 	coresight_unregister(drvdata->csdev);
 }
 
-#ifdef CONFIG_DEEPSLEEP
-static int tpdm_suspend(struct device *dev)
-{
-	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev);
-
-	if (pm_suspend_target_state == PM_SUSPEND_MEM)
-		coresight_disable_sysfs(drvdata->csdev);
-
-	return 0;
-}
-#endif
-
-#ifdef CONFIG_HIBERNATION
-static int tpdm_freeze(struct device *dev)
-{
-	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev);
-
-	coresight_disable_sysfs(drvdata->csdev);
-
-	return 0;
-}
-#endif
-
-#ifdef CONFIG_PM
-static int tpdm_runtime_suspend(struct device *dev)
-{
-	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev);
-
-	if (drvdata && !IS_ERR(drvdata->atclk))
-		clk_disable_unprepare(drvdata->atclk);
-
-	return 0;
-}
-
-static int tpdm_runtime_resume(struct device *dev)
-{
-	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev);
-
-	if (drvdata && !IS_ERR(drvdata->atclk))
-		clk_prepare_enable(drvdata->atclk);
-
-	return 0;
-}
-#endif
-
-static const struct dev_pm_ops tpdm_dev_pm_ops = {
-#ifdef CONFIG_DEEPSLEEP
-	.suspend = tpdm_suspend,
-#endif
-#ifdef CONFIG_HIBERNATION
-	.freeze  = tpdm_freeze,
-#endif
-	SET_RUNTIME_PM_OPS(tpdm_runtime_suspend, tpdm_runtime_resume, NULL)
-
-};
-
 /*
  * Different TPDM has different periph id.
  * The difference is 0-7 bits' value. So ignore 0-7 bits.
  */
-static struct amba_id tpdm_ids[] = {
+static const struct amba_id tpdm_ids[] = {
 	{
-		.id = 0x000f0e00,
-		.mask = 0x000fff00,
+		.id	= 0x001f0e00,
+		.mask	= 0x00ffff00,
 	},
 	{ 0, 0, NULL },
 };
@@ -1564,7 +1426,6 @@ static struct amba_id tpdm_ids[] = {
 static struct amba_driver tpdm_driver = {
 	.drv = {
 		.name   = "coresight-tpdm",
-		.pm = &tpdm_dev_pm_ops,
 		.suppress_bind_attrs = true,
 	},
 	.probe          = tpdm_probe,
@@ -1572,170 +1433,7 @@ static struct amba_driver tpdm_driver = {
 	.remove		= tpdm_remove,
 };
 
-static int static_tpdm_enable(struct coresight_device *csdev,
-			       struct perf_event *event, enum cs_mode mode)
-{
-	int ret = 0;
-	struct tpdm_drvdata *drvdata =
-		 dev_get_drvdata(csdev->dev.parent);
-
-	if (!coresight_take_mode(csdev, mode)) {
-		dev_err(drvdata->dev,
-			"TPDM setup already enabled,Skipping enable\n");
-		return ret;
-	}
-
-	ret = coresight_get_aggre_atid(csdev);
-	if (ret < 0)
-		return ret;
-
-	drvdata->traceid = ret;
-	coresight_csr_set_etr_atid(csdev, drvdata->traceid, true, NULL);
-
-	dev_info(drvdata->dev, "TPDM tracing enabled\n");
-
-	return 0;
-}
-
-static void static_tpdm_disable(struct coresight_device *csdev,
-				 struct perf_event *event)
-{
-	struct tpdm_drvdata *drvdata =
-		 dev_get_drvdata(csdev->dev.parent);
-
-	if (coresight_get_mode(csdev) == CS_MODE_DISABLED) {
-		dev_err(drvdata->dev,
-			"TPDM setup already disabled, Skipping disable\n");
-		return;
-	}
-
-	coresight_set_mode(csdev, CS_MODE_DISABLED);
-	coresight_csr_set_etr_atid(csdev, drvdata->traceid, false, NULL);
-	drvdata->traceid = 0;
-
-	dev_info(drvdata->dev, "TPDM tracing disabled\n");
-}
-
-static const struct coresight_ops_source static_tpdm_source_ops = {
-	.enable		= static_tpdm_enable,
-	.disable	= static_tpdm_disable,
-};
-
-static const struct coresight_ops static_tpdm_cs_ops = {
-	.source_ops	= &static_tpdm_source_ops,
-};
-
-static struct attribute *static_tpdm_attrs[] = {
-	&dev_attr_traceid.attr,
-	NULL,
-};
-
-static struct attribute_group static_tpdm_attr_grp = {
-	.attrs = static_tpdm_attrs,
-};
-
-static const struct attribute_group *static_tpdm_attr_grps[] = {
-	&static_tpdm_attr_grp,
-	NULL,
-};
-
-static int static_tpdm_probe(struct platform_device *pdev)
-{
-	struct device *dev = &pdev->dev;
-	struct coresight_platform_data *pdata;
-	struct tpdm_drvdata *drvdata;
-	struct coresight_desc desc = { 0 };
-
-	desc.name = coresight_alloc_device_name(&tpdm_devs, dev);
-	if (!desc.name)
-		return -ENOMEM;
-
-	desc.type = CORESIGHT_DEV_TYPE_SOURCE;
-	desc.subtype.source_subtype =
-				CORESIGHT_DEV_SUBTYPE_SOURCE_TPDM;
-	desc.ops = &static_tpdm_cs_ops;
-	desc.groups = static_tpdm_attr_grps;
-
-	pdata = coresight_get_platform_data(dev);
-	if (IS_ERR(pdata))
-		return PTR_ERR(pdata);
-	pdev->dev.platform_data = pdata;
-
-	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
-	if (!drvdata)
-		return -ENOMEM;
-
-	drvdata->dev = &pdev->dev;
-	platform_set_drvdata(pdev, drvdata);
-
-	desc.pdata = pdev->dev.platform_data;
-	desc.dev = &pdev->dev;
-	drvdata->csdev = coresight_register(&desc);
-	if (IS_ERR(drvdata->csdev))
-		return PTR_ERR(drvdata->csdev);
-
-	pm_runtime_enable(dev);
-
-	dev_info(dev, "static tpdm initialized\n");
-
-	return 0;
-}
-
-static void static_tpdm_remove(struct platform_device *pdev)
-{
-	struct tpdm_drvdata *drvdata = platform_get_drvdata(pdev);
-	struct device *dev = &pdev->dev;
-
-	pm_runtime_disable(dev);
-
-	coresight_unregister(drvdata->csdev);
-}
-
-static const struct of_device_id static_tpdm_match[] = {
-	{.compatible = "qcom,coresight-static-tpdm"},
-	{}
-};
-
-MODULE_DEVICE_TABLE(of, static_tpdm_match);
-
-static struct platform_driver static_tpdm_driver = {
-	.probe          = static_tpdm_probe,
-	.remove          = static_tpdm_remove,
-	.driver         = {
-		.name   = "coresight-static-tpdm",
-		/* THIS_MODULE is taken care of by platform_driver_register() */
-		.of_match_table = static_tpdm_match,
-		.suppress_bind_attrs = true,
-	},
-};
-
-static int __init tpdm_init(void)
-{
-	int ret;
-
-	ret = platform_driver_register(&static_tpdm_driver);
-	if (ret) {
-		pr_info("Error registering platform driver\n");
-		return ret;
-	}
-
-	ret = amba_driver_register(&tpdm_driver);
-	if (ret) {
-		pr_info("Error registering amba driver\n");
-		platform_driver_unregister(&static_tpdm_driver);
-	}
-
-	return ret;
-}
-
-static void __exit tpdm_exit(void)
-{
-	platform_driver_unregister(&static_tpdm_driver);
-	amba_driver_unregister(&tpdm_driver);
-}
-
-module_init(tpdm_init);
-module_exit(tpdm_exit);
+module_amba_driver(tpdm_driver);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Trace, Profiling & Diagnostic Monitor driver");

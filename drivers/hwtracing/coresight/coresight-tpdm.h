@@ -28,16 +28,16 @@
 #define TPDM_CMB_CR_ENA		BIT(0)
 /* Trace collection mode for CMB subunit */
 #define TPDM_CMB_CR_MODE	BIT(1)
+/* MCMB trigger lane select */
+#define TPDM_CMB_CR_XTRIG_LNSEL		GENMASK(20, 18)
+/* MCMB lane enablement */
+#define TPDM_CMB_CR_E_LN		GENMASK(17, 10)
 /* Timestamp control for pattern match */
 #define TPDM_CMB_TIER_PATT_TSENAB	BIT(0)
 /* CMB CTI timestamp request */
 #define TPDM_CMB_TIER_XTRIG_TSENAB	BIT(1)
 /* For timestamp fo all trace */
 #define TPDM_CMB_TIER_TS_ALL		BIT(2)
-/* MCMB trigger lane select */
-#define TPDM_CMB_CR_XTRIG_LNSEL		GENMASK(20, 18)
-/* MCMB lane enablement */
-#define TPDM_CMB_CR_E_LN		GENMASK(17, 10)
 
 /* Patten register number */
 #define TPDM_CMB_MAX_PATT		2
@@ -48,7 +48,7 @@
 /* MAX lanes in the output pattern for MCMB configurations*/
 #define TPDM_MCMB_MAX_LANES 8
 
-/* High performance mode */
+/* Filter bit 0~7 from the value for CR_E_LN */
 #define TPDM_MCMB_E_LN_MASK		GENMASK(7, 0)
 
 /* DSB Subunit Registers */
@@ -105,10 +105,8 @@
 #define TPDM_ITCNTRL		(0xF00)
 
 /* Register value for integration test */
-#define ATBCNTRL_VAL_32		0x400e9700
-#define ATBCNTRL_VAL_64		0x401e9700
-#define ATBCNTRL_VAL_32_CMB	0x400e9600
-#define ATBCNTRL_VAL_64_CMB	0x401e9600
+#define ATBCNTRL_VAL_32		0xC00F1409
+#define ATBCNTRL_VAL_64		0xC01F1409
 
 /*
  * Number of cycles to write value when
@@ -227,9 +225,6 @@
 		tpdm_simple_dataset_rw(msr##nr,			\
 		CMB_MSR, nr)
 
-#define TPDA_KEY	"tpda"
-#define TRACE_NOC_KEY	"tracenoc"
-
 /**
  * struct dsb_dataset - specifics associated to dsb dataset
  * @mode:             DSB programming mode
@@ -263,16 +258,6 @@ struct dsb_dataset {
 };
 
 /**
- * struct mcmb_dataset
- * @mcmb_trig_lane:       Save data for trigger lane
- * @mcmb_lane_select:     Save data for lane enablement
- */
-struct mcmb_dataset {
-	uint8_t		mcmb_trig_lane;
-	uint8_t		mcmb_lane_select;
-};
-
-/**
  * struct cmb_dataset
  * @trace_mode:       Dataset collection mode
  * @patt_val:         Save value for pattern
@@ -283,7 +268,9 @@ struct mcmb_dataset {
  * @patt_ts:          Indicates if pattern match for timestamp is enabled.
  * @trig_ts:          Indicates if CTI trigger for timestamp is enabled.
  * @ts_all:           Indicates if timestamp is enabled for all packets.
- * @mcmb:             Save data for mcmb tpdm
+ * struct mcmb_dataset
+ * @mcmb_trig_lane:       Save data for trigger lane
+ * @mcmb_lane_select:     Save data for lane enablement
  */
 struct cmb_dataset {
 	u32			trace_mode;
@@ -295,7 +282,10 @@ struct cmb_dataset {
 	bool			patt_ts;
 	bool			trig_ts;
 	bool			ts_all;
-	struct mcmb_dataset	*mcmb;
+	struct {
+		u8		trig_lane;
+		u8		lane_select;
+	} mcmb;
 };
 
 /**
@@ -317,13 +307,12 @@ struct tpdm_drvdata {
 	struct device		*dev;
 	struct coresight_device	*csdev;
 	spinlock_t		spinlock;
-	int			traceid;
+	bool			enable;
 	unsigned long		datasets;
 	struct dsb_dataset	*dsb;
 	struct cmb_dataset	*cmb;
 	u32			dsb_msr_num;
 	u32			cmb_msr_num;
-	struct clk		*atclk;
 };
 
 /* Enumerate members of various datasets */
@@ -354,19 +343,4 @@ struct tpdm_dataset_attribute {
 	enum dataset_mem mem;
 	u32 idx;
 };
-
-static bool tpdm_has_dsb_dataset(struct tpdm_drvdata *drvdata)
-{
-	return (drvdata->datasets & TPDM_PIDR0_DS_DSB);
-}
-
-static bool tpdm_has_cmb_dataset(struct tpdm_drvdata *drvdata)
-{
-	return (drvdata->datasets & TPDM_PIDR0_DS_CMB);
-}
-
-static bool tpdm_has_mcmb_dataset(struct tpdm_drvdata *drvdata)
-{
-	return (drvdata->datasets & TPDM_PIDR0_DS_MCMB);
-}
 #endif  /* _CORESIGHT_CORESIGHT_TPDM_H */

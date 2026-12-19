@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/clk-provider.h>
@@ -23,21 +23,11 @@
 #include "common.h"
 #include "gdsc.h"
 #include "reset.h"
-#include "vdd-level.h"
 
-static DEFINE_VDD_REGULATORS(vdd_cx, VDD_HIGH_L1 + 1, 1, vdd_corner);
-static DEFINE_VDD_REGULATORS(vdd_mx, VDD_HIGH_L1 + 1, 1, vdd_corner);
-static DEFINE_VDD_REGULATORS(vdd_gmxc, VDD_HIGH_L1 + 1, 1, vdd_corner);
-
-static struct clk_vdd_class *gpu_cc_x1p42100_regulators[] = {
-	&vdd_cx,
-	&vdd_mx,
-	&vdd_gmxc,
-};
-
-static struct clk_vdd_class *gpu_cc_x1p42100_regulators_1[] = {
-	&vdd_cx,
-	&vdd_mx,
+enum {
+	DT_BI_TCXO,
+	DT_GPLL0_OUT_MAIN,
+	DT_GPLL0_OUT_MAIN_DIV,
 };
 
 enum {
@@ -55,8 +45,6 @@ static const struct pll_vco lucid_ole_vco[] = {
 /* 560.0 MHz Configuration */
 static const struct alpha_pll_config gpu_cc_pll0_config = {
 	.l = 0x1d,
-	.cal_l = 0x44,
-	.cal_l_ringosc = 0x44,
 	.alpha = 0x2aaa,
 	.config_ctl_val = 0x20485699,
 	.config_ctl_hi_val = 0x00182261,
@@ -78,20 +66,10 @@ static struct clk_alpha_pll gpu_cc_pll0 = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gpu_cc_pll0",
 			.parent_data = &(const struct clk_parent_data) {
-				.fw_name = "bi_tcxo",
+				.index = DT_BI_TCXO,
 			},
 			.num_parents = 1,
-			.ops = &clk_alpha_pll_lucid_ole_ops,
-		},
-		.vdd_data = {
-			.vdd_class = &vdd_gmxc,
-			.num_rate_max = VDD_NUM,
-			.rate_max = (unsigned long[VDD_NUM]) {
-				[VDD_LOWER_D1] = 615000000,
-				[VDD_LOW] = 1100000000,
-				[VDD_LOW_L1] = 1600000000,
-				[VDD_NOMINAL] = 2000000000,
-				[VDD_HIGH_L1] = 2300000000},
+			.ops = &clk_alpha_pll_lucid_evo_ops,
 		},
 	},
 };
@@ -99,8 +77,6 @@ static struct clk_alpha_pll gpu_cc_pll0 = {
 /* 440.0 MHz Configuration */
 static const struct alpha_pll_config gpu_cc_pll1_config = {
 	.l = 0x16,
-	.cal_l = 0x44,
-	.cal_l_ringosc = 0x44,
 	.alpha = 0xeaaa,
 	.config_ctl_val = 0x20485699,
 	.config_ctl_hi_val = 0x00182261,
@@ -122,20 +98,10 @@ static struct clk_alpha_pll gpu_cc_pll1 = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gpu_cc_pll1",
 			.parent_data = &(const struct clk_parent_data) {
-				.fw_name = "bi_tcxo",
+				.index = DT_BI_TCXO,
 			},
 			.num_parents = 1,
-			.ops = &clk_alpha_pll_lucid_ole_ops,
-		},
-		.vdd_data = {
-			.vdd_class = &vdd_mx,
-			.num_rate_max = VDD_NUM,
-			.rate_max = (unsigned long[VDD_NUM]) {
-				[VDD_LOWER_D1] = 615000000,
-				[VDD_LOW] = 1100000000,
-				[VDD_LOW_L1] = 1600000000,
-				[VDD_NOMINAL] = 2000000000,
-				[VDD_HIGH_L1] = 2300000000},
+			.ops = &clk_alpha_pll_lucid_evo_ops,
 		},
 	},
 };
@@ -147,9 +113,9 @@ static const struct parent_map gpu_cc_parent_map_0[] = {
 };
 
 static const struct clk_parent_data gpu_cc_parent_data_0[] = {
-	{ .fw_name = "bi_tcxo" },
-	{ .fw_name = "gpll0_out_main" },
-	{ .fw_name = "gpll0_out_main_div" },
+	{ .index = DT_BI_TCXO },
+	{ .index = DT_GPLL0_OUT_MAIN },
+	{ .index = DT_GPLL0_OUT_MAIN_DIV },
 };
 
 static const struct parent_map gpu_cc_parent_map_1[] = {
@@ -161,11 +127,11 @@ static const struct parent_map gpu_cc_parent_map_1[] = {
 };
 
 static const struct clk_parent_data gpu_cc_parent_data_1[] = {
-	{ .fw_name = "bi_tcxo" },
+	{ .index = DT_BI_TCXO },
 	{ .hw = &gpu_cc_pll0.clkr.hw },
 	{ .hw = &gpu_cc_pll1.clkr.hw },
-	{ .fw_name = "gpll0_out_main" },
-	{ .fw_name = "gpll0_out_main_div" },
+	{ .index = DT_GPLL0_OUT_MAIN },
+	{ .index = DT_GPLL0_OUT_MAIN_DIV },
 };
 
 static const struct parent_map gpu_cc_parent_map_2[] = {
@@ -176,10 +142,10 @@ static const struct parent_map gpu_cc_parent_map_2[] = {
 };
 
 static const struct clk_parent_data gpu_cc_parent_data_2[] = {
-	{ .fw_name = "bi_tcxo" },
+	{ .index = DT_BI_TCXO },
 	{ .hw = &gpu_cc_pll1.clkr.hw },
-	{ .fw_name = "gpll0_out_main" },
-	{ .fw_name = "gpll0_out_main_div" },
+	{ .index = DT_GPLL0_OUT_MAIN },
+	{ .index = DT_GPLL0_OUT_MAIN_DIV },
 };
 
 static const struct freq_tbl ftbl_gpu_cc_ff_clk_src[] = {
@@ -193,20 +159,12 @@ static struct clk_rcg2 gpu_cc_ff_clk_src = {
 	.hid_width = 5,
 	.parent_map = gpu_cc_parent_map_0,
 	.freq_tbl = ftbl_gpu_cc_ff_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gpu_cc_ff_clk_src",
 		.parent_data = gpu_cc_parent_data_0,
 		.num_parents = ARRAY_SIZE(gpu_cc_parent_data_0),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 200000000},
+		.ops = &clk_rcg2_shared_ops,
 	},
 };
 
@@ -223,22 +181,12 @@ static struct clk_rcg2 gpu_cc_gmu_clk_src = {
 	.hid_width = 5,
 	.parent_map = gpu_cc_parent_map_1,
 	.freq_tbl = ftbl_gpu_cc_gmu_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gpu_cc_gmu_clk_src",
 		.parent_data = gpu_cc_parent_data_1,
 		.num_parents = ARRAY_SIZE(gpu_cc_parent_data_1),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_classes = gpu_cc_x1p42100_regulators_1,
-		.num_vdd_classes = ARRAY_SIZE(gpu_cc_x1p42100_regulators_1),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 220000000,
-			[VDD_LOW] = 550000000},
+		.ops = &clk_rcg2_shared_ops,
 	},
 };
 
@@ -248,20 +196,12 @@ static struct clk_rcg2 gpu_cc_hub_clk_src = {
 	.hid_width = 5,
 	.parent_map = gpu_cc_parent_map_2,
 	.freq_tbl = ftbl_gpu_cc_ff_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gpu_cc_hub_clk_src",
 		.parent_data = gpu_cc_parent_data_2,
 		.num_parents = ARRAY_SIZE(gpu_cc_parent_data_2),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 200000000},
+		.ops = &clk_rcg2_shared_ops,
 	},
 };
 
@@ -344,7 +284,7 @@ static struct clk_branch gpu_cc_cx_gmu_clk = {
 				&gpu_cc_gmu_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_DONT_HOLD_STATE | CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT,
 			.ops = &clk_branch2_aon_ops,
 		},
 	},
@@ -358,7 +298,6 @@ static struct clk_branch gpu_cc_cxo_clk = {
 		.enable_mask = BIT(0),
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gpu_cc_cxo_clk",
-			.flags = CLK_DONT_HOLD_STATE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -372,19 +311,6 @@ static struct clk_branch gpu_cc_freq_measure_clk = {
 		.enable_mask = BIT(0),
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gpu_cc_freq_measure_clk",
-			.ops = &clk_branch2_ops,
-		},
-	},
-};
-
-static struct clk_branch gpu_cc_hlos1_vote_gpu_smmu_clk = {
-	.halt_reg = 0x7000,
-	.halt_check = BRANCH_HALT_VOTED,
-	.clkr = {
-		.enable_reg = 0x7000,
-		.enable_mask = BIT(0),
-		.hw.init = &(const struct clk_init_data) {
-			.name = "gpu_cc_hlos1_vote_gpu_smmu_clk",
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -421,6 +347,19 @@ static struct clk_branch gpu_cc_gx_gmu_clk = {
 	},
 };
 
+static struct clk_branch gpu_cc_gx_vsense_clk = {
+	.halt_reg = 0x90b0,
+	.halt_check = BRANCH_HALT_VOTED,
+	.clkr = {
+		.enable_reg = 0x90b0,
+		.enable_mask = BIT(0),
+		.hw.init = &(const struct clk_init_data) {
+			.name = "gpu_cc_gx_vsense_clk",
+			.ops = &clk_branch2_ops,
+		},
+	},
+};
+
 static struct clk_branch gpu_cc_hub_aon_clk = {
 	.halt_reg = 0x93e8,
 	.halt_check = BRANCH_HALT,
@@ -451,7 +390,7 @@ static struct clk_branch gpu_cc_hub_cx_int_clk = {
 				&gpu_cc_hub_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_DONT_HOLD_STATE | CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT,
 			.ops = &clk_branch2_aon_ops,
 		},
 	},
@@ -470,6 +409,45 @@ static struct clk_branch gpu_cc_memnoc_gfx_clk = {
 	},
 };
 
+static struct clk_branch gpu_cc_mnd1x_0_gfx3d_clk = {
+	.halt_reg = 0x9288,
+	.halt_check = BRANCH_HALT,
+	.clkr = {
+		.enable_reg = 0x9288,
+		.enable_mask = BIT(0),
+		.hw.init = &(const struct clk_init_data) {
+			.name = "gpu_cc_mnd1x_0_gfx3d_clk",
+			.ops = &clk_branch2_ops,
+		},
+	},
+};
+
+static struct clk_branch gpu_cc_mnd1x_1_gfx3d_clk = {
+	.halt_reg = 0x928c,
+	.halt_check = BRANCH_HALT,
+	.clkr = {
+		.enable_reg = 0x928c,
+		.enable_mask = BIT(0),
+		.hw.init = &(const struct clk_init_data) {
+			.name = "gpu_cc_mnd1x_1_gfx3d_clk",
+			.ops = &clk_branch2_ops,
+		},
+	},
+};
+
+static struct clk_branch gpu_cc_sleep_clk = {
+	.halt_reg = 0x9134,
+	.halt_check = BRANCH_HALT_VOTED,
+	.clkr = {
+		.enable_reg = 0x9134,
+		.enable_mask = BIT(0),
+		.hw.init = &(const struct clk_init_data) {
+			.name = "gpu_cc_sleep_clk",
+			.ops = &clk_branch2_ops,
+		},
+	},
+};
+
 static struct gdsc gpu_cc_cx_gdsc = {
 	.gdscr = 0x9108,
 	.gds_hw_ctrl = 0x953c,
@@ -480,45 +458,7 @@ static struct gdsc gpu_cc_cx_gdsc = {
 		.name = "gpu_cc_cx_gdsc",
 	},
 	.pwrsts = PWRSTS_OFF_ON,
-	.flags = RETAIN_FF_ENABLE | VOTABLE,
-	.supply = "vdd_cx",
-};
-
-static int gdsc_cx_do_nothing(struct generic_pm_domain *domain)
-{
-	return 0;
-}
-
-static struct gdsc gpu_cc_cx_smmu_gdsc = {
-	.gdscr = 0x9108,
-	.gds_hw_ctrl = 0x953c,
-	.en_rest_wait_val = 0x2,
-	.en_few_wait_val = 0x2,
-	.clk_dis_wait_val = 0xf,
-	.pd = {
-		.name = "gpu_cc_cx_smmu_gdsc",
-		.power_on = gdsc_cx_do_nothing,
-		.power_off = gdsc_cx_do_nothing,
-	},
-	.pwrsts = PWRSTS_OFF_ON,
-	.flags = RETAIN_FF_ENABLE | VOTABLE,
-	.parent = &gpu_cc_cx_gdsc.pd,
-};
-
-static struct gdsc gpu_cc_cx_gmu_gdsc = {
-	.gdscr = 0x9108,
-	.gds_hw_ctrl = 0x953c,
-	.en_rest_wait_val = 0x2,
-	.en_few_wait_val = 0x2,
-	.clk_dis_wait_val = 0xf,
-	.pd = {
-		.name = "gpu_cc_cx_gmu_gdsc",
-		.power_on = gdsc_cx_do_nothing,
-		.power_off = gdsc_cx_do_nothing,
-	},
-	.pwrsts = PWRSTS_OFF_ON,
-	.flags = RETAIN_FF_ENABLE | VOTABLE,
-	.parent = &gpu_cc_cx_gdsc.pd,
+	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
 };
 
 static struct gdsc gpu_cc_gx_gdsc = {
@@ -531,8 +471,7 @@ static struct gdsc gpu_cc_gx_gdsc = {
 		.power_on = gdsc_gx_do_nothing_enable,
 	},
 	.pwrsts = PWRSTS_OFF_ON,
-	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
-	.supply = "vdd_gx_mxc_voter",
+	.flags = CLAMP_IO | POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
 };
 
 static struct clk_regmap *gpu_cc_x1p42100_clocks[] = {
@@ -545,22 +484,23 @@ static struct clk_regmap *gpu_cc_x1p42100_clocks[] = {
 	[GPU_CC_FF_CLK_SRC] = &gpu_cc_ff_clk_src.clkr,
 	[GPU_CC_FREQ_MEASURE_CLK] = &gpu_cc_freq_measure_clk.clkr,
 	[GPU_CC_GMU_CLK_SRC] = &gpu_cc_gmu_clk_src.clkr,
-	[GPU_CC_HLOS1_VOTE_GPU_SMMU_CLK] = &gpu_cc_hlos1_vote_gpu_smmu_clk.clkr,
 	[GPU_CC_GX_ACCU_SHIFT_CLK] = &gpu_cc_gx_accu_shift_clk.clkr,
 	[GPU_CC_GX_GMU_CLK] = &gpu_cc_gx_gmu_clk.clkr,
+	[GPU_CC_GX_VSENSE_CLK] = &gpu_cc_gx_vsense_clk.clkr,
 	[GPU_CC_HUB_AON_CLK] = &gpu_cc_hub_aon_clk.clkr,
 	[GPU_CC_HUB_CLK_SRC] = &gpu_cc_hub_clk_src.clkr,
 	[GPU_CC_HUB_CX_INT_CLK] = &gpu_cc_hub_cx_int_clk.clkr,
 	[GPU_CC_MEMNOC_GFX_CLK] = &gpu_cc_memnoc_gfx_clk.clkr,
+	[GPU_CC_MND1X_0_GFX3D_CLK] = &gpu_cc_mnd1x_0_gfx3d_clk.clkr,
+	[GPU_CC_MND1X_1_GFX3D_CLK] = &gpu_cc_mnd1x_1_gfx3d_clk.clkr,
 	[GPU_CC_PLL0] = &gpu_cc_pll0.clkr,
 	[GPU_CC_PLL1] = &gpu_cc_pll1.clkr,
+	[GPU_CC_SLEEP_CLK] = &gpu_cc_sleep_clk.clkr,
 };
 
 static struct gdsc *gpu_cc_x1p42100_gdscs[] = {
-	[GPU_CC_CX_GDSC] = &gpu_cc_cx_gdsc,
-	[GPU_CC_CX_SMMU_GDSC] = &gpu_cc_cx_smmu_gdsc,
-	[GPU_CC_CX_GMU_GDSC] = &gpu_cc_cx_gmu_gdsc,
-	[GPU_CC_GX_GDSC] = &gpu_cc_gx_gdsc,
+	[GPU_CX_GDSC] = &gpu_cc_cx_gdsc,
+	[GPU_GX_GDSC] = &gpu_cc_gx_gdsc,
 };
 
 static const struct qcom_reset_map gpu_cc_x1p42100_resets[] = {
@@ -583,14 +523,12 @@ static const struct regmap_config gpu_cc_x1p42100_regmap_config = {
 	.fast_io = true,
 };
 
-static struct qcom_cc_desc gpu_cc_x1p42100_desc = {
+static const struct qcom_cc_desc gpu_cc_x1p42100_desc = {
 	.config = &gpu_cc_x1p42100_regmap_config,
 	.clks = gpu_cc_x1p42100_clocks,
 	.num_clks = ARRAY_SIZE(gpu_cc_x1p42100_clocks),
 	.resets = gpu_cc_x1p42100_resets,
 	.num_resets = ARRAY_SIZE(gpu_cc_x1p42100_resets),
-	.clk_regulators = gpu_cc_x1p42100_regulators,
-	.num_clk_regulators = ARRAY_SIZE(gpu_cc_x1p42100_regulators),
 	.gdscs = gpu_cc_x1p42100_gdscs,
 	.num_gdscs = ARRAY_SIZE(gpu_cc_x1p42100_gdscs),
 };
@@ -606,11 +544,7 @@ static int gpu_cc_x1p42100_probe(struct platform_device *pdev)
 	struct regmap *regmap;
 	int ret;
 
-	regmap = qcom_cc_map(pdev, &gpu_cc_x1p42100_desc);
-	if (IS_ERR(regmap))
-		return PTR_ERR(regmap);
-
-	ret = qcom_cc_runtime_init(pdev, &gpu_cc_x1p42100_desc);
+	ret = devm_pm_runtime_enable(&pdev->dev);
 	if (ret)
 		return ret;
 
@@ -618,35 +552,25 @@ static int gpu_cc_x1p42100_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	clk_lucid_ole_pll_configure(&gpu_cc_pll1, regmap, &gpu_cc_pll1_config);
-
-	/*
-	 * Keep clocks always enabled:
-	 *	gpu_cc_cb_clk
-	 *	gpu_cc_cxo_aon_clk
-	 *	gpu_cc_demet_clk
-	 *	gpu_cc_sleep_clk
-	 */
-	regmap_update_bits(regmap, 0x93a4, BIT(0), BIT(0));
-	regmap_update_bits(regmap, 0x9004, BIT(0), BIT(0));
-	regmap_update_bits(regmap, 0x900c, BIT(0), BIT(0));
-	regmap_update_bits(regmap, 0x9134, BIT(0), BIT(0));
-
-	ret = qcom_cc_really_probe(&pdev->dev, &gpu_cc_x1p42100_desc, regmap);
-	if (ret) {
-		dev_err(&pdev->dev, "Failed to register GPU CC clocks ret=%d\n", ret);
-		return ret;
+	regmap = qcom_cc_map(pdev, &gpu_cc_x1p42100_desc);
+	if (IS_ERR(regmap)) {
+		pm_runtime_put(&pdev->dev);
+		return PTR_ERR(regmap);
 	}
 
-	pm_runtime_put_sync(&pdev->dev);
-	dev_info(&pdev->dev, "Registered GPU CC clocks\n");
+	clk_lucid_ole_pll_configure(&gpu_cc_pll0, regmap, &gpu_cc_pll0_config);
+	clk_lucid_ole_pll_configure(&gpu_cc_pll1, regmap, &gpu_cc_pll1_config);
+
+	/* Keep some clocks always enabled */
+	qcom_branch_set_clk_en(regmap, 0x93a4); /* GPU_CC_CB_CLK */
+	qcom_branch_set_clk_en(regmap, 0x9004); /* GPU_CC_CXO_AON_CLK */
+	qcom_branch_set_clk_en(regmap, 0x900c); /* GPU_CC_DEMET_CLK */
+
+	ret = qcom_cc_really_probe(&pdev->dev, &gpu_cc_x1p42100_desc, regmap);
+
+	pm_runtime_put(&pdev->dev);
 
 	return ret;
-}
-
-static void gpu_cc_x1p42100_sync_state(struct device *dev)
-{
-	qcom_cc_sync_state(dev, &gpu_cc_x1p42100_desc);
 }
 
 static struct platform_driver gpu_cc_x1p42100_driver = {
@@ -654,7 +578,6 @@ static struct platform_driver gpu_cc_x1p42100_driver = {
 	.driver = {
 		.name = "gpucc-x1p42100",
 		.of_match_table = gpu_cc_x1p42100_match_table,
-		.sync_state = gpu_cc_x1p42100_sync_state,
 	},
 };
 

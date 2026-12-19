@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+
+/* A splash-only control for the diagnostic Image without a native DSI driver.
+ * Firmware is already scanning out. Keep Linux RPMh off the three panel
+ * supplies affected by aggregate proxy lookup for the duration of this boot.
+ * The PHY's shared L1D/L3D and the other UFS supplies still belong to Linux.
+ */
+/ {
+	fragment@305 {
+		target-path = "/soc/rsc@18900000";
+
+		__overlay__ {
+			rpmh-regulator-l11b-e0 { status = "reserved"; };
+			rpmh-regulator-l12b-e0 { status = "reserved"; };
+			rpmh-regulator-l13b-e0 { status = "reserved"; };
+		};
+	};
+};

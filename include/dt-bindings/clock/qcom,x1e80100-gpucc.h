@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
 /*
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2023, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _DT_BINDINGS_CLK_QCOM_X1E80100_GPU_CC_H
@@ -37,20 +37,18 @@
 #define GPU_CC_GX_ACCU_SHIFT_CLK				27
 
 /* GDSCs */
-#define GPU_CC_CX_GDSC						0
-#define GPU_CC_CX_SMMU_GDSC					1
-#define GPU_CC_CX_GMU_GDSC					2
-#define GPU_CC_GX_GDSC						3
+#define GPU_CX_GDSC						0
+#define GPU_GX_GDSC						1
 
 /* GPU_CC resets */
-#define GPU_CC_ACD_BCR						0
-#define GPU_CC_CB_BCR						1
-#define GPU_CC_CX_BCR						2
-#define GPU_CC_FAST_HUB_BCR					3
-#define GPU_CC_FF_BCR						4
-#define GPU_CC_GFX3D_AON_BCR					5
-#define GPU_CC_GMU_BCR						6
-#define GPU_CC_GX_BCR						7
-#define GPU_CC_XO_BCR						8
+#define GPU_CC_ACD_BCR                                          0
+#define GPU_CC_CB_BCR                                           1
+#define GPU_CC_CX_BCR                                           2
+#define GPU_CC_FAST_HUB_BCR                                     3
+#define GPU_CC_FF_BCR                                           4
+#define GPU_CC_GFX3D_AON_BCR                                    5
+#define GPU_CC_GMU_BCR                                          6
+#define GPU_CC_GX_BCR                                           7
+#define GPU_CC_XO_BCR                                           8
 
 #endif

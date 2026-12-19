@@ -2,7 +2,6 @@
 /*
  * Copyright (c) 2018 Synopsys, Inc. and/or its affiliates.
  * stmmac TC Handling (HW only)
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <net/pkt_cls.h>
@@ -336,9 +335,7 @@ static int tc_setup_cbs(struct stmmac_priv *priv,
 	u32 tx_queues_count = priv->plat->tx_queues_to_use;
 	s64 port_transmit_rate_kbps;
 	u32 queue = qopt->queue;
-	unsigned long queue_mask = BIT(queue);
 	u32 mode_to_use;
-	u32 tc = queue;
 	u64 value;
 	u32 ptr;
 	int ret;
@@ -348,16 +345,6 @@ static int tc_setup_cbs(struct stmmac_priv *priv,
 		return -EINVAL;
 	if (!priv->dma_cap.av)
 		return -EOPNOTSUPP;
-
-	/* With HDMA, the queue number from userspace identifies a VDMA channel,
-	 * not a physical queue. Resolve it to the corresponding hardware queue
-	 * mask and TC before applying the CBS configuration.
-	 */
-	if (priv->plat->has_hdma) {
-		priv->plat->get_queue_and_tc_from_vdma(priv, queue, &queue_mask, &tc);
-		if (!queue_mask)
-			return -EINVAL;
-	}
 
 	port_transmit_rate_kbps = qopt->idleslope - qopt->sendslope;
 
@@ -385,53 +372,48 @@ static int tc_setup_cbs(struct stmmac_priv *priv,
 		ptr = 0;
 	}
 
-	for_each_set_bit(queue, &queue_mask, tx_queues_count) {
-		mode_to_use = priv->plat->tx_queues_cfg[queue].mode_to_use;
-		if (mode_to_use == MTL_QUEUE_DCB && qopt->enable) {
-			ret = stmmac_dma_qmode(priv, priv->ioaddr, queue, MTL_QUEUE_AVB);
-			if (ret)
-				return ret;
-
-			priv->plat->tx_queues_cfg[queue].mode_to_use = MTL_QUEUE_AVB;
-		} else if (!qopt->enable) {
-			ret = stmmac_dma_qmode(priv, priv->ioaddr, queue,
-					       MTL_QUEUE_DCB);
-			if (ret)
-				return ret;
-
-			priv->plat->tx_queues_cfg[queue].mode_to_use = MTL_QUEUE_DCB;
-			continue;
-		}
-
-		/* Final adjustments for HW */
-		value = div_s64(qopt->idleslope * 1024ll * ptr, port_transmit_rate_kbps);
-		priv->plat->tx_queues_cfg[queue].idle_slope = value & GENMASK(31, 0);
-
-		value = div_s64(-qopt->sendslope * 1024ll * ptr, port_transmit_rate_kbps);
-		priv->plat->tx_queues_cfg[queue].send_slope = value & GENMASK(31, 0);
-
-		value = qopt->hicredit * 1024ll * 8;
-		priv->plat->tx_queues_cfg[queue].high_credit = value & GENMASK(31, 0);
-
-		value = qopt->locredit * 1024ll * 8;
-		priv->plat->tx_queues_cfg[queue].low_credit = value & GENMASK(31, 0);
-
-		ret = stmmac_config_cbs(priv, priv->hw,
-					priv->plat->tx_queues_cfg[queue].send_slope,
-					priv->plat->tx_queues_cfg[queue].idle_slope,
-					priv->plat->tx_queues_cfg[queue].high_credit,
-					priv->plat->tx_queues_cfg[queue].low_credit,
-					tc);
+	mode_to_use = priv->plat->tx_queues_cfg[queue].mode_to_use;
+	if (mode_to_use == MTL_QUEUE_DCB && qopt->enable) {
+		ret = stmmac_dma_qmode(priv, priv->ioaddr, queue, MTL_QUEUE_AVB);
 		if (ret)
 			return ret;
 
-		dev_info(priv->device, "CBS %s %d: send %d, idle %d, hi %d, lo %d\n",
-			 priv->plat->has_hdma ? "TC" : "queue",
-			 priv->plat->has_hdma ? tc : queue,
-			 qopt->sendslope, qopt->idleslope,
-			 qopt->hicredit, qopt->locredit);
+		priv->plat->tx_queues_cfg[queue].mode_to_use = MTL_QUEUE_AVB;
+	} else if (!qopt->enable) {
+		ret = stmmac_dma_qmode(priv, priv->ioaddr, queue,
+				       MTL_QUEUE_DCB);
+		if (ret)
+			return ret;
+
+		priv->plat->tx_queues_cfg[queue].mode_to_use = MTL_QUEUE_DCB;
+		return 0;
 	}
 
+	/* Final adjustments for HW */
+	value = div_s64(qopt->idleslope * 1024ll * ptr, port_transmit_rate_kbps);
+	priv->plat->tx_queues_cfg[queue].idle_slope = value & GENMASK(31, 0);
+
+	value = div_s64(-qopt->sendslope * 1024ll * ptr, port_transmit_rate_kbps);
+	priv->plat->tx_queues_cfg[queue].send_slope = value & GENMASK(31, 0);
+
+	value = qopt->hicredit * 1024ll * 8;
+	priv->plat->tx_queues_cfg[queue].high_credit = value & GENMASK(31, 0);
+
+	value = qopt->locredit * 1024ll * 8;
+	priv->plat->tx_queues_cfg[queue].low_credit = value & GENMASK(31, 0);
+
+	ret = stmmac_config_cbs(priv, priv->hw,
+				priv->plat->tx_queues_cfg[queue].send_slope,
+				priv->plat->tx_queues_cfg[queue].idle_slope,
+				priv->plat->tx_queues_cfg[queue].high_credit,
+				priv->plat->tx_queues_cfg[queue].low_credit,
+				queue);
+	if (ret)
+		return ret;
+
+	dev_info(priv->device, "CBS queue %d: send %d, idle %d, hi %d, lo %d\n",
+			queue, qopt->sendslope, qopt->idleslope,
+			qopt->hicredit, qopt->locredit);
 	return 0;
 }
 
@@ -999,7 +981,7 @@ static int tc_taprio_configure(struct stmmac_priv *priv,
 	if (qopt->cmd == TAPRIO_CMD_DESTROY)
 		goto disable;
 
-	if (qopt->num_entries >= dep)
+	if (qopt->num_entries > dep)
 		return -EINVAL;
 	if (!qopt->cycle_time)
 		return -ERANGE;
@@ -1030,7 +1012,7 @@ static int tc_taprio_configure(struct stmmac_priv *priv,
 		s64 delta_ns = qopt->entries[i].interval;
 		u32 gates = qopt->entries[i].gate_mask;
 
-		if (delta_ns > GENMASK(wid, 0))
+		if (delta_ns > GENMASK(wid - 1, 0))
 			return -ERANGE;
 		if (gates > GENMASK(31 - wid, 0))
 			return -ERANGE;
@@ -1098,6 +1080,7 @@ disable:
 		for (i = 0; i < priv->plat->tx_queues_to_use; i++) {
 			priv->xstats.max_sdu_txq_drop[i] = 0;
 			priv->xstats.mtl_est_txq_hlbf[i] = 0;
+			priv->xstats.mtl_est_txq_hlbs[i] = 0;
 		}
 		mutex_unlock(&priv->est_lock);
 	}
@@ -1115,7 +1098,8 @@ static void tc_taprio_stats(struct stmmac_priv *priv,
 
 	for (i = 0; i < priv->plat->tx_queues_to_use; i++)
 		window_drops += priv->xstats.max_sdu_txq_drop[i] +
-				priv->xstats.mtl_est_txq_hlbf[i];
+				priv->xstats.mtl_est_txq_hlbf[i] +
+				priv->xstats.mtl_est_txq_hlbs[i];
 	qopt->stats.window_drops = window_drops;
 
 	/* Transmission overrun doesn't happen for stmmac, hence always 0 */
@@ -1129,7 +1113,8 @@ static void tc_taprio_queue_stats(struct stmmac_priv *priv,
 	int queue = qopt->queue_stats.queue;
 
 	q_stats->stats.window_drops = priv->xstats.max_sdu_txq_drop[queue] +
-				      priv->xstats.mtl_est_txq_hlbf[queue];
+				      priv->xstats.mtl_est_txq_hlbf[queue] +
+				      priv->xstats.mtl_est_txq_hlbs[queue];
 
 	/* Transmission overrun doesn't happen for stmmac, hence always 0 */
 	q_stats->stats.tx_overruns = 0;
@@ -1301,15 +1286,4 @@ const struct stmmac_tc_ops dwmac510_tc_ops = {
 	.setup_etf = tc_setup_etf,
 	.query_caps = tc_query_caps,
 	.setup_mqprio = tc_setup_dwmac510_mqprio,
-};
-
-const struct stmmac_tc_ops dwxgmac_tc_ops = {
-	.init = tc_init,
-	.setup_cls_u32 = tc_setup_cls_u32,
-	.setup_cbs = tc_setup_cbs,
-	.setup_cls = tc_setup_cls,
-	.setup_taprio = tc_setup_taprio_without_fpe,
-	.setup_etf = tc_setup_etf,
-	.query_caps = tc_query_caps,
-	.setup_mqprio = tc_setup_mqprio_unimplemented,
 };

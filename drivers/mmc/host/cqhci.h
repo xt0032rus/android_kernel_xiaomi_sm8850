@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2015, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries
  */
 #ifndef LINUX_MMC_CQHCI_H
 #define LINUX_MMC_CQHCI_H
@@ -98,12 +97,6 @@
 /* send status config 2 */
 #define CQHCI_SSC2			0x44
 
-/*
- * Value n means CQE would send CMD13 during the transfer of data block
- * BLOCK_CNT-n
- */
-#define SEND_QSR_INTERVAL 0x70001
-
 /* response for dcmd */
 #define CQHCI_CRDCT			0x48
 
@@ -125,14 +118,6 @@
 
 /* command response argument */
 #define CQHCI_CRA			0x5C
-
-/*
- * Add new macro for updated CQ vendor specific
- * register address for SDHC v5.0 onwards.
- */
-#define CQE_V5_VENDOR_CFG		0x900
-#define CQHCI_VENDOR_CFG		0x100
-#define CMDQ_SEND_STATUS_TRIGGER (1 << 31)
 
 /* crypto capabilities */
 #define CQHCI_CCAP			0x100
@@ -261,7 +246,6 @@ struct cqhci_host {
 	bool activated;
 	bool waiting_for_idle;
 	bool recovery_halt;
-	bool offset_changed;
 
 	size_t desc_size;
 	size_t data_size;
@@ -292,7 +276,6 @@ struct cqhci_host {
 	union cqhci_crypto_capabilities crypto_capabilities;
 	union cqhci_crypto_cap_entry *crypto_cap_array;
 	u32 crypto_cfg_register;
-	struct qcom_ice *ice;
 #endif
 };
 
@@ -306,14 +289,11 @@ struct cqhci_host_ops {
 				 u64 *data);
 	void (*pre_enable)(struct mmc_host *mmc);
 	void (*post_disable)(struct mmc_host *mmc);
-#ifdef CONFIG_MMC_CRYPTO
-	int (*program_key)(struct cqhci_host *cq_host,
-			   const union cqhci_crypto_cfg_entry *cfg, int slot);
-#endif
-	void (*enhanced_strobe_mask)(struct mmc_host *mmc, bool set);
 	void (*set_tran_desc)(struct cqhci_host *cq_host, u8 **desc,
 			      dma_addr_t addr, int len, bool end, bool dma64);
-
+#ifdef CONFIG_MMC_CRYPTO
+	bool uses_custom_crypto_profile;
+#endif
 };
 
 static inline void cqhci_writel(struct cqhci_host *host, u32 val, int reg)

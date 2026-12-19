@@ -133,6 +133,18 @@ config CORESIGHT_STM
 	  To compile this driver as a module, choose M here: the
 	  module will be called coresight-stm.
 
+config CORESIGHT_CTCU
+	tristate "CoreSight TMC Control Unit driver"
+	depends on CORESIGHT_LINK_AND_SINK_TMC
+	help
+	  This driver provides support for CoreSight TMC Control Unit
+	  that hosts miscellaneous configuration registers. This is
+	  primarily used for controlling the behaviors of the TMC
+	  ETR device.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called coresight-ctcu.
+
 config CORESIGHT_CPU_DEBUG
 	tristate "CoreSight CPU Debug driver"
 	depends on ARM || ARM64
@@ -187,54 +199,6 @@ config CORESIGHT_CTI_INTEGRATION_REGS
 	  CTI trigger connections between this and other devices.These
 	  registers are not used in normal operation and can leave devices in
 	  an inconsistent state.
-
-config CORESIGHT_TRACE_NOC
-	tristate "Coresight Trace Noc driver"
-	help
-	  This driver provides support for Trace NoC component.
-	  Trace NoC is a interconnect that is used to collect trace from
-	  various subsystems and transport it QDSS trace sink.It sits in
-	  the different tiles of SOC and aggregates the trace local to the
-	  tile and transports it another tile or to QDSS trace sink eventually.
-
-config CORESIGHT_TGU
-	tristate "CoreSight Trigger Generation Unit driver"
-	help
-	  This driver provides support for Trigger Generation Unit that is
-	  used to detect patterns or sequences on a given set of signals.
-	  TGU is used to monitor a particular bus within a given region to
-	  detect illegal transaction sequences or slave responses. It is also
-	  used to monitor a data stream to detect protocol violations and to
-	  provide a trigger point for centering data around a specific event
-	  within the trace data buffer.
-
-config CORESIGHT_CSR
-	tristate "CoreSight Slave Register driver"
-	help
-	  This driver provides support for CoreSight Slave Register block
-	  that hosts miscellaneous configuration registers.
-	  Those configuration registers can be used to control, various
-	  coresight configurations.
-
-config CORESIGHT_REMOTE_ETM
-	tristate "Remote processor ETM trace support"
-	depends on QCOM_QMI_HELPERS
-	help
-	  Enables support for ETM trace collection on remote processor using
-	  CoreSight framework. Enabling this will allow turning on ETM
-	  tracing on remote processor via sysfs by configuring the required
-	  CoreSight components.
-
-config CORESIGHT_UETM
-       tristate "CoreSight UETM driver"
-       depends on QTI_SCMI_VENDOR_PROTOCOL
-       help
-         This driver provides support for Coresight UETM. This driver gathers
-         UETM configuration parameters from sysfs userspace and sends them to
-         CPUCP via SCMI.
-
-         To compile this driver as a module, choose M here: the module will be
-         called coresight-uetm.
 
 config CORESIGHT_TRBE
 	tristate "Trace Buffer Extension (TRBE) driver"
@@ -296,13 +260,24 @@ config CORESIGHT_DUMMY
 	  To compile this driver as a module, choose M here: the module will be
 	  called coresight-dummy.
 
-config CORESIGHT_QMI
-	tristate "CORESIGHT QMI support"
+config CORESIGHT_KUNIT_TESTS
+	  tristate "Enable Coresight unit tests"
+	  depends on KUNIT
+	  default KUNIT_ALL_TESTS
+	  help
+	    Enable Coresight unit tests. Only useful for development and not
+	    intended for production.
+
+config CORESIGHT_TNOC
+	tristate "Coresight Trace Network On Chip driver"
 	help
-	  Enables support for sending command to subsystem via QMI. this is
-	  primarily used for enabling remote ETM, assigning etr, assigning ATID
-	  for subsystem source.
+	  This driver provides support for Trace Network On Chip (TNOC) component.
+	  TNOC is an interconnect used to collect traces from various subsystems
+	  and transport to a coresight trace sink. It sits in the different
+	  tiles of SOC and aggregates the trace local to the tile and transports
+	  it another tile or to coresight trace sink eventually.
 
 	  To compile this driver as a module, choose M here: the module will be
-	  called coresight-dummy.
+	  called coresight-tnoc.
+
 endif

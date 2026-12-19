@@ -4,7 +4,7 @@
   Provides Bus interface for MII registers
 
   Copyright (C) 2007-2009  STMicroelectronics Ltd
-  Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+
 
   Author: Carl Shaw <carl.shaw@st.com>
   Maintainer: Giuseppe Cavallaro <peppe.cavallaro@st.com>
@@ -19,14 +19,13 @@
 #include <linux/phy.h>
 #include <linux/property.h>
 #include <linux/slab.h>
-#include <linux/emac_mdio_fe.h>
 
 #include "dwxgmac2.h"
 #include "stmmac.h"
 
-#define MII_BUSY 0x00000001
-#define MII_WRITE 0x00000002
-#define MII_DATA_MASK GENMASK(15, 0)
+#define MII_ADDR_GBUSY			BIT(0)
+#define MII_ADDR_GWRITE			BIT(1)
+#define MII_DATA_GD_MASK		GENMASK(15, 0)
 
 /* GMAC4 defines */
 #define MII_GMAC4_GOC_SHIFT		2
@@ -46,297 +45,14 @@
 #define MII_XGMAC_PA_SHIFT		16
 #define MII_XGMAC_DA_SHIFT		21
 
-/* VIRTIO MDIO defines */
-#define STMMAC_MDIO_POLL_INTERVAL_US		100
-#define STMMAC_MDIO_DOWN_RETRY_CNT_MAX		100
-#define STMMAC_MDIO_BUSY_RETRY_CNT_MAX		2
-
-/**
- * stmmac_virtio_mdio_read - Read a PHY register via Virtio MDIO
- *                           (Clause 22)
- * @bus: points to the mii_bus structure
- * @phyaddr: PHY address on the MDIO bus
- * @phyreg: Clause 22 register address within the PHY
- *
- * Reads a PHY register using the virtio MDIO transport by calling
- * virtio_mdio_read(). The function uses read_poll_timeout() to
- * implement bounded retries in two phases:
- *
- *  - Phase 1 (MDIO down): Retries while the operation returns -EIO,
- *    for up to STMMAC_MDIO_DOWN_RETRY_CNT_MAX *
- *    STMMAC_MDIO_POLL_INTERVAL_US microseconds. Stops when the
- *    return is not -EIO (success or a different error).
- *
- *  - Phase 2 (busy/other transient): If still negative, retries until
- *    success (ret >= 0) for up to STMMAC_MDIO_BUSY_RETRY_CNT_MAX *
- *    STMMAC_MDIO_POLL_INTERVAL_US microseconds.
- *
- * Return:
- *  >= 0: Register value read successfully
- *  -EBUSY: Timed out in either phase
- *  < 0 : Other backend error code
- */
-static int stmmac_virtio_mdio_read(struct mii_bus *bus, int phyaddr, int phyreg)
+static int stmmac_mdio_wait(void __iomem *reg, u32 mask)
 {
-	struct net_device *ndev = bus->priv;
-	struct stmmac_priv *priv;
-	int ret, rc;
-	const unsigned long down_timeout_us =
-		STMMAC_MDIO_DOWN_RETRY_CNT_MAX * STMMAC_MDIO_POLL_INTERVAL_US;
-	const unsigned long busy_timeout_us =
-		STMMAC_MDIO_BUSY_RETRY_CNT_MAX * STMMAC_MDIO_POLL_INTERVAL_US;
+	u32 v;
 
-	priv = netdev_priv(ndev);
-	ret = pm_runtime_resume_and_get(priv->device);
-	if (ret < 0)
-		return ret;
+	if (readl_poll_timeout(reg, v, !(v & mask), 100, 10000))
+		return -EBUSY;
 
-	rc = read_poll_timeout(virtio_mdio_read, ret,
-			       (ret != -EIO), STMMAC_MDIO_POLL_INTERVAL_US,
-			       down_timeout_us, false, phyaddr, phyreg);
-
-	if (rc == -ETIMEDOUT) {
-		pr_info_ratelimited("%s: MDIO down timed out on down after %lu us\n",
-				    __func__, down_timeout_us);
-		ret = -EBUSY;
-		goto runtime_pm_done;
-	} else if (ret >= 0) {
-		goto runtime_pm_done;
-	}
-
-	/* Check if MDIO HW is busy and not available*/
-	rc = read_poll_timeout(virtio_mdio_read, ret,
-			       (ret >= 0), STMMAC_MDIO_POLL_INTERVAL_US,
-			       busy_timeout_us, false, phyaddr, phyreg);
-
-	if (rc == -ETIMEDOUT) {
-		pr_info_ratelimited("%s: MDIO down timed out on busy after %lu us\n",
-				    __func__, busy_timeout_us);
-		ret = -EBUSY;
-		goto runtime_pm_done;
-	}
-
-runtime_pm_done:
-	pm_runtime_put(priv->device);
-	return ret;
-}
-
-/**
- * stmmac_virtio_mdio_write - Write a PHY register via Virtio MDIO
- *                            (Clause 22)
- * @bus: Pointer to the MII bus structure
- * @phyaddr: PHY address on the MDIO bus
- * @phyreg: Clause 22 register address within the PHY
- * @phydata: Data to write
- *
- * Writes a PHY register using the virtio MDIO transport by calling
- * virtio_mdio_write(). The function uses read_poll_timeout() to
- * implement bounded retries in two phases:
- *
- *  - Phase 1 (MDIO down): Retries while the operation returns -EIO,
- *    for up to STMMAC_MDIO_DOWN_RETRY_CNT_MAX *
- *    STMMAC_MDIO_POLL_INTERVAL_US microseconds. Stops when the
- *    return is not -EIO (success or a different error).
- *
- *  - Phase 2 (busy/other transient): If still negative, retries until
- *    success (ret >= 0) for up to STMMAC_MDIO_BUSY_RETRY_CNT_MAX *
- *    STMMAC_MDIO_POLL_INTERVAL_US microseconds.
- *
- * Return:
- *  >= 0: Write completed successfully
- *  -EBUSY: Timed out in either phase
- *  < 0 : Other backend error code
- */
-static int stmmac_virtio_mdio_write(struct mii_bus *bus, int phyaddr, int phyreg,
-				    u16 phydata)
-{
-	struct net_device *ndev = bus->priv;
-	struct stmmac_priv *priv;
-	int ret, rc;
-	const unsigned long down_timeout_us =
-		STMMAC_MDIO_DOWN_RETRY_CNT_MAX * STMMAC_MDIO_POLL_INTERVAL_US;
-	const unsigned long busy_timeout_us =
-		STMMAC_MDIO_BUSY_RETRY_CNT_MAX * STMMAC_MDIO_POLL_INTERVAL_US;
-
-	priv = netdev_priv(ndev);
-	ret = pm_runtime_resume_and_get(priv->device);
-	if (ret < 0)
-		return ret;
-
-	rc = read_poll_timeout(virtio_mdio_write, ret,
-			       (ret != -EIO), STMMAC_MDIO_POLL_INTERVAL_US,
-			       down_timeout_us, false, phyaddr, phyreg, phydata);
-
-	if (rc == -ETIMEDOUT) {
-		pr_info_ratelimited("%s: MDIO down timed out on down after %lu us\n",
-				    __func__, down_timeout_us);
-		ret = -EBUSY;
-		goto runtime_pm_done;
-	} else if (ret >= 0) {
-		goto runtime_pm_done;
-	}
-
-	/* Check if MDIO HW is busy and not available*/
-	rc = read_poll_timeout(virtio_mdio_write, ret,
-			       (ret >= 0), STMMAC_MDIO_POLL_INTERVAL_US,
-			       busy_timeout_us, false, phyaddr, phyreg, phydata);
-
-	if (rc == -ETIMEDOUT) {
-		pr_info_ratelimited("%s: MDIO down timed out on busy after %lu us\n",
-				    __func__, busy_timeout_us);
-		ret = -EBUSY;
-		goto runtime_pm_done;
-	}
-
-runtime_pm_done:
-	pm_runtime_put(priv->device);
-	return ret;
-}
-
-/**
- * stmmac_virtio_mdio_read_c45 - Read a Clause 45 PHY register via
- *                               Virtio MDIO
- * @bus: Pointer to the MII bus structure
- * @phyaddr: PHY address on the MDIO bus
- * @devad: Clause 45 device address (e.g., PMA/PMD, PCS, PHYXS)
- * @phyreg: Register address within the selected device
- *
- * Reads a Clause 45 PHY register using virtio MDIO by calling
- * virtio_mdio_read_c45(). The function uses read_poll_timeout() to
- * implement bounded retries in two phases:
- *
- *  - Phase 1 (MDIO down): Retries while the operation returns -EIO,
- *    for up to STMMAC_MDIO_DOWN_RETRY_CNT_MAX *
- *    STMMAC_MDIO_POLL_INTERVAL_US microseconds. Stops when the
- *    return is not -EIO (success or a different error).
- *
- *  - Phase 2 (busy/other transient): If still negative, retries until
- *    success (ret >= 0) for up to STMMAC_MDIO_BUSY_RETRY_CNT_MAX *
- *    STMMAC_MDIO_POLL_INTERVAL_US microseconds.
- *
- * Return:
- *  >= 0: Register value read successfully
- *  -EBUSY: Timed out in either phase
- *  < 0 : Other backend error code
- */
-static int stmmac_virtio_mdio_read_c45(struct mii_bus *bus, int phyaddr, int devad,
-				       int phyreg)
-{
-	struct net_device *ndev = bus->priv;
-	struct stmmac_priv *priv;
-	int ret, rc;
-	const unsigned long down_timeout_us =
-		STMMAC_MDIO_DOWN_RETRY_CNT_MAX * STMMAC_MDIO_POLL_INTERVAL_US;
-	const unsigned long busy_timeout_us =
-		STMMAC_MDIO_BUSY_RETRY_CNT_MAX * STMMAC_MDIO_POLL_INTERVAL_US;
-
-	priv = netdev_priv(ndev);
-	ret = pm_runtime_resume_and_get(priv->device);
-	if (ret < 0)
-		return ret;
-
-	rc = read_poll_timeout(virtio_mdio_read_c45, ret,
-			       (ret != -EIO), STMMAC_MDIO_POLL_INTERVAL_US,
-			       down_timeout_us, false, phyaddr, devad, phyreg);
-
-	if (rc == -ETIMEDOUT) {
-		pr_info_ratelimited("%s: MDIO down timed out on down after %lu us\n",
-				    __func__, down_timeout_us);
-		ret = -EBUSY;
-		goto runtime_pm_done;
-	} else if (ret >= 0) {
-		goto runtime_pm_done;
-	}
-
-	/* Check if MDIO HW is busy and not available*/
-	rc = read_poll_timeout(virtio_mdio_read_c45, ret,
-			       (ret >= 0), STMMAC_MDIO_POLL_INTERVAL_US,
-			       busy_timeout_us, false, phyaddr, devad, phyreg);
-
-	if (rc == -ETIMEDOUT) {
-		pr_info_ratelimited("%s: MDIO down timed out on busy after %lu us\n",
-				    __func__, busy_timeout_us);
-		ret = -EBUSY;
-		goto runtime_pm_done;
-	}
-
-runtime_pm_done:
-	pm_runtime_put(priv->device);
-	return ret;
-}
-
-/**
- * stmmac_virtio_mdio_write_c45 - Write a Clause 45 PHY register via
- *                                Virtio MDIO with bounded retries
- * @bus: Pointer to the MII bus structure
- * @phyaddr: PHY address on the MDIO bus
- * @devad: Clause 45 device address (e.g., PMA/PMD, PCS, PHYXS)
- * @phyreg: Register address within the selected device
- * @phydata: Data to write
- *
- * Writes a Clause 45 PHY register using virtio MDIO by calling
- * virtio_mdio_write_c45(). The function uses read_poll_timeout() to
- * implement bounded retries in two phases:
- *
- *  - Phase 1 (MDIO down): Retries while the operation returns -EIO,
- *    for up to STMMAC_MDIO_DOWN_RETRY_CNT_MAX *
- *    STMMAC_MDIO_POLL_INTERVAL_US microseconds. Stops when the
- *    return is not -EIO (success or a different error).
- *
- *  - Phase 2 (busy/other transient): If still negative, retries until
- *    success (ret >= 0) for up to STMMAC_MDIO_BUSY_RETRY_CNT_MAX *
- *    STMMAC_MDIO_POLL_INTERVAL_US microseconds.
- *
- * Return:
- *  >= 0: Write completed successfully
- *  -EBUSY: Timed out in either phase
- *  < 0 : Other backend error code
- */
-static int stmmac_virtio_mdio_write_c45(struct mii_bus *bus, int phyaddr,
-					int devad, int phyreg, u16 phydata)
-{
-	struct net_device *ndev = bus->priv;
-	struct stmmac_priv *priv;
-	int ret, rc;
-	const unsigned long down_timeout_us =
-		STMMAC_MDIO_DOWN_RETRY_CNT_MAX * STMMAC_MDIO_POLL_INTERVAL_US;
-	const unsigned long busy_timeout_us =
-		STMMAC_MDIO_BUSY_RETRY_CNT_MAX * STMMAC_MDIO_POLL_INTERVAL_US;
-
-	priv = netdev_priv(ndev);
-	ret = pm_runtime_resume_and_get(priv->device);
-	if (ret < 0)
-		return ret;
-
-	rc = read_poll_timeout(virtio_mdio_write_c45, ret,
-			       (ret != -EIO), STMMAC_MDIO_POLL_INTERVAL_US,
-			       down_timeout_us, false, phyaddr, devad, phyreg, phydata);
-
-	if (rc == -ETIMEDOUT) {
-		pr_info_ratelimited("%s: MDIO down timed out on down after %lu us\n",
-				    __func__, down_timeout_us);
-		ret = -EBUSY;
-		goto runtime_pm_done;
-	} else if (ret >= 0) {
-		goto runtime_pm_done;
-	}
-
-	/* Check if MDIO HW is busy and not available*/
-	rc = read_poll_timeout(virtio_mdio_write_c45, ret,
-			       (ret >= 0), STMMAC_MDIO_POLL_INTERVAL_US,
-			       busy_timeout_us, false, phyaddr, devad, phyreg, phydata);
-
-	if (rc == -ETIMEDOUT) {
-		pr_info_ratelimited("%s: MDIO down timed out on busy after %lu us\n",
-				    __func__, busy_timeout_us);
-		ret = -EBUSY;
-		goto runtime_pm_done;
-	}
-
-runtime_pm_done:
-	pm_runtime_put(priv->device);
-
-	return ret;
+	return 0;
 }
 
 static void stmmac_xgmac2_c45_format(struct stmmac_priv *priv, int phyaddr,
@@ -377,7 +93,6 @@ static int stmmac_xgmac2_mdio_read(struct stmmac_priv *priv, u32 addr,
 {
 	unsigned int mii_address = priv->hw->mii.addr;
 	unsigned int mii_data = priv->hw->mii.data;
-	u32 tmp;
 	int ret;
 
 	ret = pm_runtime_resume_and_get(priv->device);
@@ -385,33 +100,25 @@ static int stmmac_xgmac2_mdio_read(struct stmmac_priv *priv, u32 addr,
 		return ret;
 
 	/* Wait until any existing MII operation is complete */
-	if (readl_poll_timeout(priv->ioaddr + mii_data, tmp,
-			       !(tmp & MII_XGMAC_BUSY), 100, 10000)) {
-		ret = -EBUSY;
+	ret = stmmac_mdio_wait(priv->ioaddr + mii_data, MII_XGMAC_BUSY);
+	if (ret)
 		goto err_disable_clks;
-	}
 
-	value |= (priv->clk_csr << priv->hw->mii.clk_csr_shift)
-		& priv->hw->mii.clk_csr_mask;
-	value |= MII_XGMAC_READ;
+	value |= priv->gmii_address_bus_config | MII_XGMAC_READ;
 
 	/* Wait until any existing MII operation is complete */
-	if (readl_poll_timeout(priv->ioaddr + mii_data, tmp,
-			       !(tmp & MII_XGMAC_BUSY), 100, 10000)) {
-		ret = -EBUSY;
+	ret = stmmac_mdio_wait(priv->ioaddr + mii_data, MII_XGMAC_BUSY);
+	if (ret)
 		goto err_disable_clks;
-	}
 
 	/* Set the MII address register to read */
 	writel(addr, priv->ioaddr + mii_address);
 	writel(value, priv->ioaddr + mii_data);
 
 	/* Wait until any existing MII operation is complete */
-	if (readl_poll_timeout(priv->ioaddr + mii_data, tmp,
-			       !(tmp & MII_XGMAC_BUSY), 100, 10000)) {
-		ret = -EBUSY;
+	ret = stmmac_mdio_wait(priv->ioaddr + mii_data, MII_XGMAC_BUSY);
+	if (ret)
 		goto err_disable_clks;
-	}
 
 	/* Read the data from the MII data register */
 	ret = (int)readl(priv->ioaddr + mii_data) & GENMASK(15, 0);
@@ -425,11 +132,8 @@ err_disable_clks:
 static int stmmac_xgmac2_mdio_read_c22(struct mii_bus *bus, int phyaddr,
 				       int phyreg)
 {
-	struct net_device *ndev = bus->priv;
-	struct stmmac_priv *priv;
+	struct stmmac_priv *priv = netdev_priv(bus->priv);
 	u32 addr;
-
-	priv = netdev_priv(ndev);
 
 	/* Until ver 2.20 XGMAC does not support C22 addr >= 4 */
 	if (priv->synopsys_id < DWXGMAC_CORE_2_20 &&
@@ -444,11 +148,8 @@ static int stmmac_xgmac2_mdio_read_c22(struct mii_bus *bus, int phyaddr,
 static int stmmac_xgmac2_mdio_read_c45(struct mii_bus *bus, int phyaddr,
 				       int devad, int phyreg)
 {
-	struct net_device *ndev = bus->priv;
-	struct stmmac_priv *priv;
+	struct stmmac_priv *priv = netdev_priv(bus->priv);
 	u32 addr;
-
-	priv = netdev_priv(ndev);
 
 	stmmac_xgmac2_c45_format(priv, phyaddr, devad, phyreg, &addr);
 
@@ -460,7 +161,6 @@ static int stmmac_xgmac2_mdio_write(struct stmmac_priv *priv, u32 addr,
 {
 	unsigned int mii_address = priv->hw->mii.addr;
 	unsigned int mii_data = priv->hw->mii.data;
-	u32 tmp;
 	int ret;
 
 	ret = pm_runtime_resume_and_get(priv->device);
@@ -468,31 +168,23 @@ static int stmmac_xgmac2_mdio_write(struct stmmac_priv *priv, u32 addr,
 		return ret;
 
 	/* Wait until any existing MII operation is complete */
-	if (readl_poll_timeout(priv->ioaddr + mii_data, tmp,
-			       !(tmp & MII_XGMAC_BUSY), 100, 10000)) {
-		ret = -EBUSY;
+	ret = stmmac_mdio_wait(priv->ioaddr + mii_data, MII_XGMAC_BUSY);
+	if (ret)
 		goto err_disable_clks;
-	}
 
-	value |= (priv->clk_csr << priv->hw->mii.clk_csr_shift)
-		& priv->hw->mii.clk_csr_mask;
-	value |= phydata;
-	value |= MII_XGMAC_WRITE;
+	value |= priv->gmii_address_bus_config | phydata | MII_XGMAC_WRITE;
 
 	/* Wait until any existing MII operation is complete */
-	if (readl_poll_timeout(priv->ioaddr + mii_data, tmp,
-			       !(tmp & MII_XGMAC_BUSY), 100, 10000)) {
-		ret = -EBUSY;
+	ret = stmmac_mdio_wait(priv->ioaddr + mii_data, MII_XGMAC_BUSY);
+	if (ret)
 		goto err_disable_clks;
-	}
 
 	/* Set the MII address register to write */
 	writel(addr, priv->ioaddr + mii_address);
 	writel(value, priv->ioaddr + mii_data);
 
 	/* Wait until any existing MII operation is complete */
-	ret = readl_poll_timeout(priv->ioaddr + mii_data, tmp,
-				 !(tmp & MII_XGMAC_BUSY), 100, 10000);
+	ret = stmmac_mdio_wait(priv->ioaddr + mii_data, MII_XGMAC_BUSY);
 
 err_disable_clks:
 	pm_runtime_put(priv->device);
@@ -503,11 +195,8 @@ err_disable_clks:
 static int stmmac_xgmac2_mdio_write_c22(struct mii_bus *bus, int phyaddr,
 					int phyreg, u16 phydata)
 {
-	struct net_device *ndev = bus->priv;
-	struct stmmac_priv *priv;
+	struct stmmac_priv *priv = netdev_priv(bus->priv);
 	u32 addr;
-
-	priv = netdev_priv(ndev);
 
 	/* Until ver 2.20 XGMAC does not support C22 addr >= 4 */
 	if (priv->synopsys_id < DWXGMAC_CORE_2_20 &&
@@ -523,11 +212,8 @@ static int stmmac_xgmac2_mdio_write_c22(struct mii_bus *bus, int phyaddr,
 static int stmmac_xgmac2_mdio_write_c45(struct mii_bus *bus, int phyaddr,
 					int devad, int phyreg, u16 phydata)
 {
-	struct net_device *ndev = bus->priv;
-	struct stmmac_priv *priv;
+	struct stmmac_priv *priv = netdev_priv(bus->priv);
 	u32 addr;
-
-	priv = netdev_priv(ndev);
 
 	stmmac_xgmac2_c45_format(priv, phyaddr, devad, phyreg, &addr);
 
@@ -535,25 +221,69 @@ static int stmmac_xgmac2_mdio_write_c45(struct mii_bus *bus, int phyaddr,
 					phydata);
 }
 
-static int stmmac_mdio_read(struct stmmac_priv *priv, int data, u32 value)
+/**
+ * stmmac_mdio_format_addr() - format the address register
+ * @priv: struct stmmac_priv pointer
+ * @pa: 5-bit MDIO package address
+ * @gr: 5-bit MDIO register address (C22) or MDIO device address (C45)
+ *
+ * Return: formatted address register
+ */
+static u32 stmmac_mdio_format_addr(struct stmmac_priv *priv,
+				   unsigned int pa, unsigned int gr)
 {
-	unsigned int mii_address = priv->hw->mii.addr;
-	unsigned int mii_data = priv->hw->mii.data;
-	u32 v;
+	const struct mii_regs *mii_regs = &priv->hw->mii;
 
-	if (readl_poll_timeout(priv->ioaddr + mii_address, v, !(v & MII_BUSY),
-			       100, 10000))
-		return -EBUSY;
+	return ((pa << mii_regs->addr_shift) & mii_regs->addr_mask) |
+	       ((gr << mii_regs->reg_shift) & mii_regs->reg_mask) |
+	       priv->gmii_address_bus_config |
+	       MII_ADDR_GBUSY;
+}
 
-	writel(data, priv->ioaddr + mii_data);
-	writel(value, priv->ioaddr + mii_address);
+static int stmmac_mdio_access(struct stmmac_priv *priv, unsigned int pa,
+			      unsigned int gr, u32 cmd, u32 data, bool read)
+{
+	void __iomem *mii_address = priv->ioaddr + priv->hw->mii.addr;
+	void __iomem *mii_data = priv->ioaddr + priv->hw->mii.data;
+	u32 addr;
+	int ret;
 
-	if (readl_poll_timeout(priv->ioaddr + mii_address, v, !(v & MII_BUSY),
-			       100, 10000))
-		return -EBUSY;
+	ret = pm_runtime_resume_and_get(priv->device);
+	if (ret < 0)
+		return ret;
 
-	/* Read the data from the MII data register */
-	return readl(priv->ioaddr + mii_data) & MII_DATA_MASK;
+	ret = stmmac_mdio_wait(mii_address, MII_ADDR_GBUSY);
+	if (ret)
+		goto out;
+
+	addr = stmmac_mdio_format_addr(priv, pa, gr) | cmd;
+
+	writel(data, mii_data);
+	writel(addr, mii_address);
+
+	ret = stmmac_mdio_wait(mii_address, MII_ADDR_GBUSY);
+	if (ret)
+		goto out;
+
+	/* Read the data from the MII data register if in read mode */
+	ret = read ? readl(mii_data) & MII_DATA_GD_MASK : 0;
+
+out:
+	pm_runtime_put(priv->device);
+
+	return ret;
+}
+
+static int stmmac_mdio_read(struct stmmac_priv *priv, unsigned int pa,
+			    unsigned int gr, u32 cmd, int data)
+{
+	return stmmac_mdio_access(priv, pa, gr, cmd, data, true);
+}
+
+static int stmmac_mdio_write(struct stmmac_priv *priv, unsigned int pa,
+			     unsigned int gr, u32 cmd, int data)
+{
+	return stmmac_mdio_access(priv, pa, gr, cmd, data, false);
 }
 
 /**
@@ -568,28 +298,15 @@ static int stmmac_mdio_read(struct stmmac_priv *priv, int data, u32 value)
  */
 static int stmmac_mdio_read_c22(struct mii_bus *bus, int phyaddr, int phyreg)
 {
-	struct net_device *ndev = bus->priv;
-	struct stmmac_priv *priv = netdev_priv(ndev);
-	u32 value = MII_BUSY;
-	int data = 0;
+	struct stmmac_priv *priv = netdev_priv(bus->priv);
+	u32 cmd;
 
-	data = pm_runtime_resume_and_get(priv->device);
-	if (data < 0)
-		return data;
+	if (priv->plat->core_type == DWMAC_CORE_GMAC4)
+		cmd = MII_GMAC4_READ;
+	else
+		cmd = 0;
 
-	value |= (phyaddr << priv->hw->mii.addr_shift)
-		& priv->hw->mii.addr_mask;
-	value |= (phyreg << priv->hw->mii.reg_shift) & priv->hw->mii.reg_mask;
-	value |= (priv->clk_csr << priv->hw->mii.clk_csr_shift)
-		& priv->hw->mii.clk_csr_mask;
-	if (priv->plat->has_gmac4)
-		value |= MII_GMAC4_READ;
-
-	data = stmmac_mdio_read(priv, data, value);
-
-	pm_runtime_put(priv->device);
-
-	return data;
+	return stmmac_mdio_read(priv, phyaddr, phyreg, cmd, 0);
 }
 
 /**
@@ -606,54 +323,11 @@ static int stmmac_mdio_read_c22(struct mii_bus *bus, int phyaddr, int phyreg)
 static int stmmac_mdio_read_c45(struct mii_bus *bus, int phyaddr, int devad,
 				int phyreg)
 {
-	struct net_device *ndev = bus->priv;
-	struct stmmac_priv *priv = netdev_priv(ndev);
-	u32 value = MII_BUSY;
-	int data = 0;
+	struct stmmac_priv *priv = netdev_priv(bus->priv);
+	int data = phyreg << MII_GMAC4_REG_ADDR_SHIFT;
+	u32 cmd = MII_GMAC4_READ | MII_GMAC4_C45E;
 
-	data = pm_runtime_get_sync(priv->device);
-	if (data < 0) {
-		pm_runtime_put_noidle(priv->device);
-		return data;
-	}
-
-	value |= (phyaddr << priv->hw->mii.addr_shift)
-		& priv->hw->mii.addr_mask;
-	value |= (phyreg << priv->hw->mii.reg_shift) & priv->hw->mii.reg_mask;
-	value |= (priv->clk_csr << priv->hw->mii.clk_csr_shift)
-		& priv->hw->mii.clk_csr_mask;
-	value |= MII_GMAC4_READ;
-	value |= MII_GMAC4_C45E;
-	value &= ~priv->hw->mii.reg_mask;
-	value |= (devad << priv->hw->mii.reg_shift) & priv->hw->mii.reg_mask;
-
-	data |= phyreg << MII_GMAC4_REG_ADDR_SHIFT;
-
-	data = stmmac_mdio_read(priv, data, value);
-
-	pm_runtime_put(priv->device);
-
-	return data;
-}
-
-static int stmmac_mdio_write(struct stmmac_priv *priv, int data, u32 value)
-{
-	unsigned int mii_address = priv->hw->mii.addr;
-	unsigned int mii_data = priv->hw->mii.data;
-	u32 v;
-
-	/* Wait until any existing MII operation is complete */
-	if (readl_poll_timeout(priv->ioaddr + mii_address, v, !(v & MII_BUSY),
-			       100, 10000))
-		return -EBUSY;
-
-	/* Set the MII address register to write */
-	writel(data, priv->ioaddr + mii_data);
-	writel(value, priv->ioaddr + mii_address);
-
-	/* Wait until any existing MII operation is complete */
-	return readl_poll_timeout(priv->ioaddr + mii_address, v,
-				  !(v & MII_BUSY), 100, 10000);
+	return stmmac_mdio_read(priv, phyaddr, devad, cmd, data);
 }
 
 /**
@@ -667,31 +341,15 @@ static int stmmac_mdio_write(struct stmmac_priv *priv, int data, u32 value)
 static int stmmac_mdio_write_c22(struct mii_bus *bus, int phyaddr, int phyreg,
 				 u16 phydata)
 {
-	struct net_device *ndev = bus->priv;
-	struct stmmac_priv *priv = netdev_priv(ndev);
-	int ret, data = phydata;
-	u32 value = MII_BUSY;
+	struct stmmac_priv *priv = netdev_priv(bus->priv);
+	u32 cmd;
 
-	ret = pm_runtime_resume_and_get(priv->device);
-	if (ret < 0)
-		return ret;
-
-	value |= (phyaddr << priv->hw->mii.addr_shift)
-		& priv->hw->mii.addr_mask;
-	value |= (phyreg << priv->hw->mii.reg_shift) & priv->hw->mii.reg_mask;
-
-	value |= (priv->clk_csr << priv->hw->mii.clk_csr_shift)
-		& priv->hw->mii.clk_csr_mask;
-	if (priv->plat->has_gmac4)
-		value |= MII_GMAC4_WRITE;
+	if (priv->plat->core_type == DWMAC_CORE_GMAC4)
+		cmd = MII_GMAC4_WRITE;
 	else
-		value |= MII_WRITE;
+		cmd = MII_ADDR_GWRITE;
 
-	ret = stmmac_mdio_write(priv, data, value);
-
-	pm_runtime_put(priv->device);
-
-	return ret;
+	return stmmac_mdio_write(priv, phyaddr, phyreg, cmd, phydata);
 }
 
 /**
@@ -706,36 +364,13 @@ static int stmmac_mdio_write_c22(struct mii_bus *bus, int phyaddr, int phyreg,
 static int stmmac_mdio_write_c45(struct mii_bus *bus, int phyaddr,
 				 int devad, int phyreg, u16 phydata)
 {
-	struct net_device *ndev = bus->priv;
-	struct stmmac_priv *priv = netdev_priv(ndev);
-	int ret, data = phydata;
-	u32 value = MII_BUSY;
-
-	ret = pm_runtime_get_sync(priv->device);
-	if (ret < 0) {
-		pm_runtime_put_noidle(priv->device);
-		return ret;
-	}
-
-	value |= (phyaddr << priv->hw->mii.addr_shift)
-		& priv->hw->mii.addr_mask;
-	value |= (phyreg << priv->hw->mii.reg_shift) & priv->hw->mii.reg_mask;
-
-	value |= (priv->clk_csr << priv->hw->mii.clk_csr_shift)
-		& priv->hw->mii.clk_csr_mask;
-
-	value |= MII_GMAC4_WRITE;
-	value |= MII_GMAC4_C45E;
-	value &= ~priv->hw->mii.reg_mask;
-	value |= (devad << priv->hw->mii.reg_shift) & priv->hw->mii.reg_mask;
+	struct stmmac_priv *priv = netdev_priv(bus->priv);
+	u32 cmd = MII_GMAC4_WRITE | MII_GMAC4_C45E;
+	int data = phydata;
 
 	data |= phyreg << MII_GMAC4_REG_ADDR_SHIFT;
 
-	ret = stmmac_mdio_write(priv, data, value);
-
-	pm_runtime_put(priv->device);
-
-	return ret;
+	return stmmac_mdio_write(priv, phyaddr, devad, cmd, data);
 }
 
 /**
@@ -746,8 +381,7 @@ static int stmmac_mdio_write_c45(struct mii_bus *bus, int phyaddr,
 int stmmac_mdio_reset(struct mii_bus *bus)
 {
 #if IS_ENABLED(CONFIG_STMMAC_PLATFORM)
-	struct net_device *ndev = bus->priv;
-	struct stmmac_priv *priv = netdev_priv(ndev);
+	struct stmmac_priv *priv = netdev_priv(bus->priv);
 	unsigned int mii_address = priv->hw->mii.addr;
 
 #ifdef CONFIG_OF
@@ -783,7 +417,7 @@ int stmmac_mdio_reset(struct mii_bus *bus)
 	 * on MDC, so perform a dummy mdio read. To be updated for GMAC4
 	 * if needed.
 	 */
-	if (!priv->plat->has_gmac4)
+	if (priv->plat->core_type != DWMAC_CORE_GMAC4)
 		writel(0, priv->ioaddr + mii_address);
 #endif
 	return 0;
@@ -791,26 +425,24 @@ int stmmac_mdio_reset(struct mii_bus *bus)
 
 int stmmac_pcs_setup(struct net_device *ndev)
 {
+	struct stmmac_priv *priv = netdev_priv(ndev);
 	struct fwnode_handle *devnode, *pcsnode;
 	struct dw_xpcs *xpcs = NULL;
-	struct stmmac_priv *priv;
-	int addr, mode, ret;
+	int addr, ret;
 
-	priv = netdev_priv(ndev);
-	mode = priv->plat->phy_interface;
 	devnode = priv->plat->port_node;
 
 	if (priv->plat->pcs_init) {
 		ret = priv->plat->pcs_init(priv);
 	} else if (fwnode_property_present(devnode, "pcs-handle")) {
 		pcsnode = fwnode_find_reference(devnode, "pcs-handle", 0);
-		xpcs = xpcs_create_fwnode(pcsnode, mode);
+		xpcs = xpcs_create_fwnode(pcsnode);
 		fwnode_handle_put(pcsnode);
 		ret = PTR_ERR_OR_ZERO(xpcs);
 	} else if (priv->plat->mdio_bus_data &&
 		   priv->plat->mdio_bus_data->pcs_mask) {
 		addr = ffs(priv->plat->mdio_bus_data->pcs_mask) - 1;
-		xpcs = xpcs_create_mdiodev(priv->mii, addr, mode);
+		xpcs = xpcs_create_mdiodev(priv->mii, addr);
 		ret = PTR_ERR_OR_ZERO(xpcs);
 	} else {
 		return 0;
@@ -818,6 +450,9 @@ int stmmac_pcs_setup(struct net_device *ndev)
 
 	if (ret)
 		return dev_err_probe(priv->device, ret, "No xPCS found\n");
+
+	if (xpcs)
+		xpcs_config_eee_mult_fact(xpcs, priv->plat->mult_fact_100ns);
 
 	priv->hw->xpcs = xpcs;
 
@@ -838,81 +473,100 @@ void stmmac_pcs_clean(struct net_device *ndev)
 	priv->hw->xpcs = NULL;
 }
 
-int stmmac_get_phy_addr(struct stmmac_priv *priv, struct mii_bus *new_bus,
-			struct net_device *ndev)
+/**
+ * stmmac_clk_csr_set - dynamically set the MDC clock
+ * @priv: driver private structure
+ * Description: this is to dynamically set the MDC clock according to the csr
+ * clock input.
+ * Return: MII register CR field value
+ * Note:
+ *	If a specific clk_csr value is passed from the platform
+ *	this means that the CSR Clock Range selection cannot be
+ *	changed at run-time and it is fixed (as reported in the driver
+ *	documentation). Viceversa the driver will try to set the MDC
+ *	clock dynamically according to the actual clock input.
+ */
+static u32 stmmac_clk_csr_set(struct stmmac_priv *priv)
 {
-	struct stmmac_mdio_bus_data *mdio_bus_data = priv->plat->mdio_bus_data;
-	struct device_node *np = priv->device->of_node;
-	struct device *dev = ndev->dev.parent;
-	unsigned int phyaddr = 0;
-	int err = 0;
+	unsigned long clk_rate;
+	u32 value = ~0;
 
-	if (priv->plat->phy_type != -1) {
-		if (priv->plat->phy_type == PHY_1G) {
-			err = of_property_read_u32(np, "qcom,cl22-phy-addr", &phyaddr);
-			if (err) {
-				dev_dbg(dev, "Failed to read air-cl22 PHY addr from dtsi\n");
-				goto error;
-			}
-		} else {
-			if (priv->plat->phy_type == PHY_25G &&
-			    priv->plat->board_type == STAR_BOARD) {
-				err = of_property_read_u32(np,
-							   "qcom,star-cl45-phy-addr",
-							   &phyaddr);
-			} else {
-				err = of_property_read_u32(np,
-							   "qcom,air-cl45-phy-addr",
-							   &phyaddr);
-			}
-			if (err) {
-				dev_dbg(dev, "Failed to read cl45 PHY addr from dtsi\n");
-				goto error;
-			}
-		}
-	} else {
-		err = of_property_read_u32(np, "qcom,cl22-phy-addr", &phyaddr);
-		if (err) {
-			new_bus->phy_mask = mdio_bus_data->phy_mask;
-			return -1;
-		}
+	clk_rate = clk_get_rate(priv->plat->stmmac_clk);
 
-		err = new_bus->reset(new_bus);
-		if (err) {
-			new_bus->phy_mask = ~(1 << phyaddr);
-			return phyaddr;
-		}
+	/* Platform provided default clk_csr would be assumed valid
+	 * for all other cases except for the below mentioned ones.
+	 * For values higher than the IEEE 802.3 specified frequency
+	 * we can not estimate the proper divider as it is not known
+	 * the frequency of clk_csr_i. So we do not change the default
+	 * divider.
+	 */
+	if (clk_rate < CSR_F_35M)
+		value = STMMAC_CSR_20_35M;
+	else if (clk_rate < CSR_F_60M)
+		value = STMMAC_CSR_35_60M;
+	else if (clk_rate < CSR_F_100M)
+		value = STMMAC_CSR_60_100M;
+	else if (clk_rate < CSR_F_150M)
+		value = STMMAC_CSR_100_150M;
+	else if (clk_rate < CSR_F_250M)
+		value = STMMAC_CSR_150_250M;
+	else if (clk_rate <= CSR_F_300M)
+		value = STMMAC_CSR_250_300M;
+	else if (clk_rate < CSR_F_500M)
+		value = STMMAC_CSR_300_500M;
+	else if (clk_rate < CSR_F_800M)
+		value = STMMAC_CSR_500_800M;
 
-		err = new_bus->read(new_bus, phyaddr, MII_BMSR);
-
-		if (err == -EBUSY || !err || err == 0xffff) {
-			dev_dbg(dev, "cl22 read failed, try cl45 read\n");
-			err = of_property_read_u32(np, "qcom,air-cl45-phy-addr", &phyaddr);
-			if (err) {
-				dev_dbg(dev, "Failed to get air-cl45-phy-addr from dtsi\n");
-				goto error;
-			} else {
-				err = new_bus->read_c45(new_bus, phyaddr,
-							MDIO_MMD_PCS, MII_BMSR);
-			}
-			if (err == -EBUSY || err == 0xffff) {
-				err = of_property_read_u32(np,
-							   "qcom,star-cl45-phy-addr",
-							   &phyaddr);
-			}
-			if (err) {
-				dev_dbg(dev, "Failed to read star-cl45-phy-addr from dtsi\n");
-				goto error;
-			}
-		}
+	if (priv->plat->flags & STMMAC_FLAG_HAS_SUN8I) {
+		if (clk_rate > 160000000)
+			value = 0x03;
+		else if (clk_rate > 80000000)
+			value = 0x02;
+		else if (clk_rate > 40000000)
+			value = 0x01;
+		else
+			value = 0;
 	}
 
-	new_bus->phy_mask = ~(1 << phyaddr);
-	dev_dbg(dev, "phy address is %d\n", phyaddr);
-	return phyaddr;
-error:
-	new_bus->phy_mask = mdio_bus_data->phy_mask;
-	return err;
+	if (priv->plat->core_type == DWMAC_CORE_XGMAC) {
+		if (clk_rate > 400000000)
+			value = 0x5;
+		else if (clk_rate > 350000000)
+			value = 0x4;
+		else if (clk_rate > 300000000)
+			value = 0x3;
+		else if (clk_rate > 250000000)
+			value = 0x2;
+		else if (clk_rate > 150000000)
+			value = 0x1;
+		else
+			value = 0x0;
+	}
+
+	return value;
+}
+
+static void stmmac_mdio_bus_config(struct stmmac_priv *priv)
+{
+	u32 value;
+
+	/* If a specific clk_csr value is passed from the platform, this means
+	 * that the CSR Clock Range value should not be computed from the CSR
+	 * clock.
+	 */
+	if (priv->plat->clk_csr >= 0)
+		value = priv->plat->clk_csr;
+	else
+		value = stmmac_clk_csr_set(priv);
+
+	value <<= priv->hw->mii.clk_csr_shift;
+
+	if (value & ~priv->hw->mii.clk_csr_mask)
+		dev_warn(priv->device,
+			 "clk_csr value out of range (0x%08x exceeds mask 0x%08x), truncating\n",
+			 value, priv->hw->mii.clk_csr_mask);
+
+	priv->gmii_address_bus_config = value & priv->hw->mii.clk_csr_mask;
 }
 
 /**
@@ -931,11 +585,11 @@ int stmmac_mdio_register(struct net_device *ndev)
 	struct fwnode_handle *fixed_node;
 	struct fwnode_handle *fwnode;
 	int addr, found, max_addr;
-	int skip_phy_detect = 0;
-	unsigned int phyaddr;
 
 	if (!mdio_bus_data)
 		return 0;
+
+	stmmac_mdio_bus_config(priv);
 
 	new_bus = mdiobus_alloc();
 	if (!new_bus)
@@ -945,12 +599,8 @@ int stmmac_mdio_register(struct net_device *ndev)
 		memcpy(new_bus->irq, mdio_bus_data->irqs, sizeof(new_bus->irq));
 
 	new_bus->name = "stmmac";
-	new_bus->priv = ndev;
 
-	if (mdio_bus_data->needs_reset)
-		new_bus->reset = &stmmac_mdio_reset;
-
-	if (priv->plat->has_xgmac) {
+	if (priv->plat->core_type == DWMAC_CORE_XGMAC) {
 		new_bus->read = &stmmac_xgmac2_mdio_read_c22;
 		new_bus->write = &stmmac_xgmac2_mdio_write_c22;
 		new_bus->read_c45 = &stmmac_xgmac2_mdio_read_c45;
@@ -968,18 +618,10 @@ int stmmac_mdio_register(struct net_device *ndev)
 			/* XGMAC version 2.20 onwards support 32 phy addr */
 			max_addr = PHY_MAX_ADDR;
 		}
-	} else if (priv->plat->has_virtio_mdio) {
-		new_bus->read = &stmmac_virtio_mdio_read;
-		new_bus->write = &stmmac_virtio_mdio_write;
-		new_bus->read_c45 = &stmmac_virtio_mdio_read_c45;
-		new_bus->write_c45 = &stmmac_virtio_mdio_write_c45;
-		max_addr = PHY_MAX_ADDR;
-		phyaddr = stmmac_get_phy_addr(priv, new_bus, ndev);
-		skip_phy_detect = 1;
 	} else {
 		new_bus->read = &stmmac_mdio_read_c22;
 		new_bus->write = &stmmac_mdio_write_c22;
-		if (priv->plat->has_gmac4) {
+		if (priv->plat->core_type == DWMAC_CORE_GMAC4) {
 			new_bus->read_c45 = &stmmac_mdio_read_c45;
 			new_bus->write_c45 = &stmmac_mdio_write_c45;
 		}
@@ -987,12 +629,13 @@ int stmmac_mdio_register(struct net_device *ndev)
 		max_addr = PHY_MAX_ADDR;
 	}
 
+	if (mdio_bus_data->needs_reset)
+		new_bus->reset = &stmmac_mdio_reset;
+
 	snprintf(new_bus->id, MII_BUS_ID_SIZE, "%s-%x",
 		 new_bus->name, priv->plat->bus_id);
-
-	if (!skip_phy_detect)
-		new_bus->phy_mask = mdio_bus_data->phy_mask | mdio_bus_data->pcs_mask;
-
+	new_bus->priv = ndev;
+	new_bus->phy_mask = mdio_bus_data->phy_mask | mdio_bus_data->pcs_mask;
 	new_bus->parent = priv->device;
 
 	err = of_mdiobus_register(new_bus, mdio_node);
@@ -1006,7 +649,7 @@ int stmmac_mdio_register(struct net_device *ndev)
 	}
 
 	/* Looks like we need a dummy read for XGMAC only and C45 PHYs */
-	if (priv->plat->has_xgmac)
+	if (priv->plat->core_type == DWMAC_CORE_XGMAC)
 		stmmac_xgmac2_mdio_read_c45(new_bus, 0, 0, 0);
 
 	/* If fixed-link is set, skip PHY scanning */
@@ -1018,21 +661,6 @@ int stmmac_mdio_register(struct net_device *ndev)
 		fixed_node = fwnode_get_named_child_node(fwnode, "fixed-link");
 		if (fixed_node) {
 			fwnode_handle_put(fixed_node);
-			goto bus_register_done;
-		}
-	}
-
-	if (skip_phy_detect) {
-		struct phy_device *phydev = mdiobus_get_phy(new_bus, phyaddr);
-
-		if (!phydev || phydev->phy_id == 0xffff) {
-			dev_err(dev, "Cannot attach phy addr %d from dtsi\n",
-				phyaddr);
-			err = -ENODEV;
-			goto no_phy_found;
-		} else {
-			priv->plat->phy_addr = phyaddr;
-			phy_attached_info(phydev);
 			goto bus_register_done;
 		}
 	}

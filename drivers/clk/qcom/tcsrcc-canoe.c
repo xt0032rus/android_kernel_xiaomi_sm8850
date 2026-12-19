@@ -12,16 +12,8 @@
 
 #include <dt-bindings/clock/qcom,tcsrcc-canoe.h>
 
-#include "clk-alpha-pll.h"
 #include "clk-branch.h"
-#include "clk-pll.h"
-#include "clk-rcg.h"
-#include "clk-regmap.h"
-#include "clk-regmap-divider.h"
-#include "clk-regmap-mux.h"
 #include "common.h"
-#include "reset.h"
-#include "vdd-level.h"
 
 static struct clk_branch tcsr_pcie_0_clkref_en = {
 	.halt_reg = 0x0,
@@ -105,25 +97,7 @@ MODULE_DEVICE_TABLE(of, tcsr_cc_canoe_match_table);
 
 static int tcsr_cc_canoe_probe(struct platform_device *pdev)
 {
-	struct regmap *regmap;
-	int ret;
-
-	regmap = qcom_cc_map(pdev, &tcsr_cc_canoe_desc);
-	if (IS_ERR(regmap))
-		return PTR_ERR(regmap);
-
-	ret = qcom_cc_really_probe(&pdev->dev, &tcsr_cc_canoe_desc, regmap);
-	if (ret)
-		return dev_err_probe(&pdev->dev, ret, "Failed to register TCSR CC clocks\n");
-
-	dev_info(&pdev->dev, "Registered TCSR CC clocks\n");
-
-	return ret;
-}
-
-static void tcsr_cc_canoe_sync_state(struct device *dev)
-{
-	qcom_cc_sync_state(dev, &tcsr_cc_canoe_desc);
+	return qcom_cc_probe(pdev, &tcsr_cc_canoe_desc);
 }
 
 static struct platform_driver tcsr_cc_canoe_driver = {
@@ -131,7 +105,7 @@ static struct platform_driver tcsr_cc_canoe_driver = {
 	.driver = {
 		.name = "tcsrcc-canoe",
 		.of_match_table = tcsr_cc_canoe_match_table,
-		.sync_state = tcsr_cc_canoe_sync_state,
+		.sync_state = clk_sync_state,
 	},
 };
 

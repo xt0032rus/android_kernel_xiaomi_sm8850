@@ -2,7 +2,6 @@
 /*
  * Copyright (c) 2018 Linaro Limited, All rights reserved.
  * Author: Mike Leach <mike.leach@linaro.org>
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/amba/bus.h>
@@ -16,12 +15,9 @@
 #include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/mutex.h>
-#include <linux/of.h>
 #include <linux/pm_runtime.h>
 #include <linux/property.h>
 #include <linux/spinlock.h>
-#include <linux/pinctrl/consumer.h>
-#include <linux/suspend.h>
 
 #include "coresight-priv.h"
 #include "coresight-cti.h"
@@ -73,29 +69,16 @@ void cti_write_all_hw_regs(struct cti_drvdata *drvdata)
 	writel_relaxed(0, drvdata->base + CTICONTROL);
 
 	/* write the CTI trigger registers */
-	if (drvdata->extended_cti) {
-		for (i = 0; i < config->nr_trig_max; i++) {
-			writel_relaxed(config->ctiinen[i], drvdata->base + CTIINEN_EXTENDED(i));
-			writel_relaxed(config->ctiouten[i],
-				      drvdata->base + CTIOUTEN_EXTENDED(i));
-		}
-
-		/* other regs */
-		writel_relaxed(config->ctigate, drvdata->base + CTIGATE_EXTENDED);
-		writel_relaxed(config->asicctl, drvdata->base + ASICCTL_EXTENDED);
-		writel_relaxed(config->ctiappset, drvdata->base + CTIAPPSET_EXTENDED);
-	} else {
-		for (i = 0; i < config->nr_trig_max; i++) {
-			writel_relaxed(config->ctiinen[i], drvdata->base + CTIINEN(i));
-			writel_relaxed(config->ctiouten[i],
-					      drvdata->base + CTIOUTEN(i));
-		}
-
-		/* other regs */
-		writel_relaxed(config->ctigate, drvdata->base + CTIGATE);
-		writel_relaxed(config->asicctl, drvdata->base + ASICCTL);
-		writel_relaxed(config->ctiappset, drvdata->base + CTIAPPSET);
+	for (i = 0; i < config->nr_trig_max; i++) {
+		writel_relaxed(config->ctiinen[i], drvdata->base + CTIINEN(i));
+		writel_relaxed(config->ctiouten[i],
+			       drvdata->base + CTIOUTEN(i));
 	}
+
+	/* other regs */
+	writel_relaxed(config->ctigate, drvdata->base + CTIGATE);
+	writel_relaxed(config->asicctl, drvdata->base + ASICCTL);
+	writel_relaxed(config->ctiappset, drvdata->base + CTIAPPSET);
 
 	/* re-enable CTI */
 	writel_relaxed(1, drvdata->base + CTICONTROL);
@@ -110,24 +93,22 @@ static int cti_enable_hw(struct cti_drvdata *drvdata)
 	unsigned long flags;
 	int rc = 0;
 
-	spin_lock_irqsave(&drvdata->spinlock, flags);
+	raw_spin_lock_irqsave(&drvdata->spinlock, flags);
 
 	/* no need to do anything if enabled or unpowered*/
 	if (config->hw_enabled || !config->hw_powered)
 		goto cti_state_unchanged;
 
-	if (!drvdata->extended_cti) {
-		/* claim the device */
-		rc = coresight_claim_device(drvdata->csdev);
-		if (rc)
-			goto cti_err_not_enabled;
-	}
+	/* claim the device */
+	rc = coresight_claim_device(drvdata->csdev);
+	if (rc)
+		goto cti_err_not_enabled;
 
 	cti_write_all_hw_regs(drvdata);
 
 	config->hw_enabled = true;
 	drvdata->config.enable_req_count++;
-	spin_unlock_irqrestore(&drvdata->spinlock, flags);
+	raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 	return rc;
 
 cti_state_unchanged:
@@ -135,7 +116,7 @@ cti_state_unchanged:
 
 	/* cannot enable due to error */
 cti_err_not_enabled:
-	spin_unlock_irqrestore(&drvdata->spinlock, flags);
+	raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 	return rc;
 }
 
@@ -144,7 +125,7 @@ static void cti_cpuhp_enable_hw(struct cti_drvdata *drvdata)
 {
 	struct cti_config *config = &drvdata->config;
 
-	spin_lock(&drvdata->spinlock);
+	raw_spin_lock(&drvdata->spinlock);
 	config->hw_powered = true;
 
 	/* no need to do anything if no enable request */
@@ -157,12 +138,12 @@ static void cti_cpuhp_enable_hw(struct cti_drvdata *drvdata)
 
 	cti_write_all_hw_regs(drvdata);
 	config->hw_enabled = true;
-	spin_unlock(&drvdata->spinlock);
+	raw_spin_unlock(&drvdata->spinlock);
 	return;
 
 	/* did not re-enable due to no claim / no request */
 cti_hp_not_enabled:
-	spin_unlock(&drvdata->spinlock);
+	raw_spin_unlock(&drvdata->spinlock);
 }
 
 /* disable hardware */
@@ -172,7 +153,7 @@ static int cti_disable_hw(struct cti_drvdata *drvdata)
 	struct coresight_device *csdev = drvdata->csdev;
 	int ret = 0;
 
-	spin_lock(&drvdata->spinlock);
+	raw_spin_lock(&drvdata->spinlock);
 
 	/* don't allow negative refcounts, return an error */
 	if (!drvdata->config.enable_req_count) {
@@ -194,15 +175,14 @@ static int cti_disable_hw(struct cti_drvdata *drvdata)
 	writel_relaxed(0, drvdata->base + CTICONTROL);
 	config->hw_enabled = false;
 
-	if (!drvdata->extended_cti)
-		coresight_disclaim_device_unlocked(csdev);
+	coresight_disclaim_device_unlocked(csdev);
 	CS_LOCK(drvdata->base);
-	spin_unlock(&drvdata->spinlock);
+	raw_spin_unlock(&drvdata->spinlock);
 	return ret;
 
 	/* not disabled this call */
 cti_not_disabled:
-	spin_unlock(&drvdata->spinlock);
+	raw_spin_unlock(&drvdata->spinlock);
 	return ret;
 }
 
@@ -218,11 +198,11 @@ void cti_write_intack(struct device *dev, u32 ackval)
 	struct cti_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	struct cti_config *config = &drvdata->config;
 
-	spin_lock(&drvdata->spinlock);
+	raw_spin_lock(&drvdata->spinlock);
 	/* write if enabled */
 	if (cti_active(config))
 		cti_write_single_reg(drvdata, CTIINTACK, ackval);
-	spin_unlock(&drvdata->spinlock);
+	raw_spin_unlock(&drvdata->spinlock);
 }
 
 /*
@@ -290,10 +270,8 @@ int cti_add_connection_entry(struct device *dev, struct cti_drvdata *drvdata,
 	cti_dev->nr_trig_con++;
 
 	/* add connection usage bit info to overall info */
-	bitmap_or(drvdata->config.trig_in_use, drvdata->config.trig_in_use,
-			tc->con_in->used_mask, drvdata->config.nr_trig_max);
-	bitmap_or(drvdata->config.trig_out_use, drvdata->config.trig_out_use,
-			tc->con_out->used_mask, drvdata->config.nr_trig_max);
+	drvdata->config.trig_in_use |= tc->con_in->used_mask;
+	drvdata->config.trig_out_use |= tc->con_out->used_mask;
 
 	return 0;
 }
@@ -336,6 +314,7 @@ int cti_add_default_connection(struct device *dev, struct cti_drvdata *drvdata)
 {
 	int ret = 0;
 	int n_trigs = drvdata->config.nr_trig_max;
+	u32 n_trig_mask = GENMASK(n_trigs - 1, 0);
 	struct cti_trig_con *tc = NULL;
 
 	/*
@@ -346,102 +325,10 @@ int cti_add_default_connection(struct device *dev, struct cti_drvdata *drvdata)
 	if (!tc)
 		return -ENOMEM;
 
-	bitmap_fill(tc->con_in->used_mask, n_trigs);
-	bitmap_fill(tc->con_out->used_mask, n_trigs);
+	tc->con_in->used_mask = n_trig_mask;
+	tc->con_out->used_mask = n_trig_mask;
 	ret = cti_add_connection_entry(dev, drvdata, tc, NULL, "default");
 	return ret;
-}
-
-static int cti_trigin_gpio_enable(struct cti_drvdata *drvdata)
-{
-	int ret;
-	struct pinctrl *pctrl;
-	struct pinctrl_state *pctrl_state;
-
-	if (drvdata->gpio_trigin->pctrl)
-		return 0;
-
-	pctrl = devm_pinctrl_get(drvdata->csdev->dev.parent);
-	if (IS_ERR(pctrl)) {
-		dev_err(&drvdata->csdev->dev, "pinctrl get failed\n");
-		return PTR_ERR(pctrl);
-	}
-
-	pctrl_state = pinctrl_lookup_state(pctrl, "cti-trigin-pctrl");
-	if (IS_ERR(pctrl_state)) {
-		dev_err(&drvdata->csdev->dev,
-			"pinctrl get state failed\n");
-		ret = PTR_ERR(pctrl_state);
-		goto err;
-	}
-
-	ret = pinctrl_select_state(pctrl, pctrl_state);
-	if (ret) {
-		dev_err(&drvdata->csdev->dev,
-			"pinctrl enable state failed\n");
-		goto err;
-	}
-
-	drvdata->gpio_trigin->pctrl = pctrl;
-	return 0;
-err:
-	devm_pinctrl_put(pctrl);
-	return ret;
-}
-
-static int cti_trigout_gpio_enable(struct cti_drvdata *drvdata)
-{
-	int ret;
-	struct pinctrl *pctrl;
-	struct pinctrl_state *pctrl_state;
-
-	if (drvdata->gpio_trigout->pctrl)
-		return 0;
-
-	pctrl = devm_pinctrl_get(drvdata->csdev->dev.parent);
-	if (IS_ERR(pctrl)) {
-		dev_err(&drvdata->csdev->dev, "pinctrl get failed\n");
-		return PTR_ERR(pctrl);
-	}
-
-	pctrl_state = pinctrl_lookup_state(pctrl, "cti-trigout-pctrl");
-	if (IS_ERR(pctrl_state)) {
-		dev_err(&drvdata->csdev->dev,
-			"pinctrl get state failed\n");
-		ret = PTR_ERR(pctrl_state);
-		goto err;
-	}
-
-	ret = pinctrl_select_state(pctrl, pctrl_state);
-	if (ret) {
-		dev_err(&drvdata->csdev->dev,
-			"pinctrl enable state failed\n");
-		goto err;
-	}
-
-	drvdata->gpio_trigout->pctrl = pctrl;
-	return 0;
-err:
-	devm_pinctrl_put(pctrl);
-	return ret;
-}
-
-void cti_trigin_gpio_disable(struct cti_drvdata *drvdata)
-{
-	if (!drvdata->gpio_trigin->pctrl)
-		return;
-
-	devm_pinctrl_put(drvdata->gpio_trigin->pctrl);
-	drvdata->gpio_trigin->pctrl = NULL;
-}
-
-void cti_trigout_gpio_disable(struct cti_drvdata *drvdata)
-{
-	if (!drvdata->gpio_trigout->pctrl)
-		return;
-
-	devm_pinctrl_put(drvdata->gpio_trigout->pctrl);
-	drvdata->gpio_trigout->pctrl = NULL;
 }
 
 /** cti channel api **/
@@ -452,6 +339,7 @@ int cti_channel_trig_op(struct device *dev, enum cti_chan_op op,
 {
 	struct cti_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	struct cti_config *config = &drvdata->config;
+	u32 trig_bitmask;
 	u32 chan_bitmask;
 	u32 reg_value;
 	int reg_offset;
@@ -461,29 +349,27 @@ int cti_channel_trig_op(struct device *dev, enum cti_chan_op op,
 	   (trigger_idx >= config->nr_trig_max))
 		return -EINVAL;
 
+	trig_bitmask = BIT(trigger_idx);
+
 	/* ensure registered triggers and not out filtered */
 	if (direction == CTI_TRIG_IN)	{
-		if (!(test_bit(trigger_idx, config->trig_in_use)))
+		if (!(trig_bitmask & config->trig_in_use))
 			return -EINVAL;
 	} else {
-		if (!(test_bit(trigger_idx, config->trig_out_use)))
+		if (!(trig_bitmask & config->trig_out_use))
 			return -EINVAL;
 
 		if ((config->trig_filter_enable) &&
-		    test_bit(trigger_idx, config->trig_out_filter))
+		    (config->trig_out_filter & trig_bitmask))
 			return -EINVAL;
 	}
 
 	/* update the local register values */
 	chan_bitmask = BIT(channel_idx);
-	if (drvdata->extended_cti)
-		reg_offset = (direction == CTI_TRIG_IN ? CTIINEN_EXTENDED(trigger_idx) :
-			      CTIOUTEN_EXTENDED(trigger_idx));
-	else
-		reg_offset = (direction == CTI_TRIG_IN ? CTIINEN(trigger_idx) :
-			      CTIOUTEN(trigger_idx));
+	reg_offset = (direction == CTI_TRIG_IN ? CTIINEN(trigger_idx) :
+		      CTIOUTEN(trigger_idx));
 
-	spin_lock(&drvdata->spinlock);
+	raw_spin_lock(&drvdata->spinlock);
 
 	/* read - modify write - the trigger / channel enable value */
 	reg_value = direction == CTI_TRIG_IN ? config->ctiinen[trigger_idx] :
@@ -499,28 +385,10 @@ int cti_channel_trig_op(struct device *dev, enum cti_chan_op op,
 	else
 		config->ctiouten[trigger_idx] = reg_value;
 
-	spin_unlock(&drvdata->spinlock);
-	if (op == CTI_CHAN_ATTACH) {
-		if (direction == CTI_TRIG_IN &&
-			drvdata->gpio_trigin->trig == trigger_idx)
-			cti_trigin_gpio_enable(drvdata);
-		else if (direction == CTI_TRIG_OUT &&
-			drvdata->gpio_trigout->trig == trigger_idx)
-			cti_trigout_gpio_enable(drvdata);
-	} else {
-		if (direction == CTI_TRIG_IN &&
-			drvdata->gpio_trigin->trig == trigger_idx)
-			cti_trigin_gpio_disable(drvdata);
-		else if (direction == CTI_TRIG_OUT &&
-			drvdata->gpio_trigout->trig == trigger_idx)
-			cti_trigout_gpio_disable(drvdata);
-	}
-	spin_lock(&drvdata->spinlock);
-
 	/* write through if enabled */
 	if (cti_active(config))
 		cti_write_single_reg(drvdata, reg_offset, reg_value);
-	spin_unlock(&drvdata->spinlock);
+	raw_spin_unlock(&drvdata->spinlock);
 	return 0;
 }
 
@@ -538,7 +406,7 @@ int cti_channel_gate_op(struct device *dev, enum cti_chan_gate_op op,
 
 	chan_bitmask = BIT(channel_idx);
 
-	spin_lock(&drvdata->spinlock);
+	raw_spin_lock(&drvdata->spinlock);
 	reg_value = config->ctigate;
 	switch (op) {
 	case CTI_GATE_CHAN_ENABLE:
@@ -555,14 +423,10 @@ int cti_channel_gate_op(struct device *dev, enum cti_chan_gate_op op,
 	}
 	if (err == 0) {
 		config->ctigate = reg_value;
-		if (cti_active(config)) {
-			if (drvdata->extended_cti)
-				cti_write_single_reg(drvdata, CTIGATE_EXTENDED, reg_value);
-			else
-				cti_write_single_reg(drvdata, CTIGATE, reg_value);
-		}
+		if (cti_active(config))
+			cti_write_single_reg(drvdata, CTIGATE, reg_value);
 	}
-	spin_unlock(&drvdata->spinlock);
+	raw_spin_unlock(&drvdata->spinlock);
 	return err;
 }
 
@@ -581,34 +445,25 @@ int cti_channel_setop(struct device *dev, enum cti_chan_set_op op,
 
 	chan_bitmask = BIT(channel_idx);
 
-	spin_lock(&drvdata->spinlock);
+	raw_spin_lock(&drvdata->spinlock);
 	reg_value = config->ctiappset;
 	switch (op) {
 	case CTI_CHAN_SET:
 		config->ctiappset |= chan_bitmask;
 		reg_value  = config->ctiappset;
-		if (drvdata->extended_cti)
-			reg_offset = CTIAPPSET_EXTENDED;
-		else
-			reg_offset = CTIAPPSET;
+		reg_offset = CTIAPPSET;
 		break;
 
 	case CTI_CHAN_CLR:
 		config->ctiappset &= ~chan_bitmask;
 		reg_value = chan_bitmask;
-		if (drvdata->extended_cti)
-			reg_offset = CTIAPPCLEAR_EXTENDED;
-		else
-			reg_offset = CTIAPPCLEAR;
+		reg_offset = CTIAPPCLEAR;
 		break;
 
 	case CTI_CHAN_PULSE:
 		config->ctiappset &= ~chan_bitmask;
 		reg_value = chan_bitmask;
-		if (drvdata->extended_cti)
-			reg_offset = CTIAPPPULSE_EXTENDED;
-		else
-			reg_offset = CTIAPPPULSE;
+		reg_offset = CTIAPPPULSE;
 		break;
 
 	default:
@@ -618,7 +473,7 @@ int cti_channel_setop(struct device *dev, enum cti_chan_set_op op,
 
 	if ((err == 0) && cti_active(config))
 		cti_write_single_reg(drvdata, reg_offset, reg_value);
-	spin_unlock(&drvdata->spinlock);
+	raw_spin_unlock(&drvdata->spinlock);
 
 	return err;
 }
@@ -720,6 +575,7 @@ static void cti_add_assoc_to_csdev(struct coresight_device *csdev)
 			 * association pointer for the device with this CTI.
 			 */
 			coresight_add_helper(csdev, ect_item->csdev);
+			break;
 		}
 	}
 cti_add_done:
@@ -820,7 +676,7 @@ static int cti_cpu_pm_notify(struct notifier_block *nb, unsigned long cmd,
 	if (WARN_ON_ONCE(drvdata->ctidev.cpu != cpu))
 		return NOTIFY_BAD;
 
-	spin_lock(&drvdata->spinlock);
+	raw_spin_lock(&drvdata->spinlock);
 
 	switch (cmd) {
 	case CPU_PM_ENTER:
@@ -860,7 +716,7 @@ static int cti_cpu_pm_notify(struct notifier_block *nb, unsigned long cmd,
 	}
 
 cti_notify_exit:
-	spin_unlock(&drvdata->spinlock);
+	raw_spin_unlock(&drvdata->spinlock);
 	return notify_res;
 }
 
@@ -887,11 +743,11 @@ static int cti_dying_cpu(unsigned int cpu)
 	if (!drvdata)
 		return 0;
 
-	spin_lock(&drvdata->spinlock);
+	raw_spin_lock(&drvdata->spinlock);
 	drvdata->config.hw_powered = false;
 	if (drvdata->config.hw_enabled)
 		coresight_disclaim_device(drvdata->csdev);
-	spin_unlock(&drvdata->spinlock);
+	raw_spin_unlock(&drvdata->spinlock);
 	return 0;
 }
 
@@ -1001,46 +857,6 @@ static void cti_remove(struct amba_device *adev)
 	coresight_unregister(drvdata->csdev);
 }
 
-static bool is_extended_cti(struct device *dev)
-{
-	return fwnode_property_present(dev->fwnode, "qcom,extended_cti");
-}
-
-static int cti_parse_gpio(struct cti_drvdata *drvdata, struct amba_device *adev)
-{
-	int ret;
-	int trig;
-
-	drvdata->gpio_trigin = devm_kzalloc(&adev->dev,
-			sizeof(struct cti_pctrl), GFP_KERNEL);
-	if (!drvdata->gpio_trigin)
-		return -ENOMEM;
-
-	drvdata->gpio_trigin->trig = -1;
-	ret = of_property_read_u32(adev->dev.of_node,
-			"qcom,cti-gpio-trigin", &trig);
-	if (!ret)
-		drvdata->gpio_trigin->trig = trig;
-	else if (ret != -EINVAL)
-		return ret;
-
-	drvdata->gpio_trigout = devm_kzalloc(&adev->dev,
-			sizeof(struct cti_pctrl), GFP_KERNEL);
-	if (!drvdata->gpio_trigout)
-		return -ENOMEM;
-
-	drvdata->gpio_trigout->trig = -1;
-	ret = of_property_read_u32(adev->dev.of_node,
-			"qcom,cti-gpio-trigout", &trig);
-
-	if (!ret)
-		drvdata->gpio_trigout->trig = trig;
-	else if (ret != -EINVAL)
-		return ret;
-
-	return 0;
-}
-
 static int cti_probe(struct amba_device *adev, const struct amba_id *id)
 {
 	int ret = 0;
@@ -1055,13 +871,6 @@ static int cti_probe(struct amba_device *adev, const struct amba_id *id)
 	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
 	if (!drvdata)
 		return -ENOMEM;
-
-	drvdata->atclk = devm_clk_get_optional_enabled(dev, "atclk"); /* optional */
-	if (IS_ERR(drvdata->atclk)) {
-		ret = PTR_ERR(drvdata->atclk);
-		dev_err(dev, "enable/get atclk fail, ret = %d\n", ret);
-		return ret == -ETIMEDOUT ? -EPROBE_DEFER : ret;
-	}
 
 	/* Validity for the resource is already checked by the AMBA core */
 	base = devm_ioremap_resource(dev, res);
@@ -1079,7 +888,7 @@ static int cti_probe(struct amba_device *adev, const struct amba_id *id)
 	drvdata->ctidev.ctm_id = 0;
 	INIT_LIST_HEAD(&drvdata->ctidev.trig_cons);
 
-	spin_lock_init(&drvdata->spinlock);
+	raw_spin_lock_init(&drvdata->spinlock);
 
 	/* initialise CTI driver config values */
 	cti_set_default_config(dev, drvdata);
@@ -1087,7 +896,7 @@ static int cti_probe(struct amba_device *adev, const struct amba_id *id)
 	pdata = coresight_cti_get_platform_data(dev);
 	if (IS_ERR(pdata)) {
 		dev_err(dev, "coresight_cti_get_platform_data err\n");
-		return PTR_ERR(pdata);
+		return  PTR_ERR(pdata);
 	}
 
 	/* default to powered - could change on PM notifications */
@@ -1101,10 +910,6 @@ static int cti_probe(struct amba_device *adev, const struct amba_id *id)
 		cti_desc.name = coresight_alloc_device_name(&cti_sys_devs, dev);
 	if (!cti_desc.name)
 		return -ENOMEM;
-
-	ret = cti_parse_gpio(drvdata, adev);
-	if (ret)
-		return ret;
 
 	/* setup CPU power management handling for CPU bound CTI devices. */
 	ret = cti_pm_setup(drvdata);
@@ -1126,6 +931,8 @@ static int cti_probe(struct amba_device *adev, const struct amba_id *id)
 	cti_desc.ops = &cti_ops;
 	cti_desc.groups = drvdata->ctidev.con_groups;
 	cti_desc.dev = dev;
+
+	coresight_clear_self_claim_tag(&cti_desc.access);
 	drvdata->csdev = coresight_register(&cti_desc);
 	if (IS_ERR(drvdata->csdev)) {
 		ret = PTR_ERR(drvdata->csdev);
@@ -1143,9 +950,8 @@ static int cti_probe(struct amba_device *adev, const struct amba_id *id)
 	drvdata->csdev_release = drvdata->csdev->dev.release;
 	drvdata->csdev->dev.release = cti_device_release;
 
-	drvdata->extended_cti = is_extended_cti(dev);
 	/* all done - dec pm refcount */
-	pm_runtime_put_sync(&adev->dev);
+	pm_runtime_put(&adev->dev);
 	dev_info(&drvdata->csdev->dev, "CTI initialized\n");
 	return 0;
 
@@ -1153,116 +959,6 @@ pm_release:
 	cti_pm_release(drvdata);
 	return ret;
 }
-
-#ifdef CONFIG_DEEPSLEEP
-static int cti_suspend(struct device *dev)
-{
-	int rc = 0;
-	struct cti_drvdata *drvdata = dev_get_drvdata(dev);
-
-	if ((pm_suspend_target_state == PM_SUSPEND_MEM)
-		&& drvdata->config.hw_enabled) {
-		drvdata->config.hw_enabled_store = drvdata->config.hw_enabled;
-
-		rc = cti_disable(drvdata->csdev, NULL);
-		if (!rc)
-			pm_runtime_put_sync(dev);
-	}
-	return rc;
-}
-
-static int cti_resume(struct device *dev)
-{
-	int rc = 0;
-	struct cti_drvdata *drvdata = dev_get_drvdata(dev);
-
-	if ((pm_suspend_target_state == PM_SUSPEND_MEM)
-		&& drvdata->config.hw_enabled_store) {
-		rc = pm_runtime_resume_and_get(dev);
-		if (rc)
-			return rc;
-
-		rc = cti_enable(drvdata->csdev, CS_MODE_SYSFS, NULL);
-		if (rc)
-			pm_runtime_put_sync(dev);
-
-		drvdata->config.hw_enabled_store = false;
-	}
-	return rc;
-}
-#endif
-
-#ifdef CONFIG_HIBERNATION
-static int cti_freeze(struct device *dev)
-{
-	int rc = 0;
-	struct cti_drvdata *drvdata = dev_get_drvdata(dev);
-
-	if (drvdata->config.hw_enabled) {
-		drvdata->config.hw_enabled_store = drvdata->config.hw_enabled;
-
-		rc = cti_disable(drvdata->csdev, NULL);
-		if (!rc)
-			pm_runtime_put_sync(dev);
-	}
-
-	return rc;
-}
-
-static int cti_restore(struct device *dev)
-{
-	int rc = 0;
-	struct cti_drvdata *drvdata = dev_get_drvdata(dev);
-
-	if (drvdata->config.hw_enabled_store) {
-		rc = pm_runtime_resume_and_get(dev);
-		if (rc)
-			return rc;
-
-		rc = cti_enable(drvdata->csdev, CS_MODE_SYSFS, NULL);
-		if (rc)
-			pm_runtime_put_sync(dev);
-
-		drvdata->config.hw_enabled_store = false;
-	}
-
-	return rc;
-}
-#endif
-
-#ifdef CONFIG_PM
-static int cti_runtime_suspend(struct device *dev)
-{
-	struct cti_drvdata *drvdata = dev_get_drvdata(dev);
-
-	if (drvdata && !IS_ERR(drvdata->atclk))
-		clk_disable_unprepare(drvdata->atclk);
-
-	return 0;
-}
-
-static int cti_runtime_resume(struct device *dev)
-{
-	struct cti_drvdata *drvdata = dev_get_drvdata(dev);
-
-	if (drvdata && !IS_ERR(drvdata->atclk))
-		clk_prepare_enable(drvdata->atclk);
-
-	return 0;
-}
-#endif
-
-static const struct dev_pm_ops cti_dev_pm_ops = {
-#ifdef CONFIG_DEEPSLEEP
-	.suspend = cti_suspend,
-	.resume  = cti_resume,
-#endif
-#ifdef CONFIG_HIBERNATION
-	.freeze  = cti_freeze,
-	.restore = cti_restore,
-#endif
-	SET_RUNTIME_PM_OPS(cti_runtime_suspend, cti_runtime_resume, NULL)
-};
 
 static struct amba_cs_uci_id uci_id_cti[] = {
 	{
@@ -1288,7 +984,6 @@ MODULE_DEVICE_TABLE(amba, cti_ids);
 static struct amba_driver cti_driver = {
 	.drv = {
 		.name	= "coresight-cti",
-		.pm     = pm_ptr(&cti_dev_pm_ops),
 		.suppress_bind_attrs = true,
 	},
 	.probe		= cti_probe,

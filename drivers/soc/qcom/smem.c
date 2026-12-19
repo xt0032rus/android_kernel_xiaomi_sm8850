@@ -2,7 +2,6 @@
 /*
  * Copyright (c) 2015, Sony Mobile Communications AB.
  * Copyright (c) 2012-2013, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/hwspinlock.h>
@@ -87,18 +86,7 @@
 #define SMEM_GLOBAL_HOST	0xfffe
 
 /* Max number of processors/hosts in a system */
-#define SMEM_HOST_COUNT		30
-
-/* Entry range check
- * ptr >= start : Checks if ptr is greater than the start of access region
- * ptr + size >= ptr: Check for integer overflow (On 32bit system where ptr
- * and size are 32bits, ptr + size can wrap around to be a small integer)
- * ptr + size <= end: Checks if ptr+size is less than the end of access region
- */
-#define IN_PARTITION_RANGE(ptr, size, start, end)		\
-	(((void *)(ptr) >= (void *)(start)) &&			\
-	(((void *)(ptr) + (size)) >= (void *)(ptr)) &&		\
-	(((void *)(ptr) + (size)) <= (void *)(end)))
+#define SMEM_HOST_COUNT		25
 
 /**
   * struct smem_proc_comm - proc_comm communication struct (legacy)
@@ -414,7 +402,6 @@ static int qcom_smem_alloc_private(struct qcom_smem *smem,
 				   size_t size)
 {
 	struct smem_private_entry *hdr, *end;
-	struct smem_private_entry *next_hdr;
 	struct smem_partition_header *phdr;
 	size_t alloc_size;
 	void *cached;
@@ -427,25 +414,19 @@ static int qcom_smem_alloc_private(struct qcom_smem *smem,
 	end = phdr_to_last_uncached_entry(phdr);
 	cached = phdr_to_last_cached_entry(phdr);
 
-	if (WARN_ON(!IN_PARTITION_RANGE(end, 0, phdr, cached) ||
-						cached > p_end))
+	if (WARN_ON((void *)end > p_end || cached > p_end))
 		return -EINVAL;
 
-	while ((hdr < end) && ((hdr + 1) < end)) {
+	while (hdr < end) {
 		if (hdr->canary != SMEM_PRIVATE_CANARY)
 			goto bad_canary;
 		if (le16_to_cpu(hdr->item) == item)
 			return -EEXIST;
 
-		next_hdr = uncached_entry_next(hdr);
-
-		if (WARN_ON(next_hdr <= hdr))
-			return -EINVAL;
-
-		hdr = next_hdr;
+		hdr = uncached_entry_next(hdr);
 	}
 
-	if (WARN_ON((void *)hdr > (void *)end))
+	if (WARN_ON((void *)hdr > p_end))
 		return -EINVAL;
 
 	/* Check that we don't grow into the cached region */
@@ -518,6 +499,8 @@ static int qcom_smem_alloc_global(struct qcom_smem *smem,
  *
  * Allocate space for a given smem item of size @size, given that the item is
  * not yet allocated.
+ *
+ * Return: 0 on success, negative errno on failure.
  */
 int qcom_smem_alloc(unsigned host, unsigned item, size_t size)
 {
@@ -572,8 +555,6 @@ static void *qcom_smem_get_global(struct qcom_smem *smem,
 	unsigned i;
 
 	header = smem->regions[0].virt_base;
-	if (item >= SMEM_ITEM_COUNT)
-		return ERR_PTR(-EINVAL);
 	entry = &header->toc[item];
 	if (!entry->allocated)
 		return ERR_PTR(-ENXIO);
@@ -605,11 +586,9 @@ static void *qcom_smem_get_private(struct qcom_smem *smem,
 				   unsigned item,
 				   size_t *size)
 {
-	struct smem_private_entry *e, *uncached_end, *cached_end;
-	struct smem_private_entry *next_e;
+	struct smem_private_entry *e, *end;
 	struct smem_partition_header *phdr;
 	void *item_ptr, *p_end;
-	size_t entry_size = 0;
 	u32 padding_data;
 	u32 e_size;
 
@@ -617,85 +596,67 @@ static void *qcom_smem_get_private(struct qcom_smem *smem,
 	p_end = (void *)phdr + part->size;
 
 	e = phdr_to_first_uncached_entry(phdr);
-	uncached_end = phdr_to_last_uncached_entry(phdr);
-	cached_end = phdr_to_last_cached_entry(phdr);
+	end = phdr_to_last_uncached_entry(phdr);
 
-	if (WARN_ON(!IN_PARTITION_RANGE(uncached_end, 0, phdr, cached_end)
-					|| (void *)cached_end > p_end))
-		return ERR_PTR(-EINVAL);
-
-	while ((e < uncached_end) && ((e + 1) < uncached_end)) {
+	while (e < end) {
 		if (e->canary != SMEM_PRIVATE_CANARY)
 			goto invalid_canary;
 
 		if (le16_to_cpu(e->item) == item) {
-			e_size = le32_to_cpu(e->size);
-			padding_data = le16_to_cpu(e->padding_data);
+			if (size != NULL) {
+				e_size = le32_to_cpu(e->size);
+				padding_data = le16_to_cpu(e->padding_data);
 
-			if (e_size < part->size && padding_data < e_size)
-				entry_size = e_size - padding_data;
-			else
+				if (WARN_ON(e_size > part->size || padding_data > e_size))
+					return ERR_PTR(-EINVAL);
+
+				*size = e_size - padding_data;
+			}
+
+			item_ptr = uncached_entry_to_item(e);
+			if (WARN_ON(item_ptr > p_end))
 				return ERR_PTR(-EINVAL);
-
-			item_ptr =  uncached_entry_to_item(e);
-
-			if (WARN_ON(!IN_PARTITION_RANGE(item_ptr, entry_size, e, uncached_end)))
-				return ERR_PTR(-EINVAL);
-
-			if (size != NULL)
-				*size = entry_size;
 
 			return item_ptr;
 		}
 
-		next_e = uncached_entry_next(e);
-		if (WARN_ON(next_e <= e))
-			return ERR_PTR(-EINVAL);
-
-		e = next_e;
+		e = uncached_entry_next(e);
 	}
-	if (WARN_ON((void *)e > (void *)uncached_end))
+
+	if (WARN_ON((void *)e > p_end))
 		return ERR_PTR(-EINVAL);
 
 	/* Item was not found in the uncached list, search the cached list */
 
-	if (cached_end == p_end)
-		return ERR_PTR(-ENOENT);
-
 	e = phdr_to_first_cached_entry(phdr, part->cacheline);
+	end = phdr_to_last_cached_entry(phdr);
 
-	if (WARN_ON(!IN_PARTITION_RANGE(cached_end, 0, uncached_end, p_end) ||
-			!IN_PARTITION_RANGE(e, sizeof(*e), cached_end, p_end)))
+	if (WARN_ON((void *)e < (void *)phdr || (void *)end > p_end))
 		return ERR_PTR(-EINVAL);
 
-	while (e > cached_end) {
+	while (e > end) {
 		if (e->canary != SMEM_PRIVATE_CANARY)
 			goto invalid_canary;
 
 		if (le16_to_cpu(e->item) == item) {
-			e_size = le32_to_cpu(e->size);
-			padding_data = le16_to_cpu(e->padding_data);
+			if (size != NULL) {
+				e_size = le32_to_cpu(e->size);
+				padding_data = le16_to_cpu(e->padding_data);
 
-			if (e_size < part->size && padding_data < e_size)
-				entry_size  = e_size - padding_data;
-			else
+				if (WARN_ON(e_size > part->size || padding_data > e_size))
+					return ERR_PTR(-EINVAL);
+
+				*size = e_size - padding_data;
+			}
+
+			item_ptr = cached_entry_to_item(e);
+			if (WARN_ON(item_ptr < (void *)phdr))
 				return ERR_PTR(-EINVAL);
-
-			item_ptr =  cached_entry_to_item(e);
-			if (WARN_ON(!IN_PARTITION_RANGE(item_ptr, entry_size, cached_end, e)))
-				return ERR_PTR(-EINVAL);
-
-			if (size != NULL)
-				*size = entry_size;
 
 			return item_ptr;
 		}
 
-		next_e = cached_entry_next(e, part->cacheline);
-		if (WARN_ON(next_e >= e))
-			return ERR_PTR(-EINVAL);
-
-		e = next_e;
+		e = cached_entry_next(e, part->cacheline);
 	}
 
 	if (WARN_ON((void *)e < (void *)phdr))
@@ -718,8 +679,10 @@ invalid_canary:
  *
  * Looks up smem item and returns pointer to it. Size of smem
  * item is returned in @size.
+ *
+ * Return: a pointer to an SMEM item on success, ERR_PTR() on failure.
  */
-void *qcom_smem_get(unsigned int host, unsigned int item, size_t *size)
+void *qcom_smem_get(unsigned host, unsigned item, size_t *size)
 {
 	struct smem_partition *part;
 	void *ptr = ERR_PTR(-EPROBE_DEFER);
@@ -750,6 +713,8 @@ EXPORT_SYMBOL_GPL(qcom_smem_get);
  *
  * To be used by smem clients as a quick way to determine if any new
  * allocations has been made.
+ *
+ * Return: number of available bytes on success, negative errno on failure.
  */
 int qcom_smem_get_free_space(unsigned host)
 {
@@ -799,7 +764,7 @@ static bool addr_in_range(void __iomem *base, size_t size, void *addr)
  * with an smem item pointer (previously returned by qcom_smem_get()
  * @p:	the virtual address to convert
  *
- * Returns 0 if the pointer provided is not within any smem region.
+ * Return: physical address of the SMEM item (if found), 0 otherwise
  */
 phys_addr_t qcom_smem_virt_to_phys(void *p)
 {
@@ -933,7 +898,7 @@ static u32 qcom_smem_get_item_count(struct qcom_smem *smem)
 	if (IS_ERR_OR_NULL(ptable))
 		return SMEM_ITEM_COUNT;
 
-	info = (struct smem_info *)&ptable->entry[ptable->num_entries];
+	info = (struct smem_info *)&ptable->entry[le32_to_cpu(ptable->num_entries)];
 	if (memcmp(info->magic, SMEM_INFO_MAGIC, sizeof(info->magic)))
 		return SMEM_ITEM_COUNT;
 
@@ -1170,7 +1135,8 @@ static int qcom_smem_probe(struct platform_device *pdev)
 	if (of_property_present(pdev->dev.of_node, "qcom,rpm-msg-ram"))
 		num_regions++;
 
-	smem = kzalloc(struct_size(smem, regions, num_regions), GFP_KERNEL);
+	smem = devm_kzalloc(&pdev->dev, struct_size(smem, regions, num_regions),
+			    GFP_KERNEL);
 	if (!smem)
 		return -ENOMEM;
 
@@ -1188,19 +1154,19 @@ static int qcom_smem_probe(struct platform_device *pdev)
 		 */
 		ret = qcom_smem_resolve_mem(smem, "memory-region", &smem->regions[0]);
 		if (ret)
-			goto release;
+			return ret;
 	}
 
 	if (num_regions > 1) {
 		ret = qcom_smem_resolve_mem(smem, "qcom,rpm-msg-ram", &smem->regions[1]);
 		if (ret)
-			goto release;
+			return ret;
 	}
 
 
 	ret = qcom_smem_map_toc(smem, &smem->regions[0]);
 	if (ret)
-		goto release;
+		return ret;
 
 	for (i = 1; i < num_regions; i++) {
 		smem->regions[i].virt_base = devm_ioremap_wc(&pdev->dev,
@@ -1208,8 +1174,7 @@ static int qcom_smem_probe(struct platform_device *pdev)
 							     smem->regions[i].size);
 		if (!smem->regions[i].virt_base) {
 			dev_err(&pdev->dev, "failed to remap %pa\n", &smem->regions[i].aux_base);
-			ret = -ENOMEM;
-			goto release;
+			return -ENOMEM;
 		}
 	}
 
@@ -1217,27 +1182,21 @@ static int qcom_smem_probe(struct platform_device *pdev)
 	if (le32_to_cpu(header->initialized) != 1 ||
 	    le32_to_cpu(header->reserved)) {
 		dev_err(&pdev->dev, "SMEM is not initialized by SBL\n");
-		ret = -EINVAL;
-		goto release;
+		return -EINVAL;
 	}
 
 	hwlock_id = of_hwspin_lock_get_id(pdev->dev.of_node, 0);
-	if (hwlock_id < 0) {
-		if (hwlock_id != -EPROBE_DEFER)
-			dev_err(&pdev->dev, "failed to retrieve hwlock\n");
-			ret = hwlock_id;
-			goto release;
-	}
+	if (hwlock_id < 0)
+		return dev_err_probe(&pdev->dev, hwlock_id,
+				     "failed to retrieve hwlock\n");
 
-	smem->hwlock = hwspin_lock_request_specific(hwlock_id);
-	if (!smem->hwlock) {
-		ret = -ENXIO;
-		goto release;
-	}
+	smem->hwlock = devm_hwspin_lock_request_specific(&pdev->dev, hwlock_id);
+	if (!smem->hwlock)
+		return -ENXIO;
 
 	ret = hwspin_lock_timeout_irqsave(smem->hwlock, HWSPINLOCK_TIMEOUT, &flags);
 	if (ret)
-		goto release;
+		return ret;
 	size = readl_relaxed(&header->available) + readl_relaxed(&header->free_offset);
 	hwspin_unlock_irqrestore(smem->hwlock, &flags);
 
@@ -1252,23 +1211,24 @@ static int qcom_smem_probe(struct platform_device *pdev)
 	case SMEM_GLOBAL_PART_VERSION:
 		ret = qcom_smem_set_global_partition(smem);
 		if (ret < 0)
-			goto release;
+			return ret;
 		smem->item_count = qcom_smem_get_item_count(smem);
 		break;
 	case SMEM_GLOBAL_HEAP_VERSION:
-		qcom_smem_map_global(smem, size);
+		ret = qcom_smem_map_global(smem, size);
+		if (ret < 0)
+			return ret;
 		smem->item_count = SMEM_ITEM_COUNT;
 		break;
 	default:
 		dev_err(&pdev->dev, "Unsupported SMEM version 0x%x\n", version);
-		ret = -EINVAL;
-		goto release;
+		return -EINVAL;
 	}
 
 	BUILD_BUG_ON(SMEM_HOST_APPS >= SMEM_HOST_COUNT);
 	ret = qcom_smem_enumerate_partitions(smem, SMEM_HOST_APPS);
 	if (ret < 0 && ret != -ENOENT)
-		goto release;
+		return ret;
 
 	__smem = smem;
 
@@ -1279,58 +1239,14 @@ static int qcom_smem_probe(struct platform_device *pdev)
 		dev_dbg(&pdev->dev, "failed to register socinfo device\n");
 
 	return 0;
-
-release:
-	kfree(smem);
-	return ret;
 }
 
 static void qcom_smem_remove(struct platform_device *pdev)
 {
 	platform_device_unregister(__smem->socinfo);
 
-	hwspin_lock_free(__smem->hwlock);
-	/*
-	 * In case of Hibernation Restore __smem object is still valid
-	 * and we call probe again so same object get allocated again
-	 * that result into possible memory leak, hence explicitly freeing
-	 * it here.
-	 */
-	kfree(__smem);
 	__smem = NULL;
 }
-
-static int qcom_smem_freeze(struct device *dev)
-{
-	struct platform_device *pdev = container_of(dev, struct
-					platform_device, dev);
-
-	qcom_smem_remove(pdev);
-
-	return 0;
-}
-
-static int qcom_smem_restore(struct device *dev)
-{
-	int ret = 0;
-	struct platform_device *pdev = container_of(dev, struct
-					platform_device, dev);
-
-	/*
-	 * SMEM related information has to fetched again
-	 * during resuming from Hibernation, Hence call probe.
-	 */
-	ret = qcom_smem_probe(pdev);
-	if (ret)
-		dev_err(dev, "Error getting SMEM information\n");
-	return ret;
-}
-
-static const struct dev_pm_ops qcom_smem_pm_ops = {
-	.freeze_late = qcom_smem_freeze,
-	.restore_early = qcom_smem_restore,
-	.thaw_early = qcom_smem_restore,
-};
 
 static const struct of_device_id qcom_smem_of_match[] = {
 	{ .compatible = "qcom,smem" },
@@ -1340,12 +1256,11 @@ MODULE_DEVICE_TABLE(of, qcom_smem_of_match);
 
 static struct platform_driver qcom_smem_driver = {
 	.probe = qcom_smem_probe,
-	.remove_new = qcom_smem_remove,
+	.remove = qcom_smem_remove,
 	.driver  = {
 		.name = "qcom-smem",
 		.of_match_table = qcom_smem_of_match,
 		.suppress_bind_attrs = true,
-		.pm = &qcom_smem_pm_ops,
 	},
 };
 
@@ -1364,4 +1279,3 @@ module_exit(qcom_smem_exit)
 MODULE_AUTHOR("Bjorn Andersson <bjorn.andersson@sonymobile.com>");
 MODULE_DESCRIPTION("Qualcomm Shared Memory Manager");
 MODULE_LICENSE("GPL v2");
-MODULE_SOFTDEP("pre: qcom_hwspinlock");

@@ -4,7 +4,6 @@
 
 #include <linux/bitops.h>
 #include <linux/err.h>
-#include <linux/ipc_logging.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -13,11 +12,10 @@
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/string.h>
-#include <linux/regulator/debug-regulator.h>
+#include <linux/regulator/consumer.h>
 #include <linux/regulator/driver.h>
 #include <linux/regulator/machine.h>
 #include <linux/regulator/of_regulator.h>
-#include <linux/regulator/proxy-consumer.h>
 
 #include <soc/qcom/cmd-db.h>
 #include <soc/qcom/rpmh.h>
@@ -145,15 +143,7 @@ enum rpmh_regulator_reg_index {
 #define CMD_DB_HW_XOB			CMD_DB_HW_VRM
 #define CMD_DB_HW_PBS			CMD_DB_HW_VRM
 
-#define IPC_LOG_PAGES			10
-
-#define rpmh_reg_dbg(fmt, ...) \
-	do { \
-		ipc_log_string(rpmh_reg_ipc_log, fmt, ##__VA_ARGS__); \
-		pr_debug(fmt, ##__VA_ARGS__); \
-	} while (0)
-
-static void *rpmh_reg_ipc_log;
+#define rpmh_reg_dbg(fmt, ...) pr_debug(fmt, ##__VA_ARGS__)
 
 /**
  * struct rpmh_regulator_request - rpmh request data
@@ -281,6 +271,10 @@ struct rpmh_aggr_vreg {
  *				aggr_vreg->mode
  */
 struct rpmh_vreg {
+	struct regulator *boot_supply;
+	bool boot_enabled;
+	bool boot_voltage;
+	bool boot_load;
 	struct device_node		*of_node;
 	struct regulator_desc		rdesc;
 	struct regulator_dev		*rdev;
@@ -1968,6 +1962,105 @@ static int rpmh_regulator_init_vreg_supply(struct rpmh_vreg *vreg)
 	return 0;
 }
 
+/* Drop bootloader hand-off votes only once the consumers have synchronized. */
+static void rpmh_release_boot_vote(void *data)
+{
+	struct rpmh_vreg *vreg = data;
+
+	if (vreg->boot_enabled)
+		regulator_disable(vreg->boot_supply);
+	if (vreg->boot_load)
+		regulator_set_load(vreg->boot_supply, 0);
+	if (vreg->boot_voltage)
+		regulator_set_voltage(vreg->boot_supply, 0, INT_MAX);
+	regulator_put(vreg->boot_supply);
+	vreg->boot_supply = NULL;
+}
+
+static struct regulator *rpmh_get_boot_supply(struct rpmh_vreg *vreg,
+					      const char *name)
+{
+	struct device *dev = vreg->aggr_vreg->dev;
+	struct device_node *np = vreg->of_node;
+	struct device_node *target;
+	char prop[64];
+
+	if (snprintf(prop, sizeof(prop), "%s-supply", name) >= sizeof(prop))
+		return ERR_PTR(-ENAMETOOLONG);
+
+	/* Some bindings place the supply on the aggregate and the vote on its child. */
+	if (!of_property_present(np, prop))
+		np = dev_of_node(dev);
+
+	/* A lookup with no direct phandle can otherwise pick a sibling's supply. */
+	target = of_parse_phandle(np, prop, 0);
+	if (!target)
+		return ERR_PTR(-ENODEV);
+	of_node_put(target);
+
+	return of_regulator_get_optional(dev, np, name);
+}
+
+static int rpmh_take_boot_vote(struct rpmh_vreg *vreg)
+{
+	struct device *dev = vreg->aggr_vreg->dev;
+	struct device_node *np = vreg->of_node;
+	const char *name = "proxy";
+	u32 range[2], load;
+	bool enabled = of_property_read_bool(np, "qcom,proxy-consumer-enable");
+	bool voltage = of_property_present(np, "qcom,proxy-consumer-voltage");
+	bool current_vote = of_property_present(np, "qcom,proxy-consumer-current");
+	int ret;
+
+	if (!enabled && !voltage && !current_vote)
+		return 0;
+
+	of_property_read_string(np, "qcom,proxy-consumer-name", &name);
+	vreg->boot_supply = rpmh_get_boot_supply(vreg, name);
+	if (IS_ERR(vreg->boot_supply))
+		return PTR_ERR(vreg->boot_supply);
+
+	if (voltage) {
+		ret = of_property_read_u32_array(np, "qcom,proxy-consumer-voltage", range, 2);
+		if (ret)
+			goto release;
+		ret = regulator_set_voltage(vreg->boot_supply, range[0], range[1]);
+		if (ret)
+			goto release;
+		vreg->boot_voltage = true;
+	}
+	if (current_vote) {
+		ret = of_property_read_u32(np, "qcom,proxy-consumer-current", &load);
+		if (ret)
+			goto release;
+		ret = regulator_set_load(vreg->boot_supply, load);
+		if (ret < 0)
+			goto release;
+		vreg->boot_load = true;
+	}
+	if (enabled) {
+		ret = regulator_enable(vreg->boot_supply);
+		if (ret)
+			goto release;
+		vreg->boot_enabled = true;
+	}
+	return devm_add_action_or_reset(dev, rpmh_release_boot_vote, vreg);
+
+release:
+	rpmh_release_boot_vote(vreg);
+	return ret;
+}
+
+static void rpmh_regulator_sync_state(struct device *dev)
+{
+	struct rpmh_aggr_vreg *aggr = dev_get_drvdata(dev);
+	int i;
+
+	for (i = 0; i < aggr->vreg_count; i++)
+		if (aggr->vreg[i].boot_supply)
+			devm_release_action(dev, rpmh_release_boot_vote, &aggr->vreg[i]);
+}
+
 /**
  * rpmh_regulator_init_vreg() - initialize all abbributes of an rpmh-regulator
  * @vreg:		Pointer to the RPMh regulator
@@ -2073,9 +2166,9 @@ static int rpmh_regulator_init_vreg(struct rpmh_vreg *vreg)
 	if (rc) {
 		vreg_err(vreg, "qcom,set property missing, rc=%d\n", rc);
 		return rc;
-	} else if (!(set & RPMH_REGULATOR_SET_ALL)) {
+	} else if (!set || (set & ~RPMH_REGULATOR_SET_ALL)) {
 		vreg_err(vreg, "qcom,set=%u property is invalid\n", set);
-		return rc;
+		return -EINVAL;
 	}
 
 	vreg->set_active = !!(set & RPMH_REGULATOR_SET_ACTIVE);
@@ -2108,15 +2201,9 @@ static int rpmh_regulator_init_vreg(struct rpmh_vreg *vreg)
 		return rc;
 	}
 
-	rc = devm_regulator_proxy_consumer_register(dev, vreg->of_node);
+	rc = rpmh_take_boot_vote(vreg);
 	if (rc)
-		vreg_err(vreg, "failed to register proxy consumer, rc=%d\n",
-			rc);
-
-	rc = devm_regulator_debug_register(dev, vreg->rdev);
-	if (rc)
-		vreg_err(vreg, "failed to register debug regulator, rc=%d\n",
-			rc);
+		return dev_err_probe(dev, rc, "boot vote for %pOF failed\n", vreg->of_node);
 
 	vreg_debug(vreg, "successfully registered; set=%s\n",
 		vreg->set_active && vreg->set_sleep
@@ -2273,8 +2360,10 @@ static int rpmh_regulator_probe(struct platform_device *pdev)
 		mutex_unlock(&aggr_vreg->lock);
 	}
 
-	of_platform_populate(pdev->dev.of_node, NULL, NULL, &pdev->dev);
 	platform_set_drvdata(pdev, aggr_vreg);
+	rc = devm_of_platform_populate(dev);
+	if (rc)
+		return dev_err_probe(dev, rc, "failed to populate regulator children\n");
 
 	aggr_vreg_debug(aggr_vreg, "successfully probed; addr=0x%05X, type=%s\n",
 			aggr_vreg->addr,
@@ -2291,21 +2380,18 @@ static struct platform_driver rpmh_regulator_driver = {
 	.driver = {
 		.name		= "qcom,rpmh-regulator",
 		.of_match_table	= rpmh_regulator_match_table,
-		.sync_state	= regulator_proxy_consumer_sync_state,
+		.sync_state	= rpmh_regulator_sync_state,
 	},
 	.probe = rpmh_regulator_probe,
 };
 
 static int rpmh_regulator_init(void)
 {
-	rpmh_reg_ipc_log = ipc_log_context_create(IPC_LOG_PAGES, "rpmh_regulator", 0);
 	return platform_driver_register(&rpmh_regulator_driver);
 }
 
 static void rpmh_regulator_exit(void)
 {
-	if (rpmh_reg_ipc_log)
-		ipc_log_context_destroy(rpmh_reg_ipc_log);
 	platform_driver_unregister(&rpmh_regulator_driver);
 }
 

@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+
+/*
+ * Opt-in diagnostic for the myron bootloader display handoff. Two on-device
+ * captures (R40, R41) independently reported this linear BGRX8888 buffer at
+ * SEC entry and through GOP. Linux requires the same active mode on this boot.
+ * Keep this overlay out of normal ROM DTs and keep the existing UART stdout.
+ */
+/ {
+	fragment@0 {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		target-path = "/chosen";
+
+		__overlay__ {
+			#address-cells = <2>;
+			#size-cells = <2>;
+			ranges;
+
+			framebuffer@fc800000 {
+				compatible = "simple-framebuffer";
+				reg = <0 0xfc800000 0 0xbf0400>;
+				width = <1200>;
+				height = <2608>;
+				stride = <4800>;
+				format = "x8r8g8b8";
+				display = <&mdss_mdp>;
+				status = "okay";
+			};
+		};
+	};
+	/* Keep Linux's linear RAM map away from this WC display mapping. */
+	fragment@1 {
+		target = <&splash_memory>;
+		__overlay__ {
+			no-map;
+		};
+	};
+};

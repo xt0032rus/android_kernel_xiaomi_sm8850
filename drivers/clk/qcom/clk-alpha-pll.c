@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2015, 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2015, 2018, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021, 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/kernel.h>
@@ -9,11 +9,8 @@
 #include <linux/clk-provider.h>
 #include <linux/regmap.h>
 #include <linux/delay.h>
-#include <linux/sched/clock.h>
 
 #include "clk-alpha-pll.h"
-#include "clk-debug.h"
-#include "vdd-level.h"
 #include "common.h"
 
 #define PLL_MODE(p)		((p)->offset + 0x0)
@@ -25,7 +22,6 @@
 # define PLL_LOCK_COUNT_MASK	0x3f
 # define PLL_BIAS_COUNT_SHIFT	14
 # define PLL_BIAS_COUNT_MASK	0x3f
-#define PLL_LATCH_INTERFACE     BIT(11)
 # define PLL_VOTE_FSM_ENA	BIT(20)
 # define PLL_FSM_ENA		BIT(20)
 # define PLL_VOTE_FSM_RESET	BIT(21)
@@ -44,7 +40,7 @@
 
 #define PLL_USER_CTL(p)		((p)->offset + (p)->regs[PLL_OFF_USER_CTL])
 # define PLL_POST_DIV_SHIFT	8
-# define PLL_POST_DIV_MASK(p)	GENMASK((p)->width - 1, 0)
+# define PLL_POST_DIV_MASK(p)	GENMASK((p)->width ? (p)->width - 1 : 3, 0)
 # define PLL_ALPHA_MSB		BIT(15)
 # define PLL_ALPHA_EN		BIT(24)
 # define PLL_ALPHA_MODE		BIT(25)
@@ -67,8 +63,10 @@
 #define PLL_OPMODE(p)		((p)->offset + (p)->regs[PLL_OFF_OPMODE])
 #define PLL_FRAC(p)		((p)->offset + (p)->regs[PLL_OFF_FRAC])
 
+#define GET_PLL_TYPE(pll)	(((pll)->regs - clk_alpha_pll_regs[0]) / PLL_OFF_MAX_REGS)
+
 const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
-	[CLK_ALPHA_PLL_TYPE_DEFAULT] =  {
+	[CLK_ALPHA_PLL_TYPE_DEFAULT] = {
 		[PLL_OFF_L_VAL] = 0x04,
 		[PLL_OFF_ALPHA_VAL] = 0x08,
 		[PLL_OFF_ALPHA_VAL_U] = 0x0c,
@@ -79,7 +77,7 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_TEST_CTL_U] = 0x20,
 		[PLL_OFF_STATUS] = 0x24,
 	},
-	[CLK_ALPHA_PLL_TYPE_HUAYRA] =  {
+	[CLK_ALPHA_PLL_TYPE_HUAYRA] = {
 		[PLL_OFF_L_VAL] = 0x04,
 		[PLL_OFF_ALPHA_VAL] = 0x08,
 		[PLL_OFF_USER_CTL] = 0x10,
@@ -89,7 +87,7 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_TEST_CTL_U] = 0x20,
 		[PLL_OFF_STATUS] = 0x24,
 	},
-	[CLK_ALPHA_PLL_TYPE_HUAYRA_APSS] =  {
+	[CLK_ALPHA_PLL_TYPE_HUAYRA_APSS] = {
 		[PLL_OFF_L_VAL] = 0x08,
 		[PLL_OFF_ALPHA_VAL] = 0x10,
 		[PLL_OFF_USER_CTL] = 0x18,
@@ -99,7 +97,7 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_TEST_CTL] = 0x30,
 		[PLL_OFF_TEST_CTL_U] = 0x34,
 	},
-	[CLK_ALPHA_PLL_TYPE_HUAYRA_2290] =  {
+	[CLK_ALPHA_PLL_TYPE_HUAYRA_2290] = {
 		[PLL_OFF_L_VAL] = 0x04,
 		[PLL_OFF_ALPHA_VAL] = 0x08,
 		[PLL_OFF_USER_CTL] = 0x0c,
@@ -112,7 +110,7 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_OPMODE] = 0x28,
 		[PLL_OFF_STATUS] = 0x38,
 	},
-	[CLK_ALPHA_PLL_TYPE_BRAMMO] =  {
+	[CLK_ALPHA_PLL_TYPE_BRAMMO] = {
 		[PLL_OFF_L_VAL] = 0x04,
 		[PLL_OFF_ALPHA_VAL] = 0x08,
 		[PLL_OFF_ALPHA_VAL_U] = 0x0c,
@@ -121,7 +119,7 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_TEST_CTL] = 0x1c,
 		[PLL_OFF_STATUS] = 0x24,
 	},
-	[CLK_ALPHA_PLL_TYPE_FABIA] =  {
+	[CLK_ALPHA_PLL_TYPE_FABIA] = {
 		[PLL_OFF_L_VAL] = 0x04,
 		[PLL_OFF_USER_CTL] = 0x0c,
 		[PLL_OFF_USER_CTL_U] = 0x10,
@@ -148,11 +146,8 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_STATUS] = 0x30,
 		[PLL_OFF_OPMODE] = 0x38,
 		[PLL_OFF_ALPHA_VAL] = 0x40,
-		[PLL_OFF_SSC_DELTA_ALPHA] = 0x48,
-		[PLL_OFF_SSC_NUM_STEPS] = 0x4C,
-		[PLL_OFF_SSC_UPDATE_RATE] = 0x50,
 	},
-	[CLK_ALPHA_PLL_TYPE_AGERA] =  {
+	[CLK_ALPHA_PLL_TYPE_AGERA] = {
 		[PLL_OFF_L_VAL] = 0x04,
 		[PLL_OFF_ALPHA_VAL] = 0x08,
 		[PLL_OFF_USER_CTL] = 0x0c,
@@ -162,7 +157,7 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_TEST_CTL_U] = 0x1c,
 		[PLL_OFF_STATUS] = 0x2c,
 	},
-	[CLK_ALPHA_PLL_TYPE_ZONDA] =  {
+	[CLK_ALPHA_PLL_TYPE_ZONDA] = {
 		[PLL_OFF_L_VAL] = 0x04,
 		[PLL_OFF_ALPHA_VAL] = 0x08,
 		[PLL_OFF_USER_CTL] = 0x0c,
@@ -174,19 +169,6 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_TEST_CTL_U1] = 0x24,
 		[PLL_OFF_OPMODE] = 0x28,
 		[PLL_OFF_STATUS] = 0x38,
-	},
-	[CLK_ALPHA_PLL_TYPE_ZONDA_EVO] =  {
-		[PLL_OFF_L_VAL] = 0x04,
-		[PLL_OFF_ALPHA_VAL] = 0x08,
-		[PLL_OFF_USER_CTL] = 0x0C,
-		[PLL_OFF_USER_CTL_U] = 0x10,
-		[PLL_OFF_CONFIG_CTL] = 0x14,
-		[PLL_OFF_CONFIG_CTL_U] = 0x18,
-		[PLL_OFF_CONFIG_CTL_U1] = 0x1C,
-		[PLL_OFF_TEST_CTL] = 0x20,
-		[PLL_OFF_TEST_CTL_U] = 0x24,
-		[PLL_OFF_TEST_CTL_U1] = 0x28,
-		[PLL_OFF_OPMODE] = 0x2C,
 	},
 	[CLK_ALPHA_PLL_TYPE_LUCID_EVO] = {
 		[PLL_OFF_OPMODE] = 0x04,
@@ -218,36 +200,6 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_TEST_CTL_U1] = 0x34,
 		[PLL_OFF_TEST_CTL_U2] = 0x38,
 	},
-	[CLK_ALPHA_PLL_TYPE_LUCID_5LPE] = {
-		[PLL_OFF_L_VAL] = 0x04,
-		[PLL_OFF_CAL_L_VAL] = 0x08,
-		[PLL_OFF_USER_CTL] = 0x0c,
-		[PLL_OFF_USER_CTL_U] = 0x10,
-		[PLL_OFF_USER_CTL_U1] = 0x14,
-		[PLL_OFF_CONFIG_CTL] = 0x18,
-		[PLL_OFF_CONFIG_CTL_U] = 0x1c,
-		[PLL_OFF_CONFIG_CTL_U1] = 0x20,
-		[PLL_OFF_TEST_CTL] = 0x24,
-		[PLL_OFF_TEST_CTL_U] = 0x28,
-		[PLL_OFF_TEST_CTL_U1] = 0x2c,
-		[PLL_OFF_STATUS] = 0x30,
-		[PLL_OFF_OPMODE] = 0x38,
-		[PLL_OFF_ALPHA_VAL] = 0x40,
-	},
-	[CLK_ALPHA_PLL_TYPE_TAYCAN_ELU] = {
-		[PLL_OFF_OPMODE] = 0x04,
-		[PLL_OFF_STATE] = 0x08,
-		[PLL_OFF_STATUS] = 0x0c,
-		[PLL_OFF_L_VAL] = 0x10,
-		[PLL_OFF_ALPHA_VAL] = 0x14,
-		[PLL_OFF_USER_CTL] = 0x18,
-		[PLL_OFF_USER_CTL_U] = 0x1c,
-		[PLL_OFF_CONFIG_CTL] = 0x20,
-		[PLL_OFF_CONFIG_CTL_U] = 0x24,
-		[PLL_OFF_CONFIG_CTL_U1] = 0x28,
-		[PLL_OFF_TEST_CTL] = 0x2c,
-		[PLL_OFF_TEST_CTL_U] = 0x30,
-	},
 	[CLK_ALPHA_PLL_TYPE_PONGO_ELU] = {
 		[PLL_OFF_OPMODE] = 0x04,
 		[PLL_OFF_STATE] = 0x08,
@@ -265,6 +217,20 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_TEST_CTL_U2] = 0x38,
 		[PLL_OFF_TEST_CTL_U3] = 0x3c,
 	},
+	[CLK_ALPHA_PLL_TYPE_TAYCAN_ELU] = {
+		[PLL_OFF_OPMODE] = 0x04,
+		[PLL_OFF_STATE] = 0x08,
+		[PLL_OFF_STATUS] = 0x0c,
+		[PLL_OFF_L_VAL] = 0x10,
+		[PLL_OFF_ALPHA_VAL] = 0x14,
+		[PLL_OFF_USER_CTL] = 0x18,
+		[PLL_OFF_USER_CTL_U] = 0x1c,
+		[PLL_OFF_CONFIG_CTL] = 0x20,
+		[PLL_OFF_CONFIG_CTL_U] = 0x24,
+		[PLL_OFF_CONFIG_CTL_U1] = 0x28,
+		[PLL_OFF_TEST_CTL] = 0x2c,
+		[PLL_OFF_TEST_CTL_U] = 0x30,
+	},
 	[CLK_ALPHA_PLL_TYPE_RIVIAN_EVO] = {
 		[PLL_OFF_OPMODE] = 0x04,
 		[PLL_OFF_STATUS] = 0x0c,
@@ -277,20 +243,7 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_TEST_CTL] = 0x28,
 		[PLL_OFF_TEST_CTL_U] = 0x2c,
 	},
-	[CLK_ALPHA_PLL_TYPE_RIVIAN_ELU] = {
-		[PLL_OFF_OPMODE] = 0x04,
-		[PLL_OFF_STATUS] = 0x0c,
-		[PLL_OFF_L_VAL] = 0x10,
-		[PLL_OFF_USER_CTL] = 0x14,
-		[PLL_OFF_USER_CTL_U] = 0x18,
-		[PLL_OFF_CONFIG_CTL] = 0x1c,
-		[PLL_OFF_CONFIG_CTL_U] = 0x20,
-		[PLL_OFF_CONFIG_CTL_U1] = 0x24,
-		[PLL_OFF_CONFIG_CTL_U2] = 0x28,
-		[PLL_OFF_TEST_CTL] = 0x2c,
-		[PLL_OFF_TEST_CTL_U] = 0x30,
-	},
-	[CLK_ALPHA_PLL_TYPE_DEFAULT_EVO] =  {
+	[CLK_ALPHA_PLL_TYPE_DEFAULT_EVO] = {
 		[PLL_OFF_L_VAL] = 0x04,
 		[PLL_OFF_ALPHA_VAL] = 0x08,
 		[PLL_OFF_ALPHA_VAL_U] = 0x0c,
@@ -301,7 +254,7 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_CONFIG_CTL] = 0x20,
 		[PLL_OFF_STATUS] = 0x24,
 	},
-	[CLK_ALPHA_PLL_TYPE_BRAMMO_EVO] =  {
+	[CLK_ALPHA_PLL_TYPE_BRAMMO_EVO] = {
 		[PLL_OFF_L_VAL] = 0x04,
 		[PLL_OFF_ALPHA_VAL] = 0x08,
 		[PLL_OFF_ALPHA_VAL_U] = 0x0c,
@@ -322,7 +275,7 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_TEST_CTL] = 0x30,
 		[PLL_OFF_TEST_CTL_U] = 0x34,
 	},
-	[CLK_ALPHA_PLL_TYPE_STROMER_PLUS] =  {
+	[CLK_ALPHA_PLL_TYPE_STROMER_PLUS] = {
 		[PLL_OFF_L_VAL] = 0x04,
 		[PLL_OFF_USER_CTL] = 0x08,
 		[PLL_OFF_USER_CTL_U] = 0x0c,
@@ -333,7 +286,7 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_ALPHA_VAL] = 0x24,
 		[PLL_OFF_ALPHA_VAL_U] = 0x28,
 	},
-	[CLK_ALPHA_PLL_TYPE_ZONDA_OLE] =  {
+	[CLK_ALPHA_PLL_TYPE_ZONDA_OLE] = {
 		[PLL_OFF_L_VAL] = 0x04,
 		[PLL_OFF_ALPHA_VAL] = 0x08,
 		[PLL_OFF_USER_CTL] = 0x0c,
@@ -348,32 +301,17 @@ const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS] = {
 		[PLL_OFF_OPMODE] = 0x30,
 		[PLL_OFF_STATUS] = 0x3c,
 	},
-	[CLK_ALPHA_PLL_TYPE_REGERA] =  {
+	[CLK_ALPHA_PLL_TYPE_NSS_HUAYRA] = {
 		[PLL_OFF_L_VAL] = 0x04,
 		[PLL_OFF_ALPHA_VAL] = 0x08,
-		[PLL_OFF_USER_CTL] = 0x0c,
-		[PLL_OFF_CONFIG_CTL] = 0x10,
-		[PLL_OFF_CONFIG_CTL_U] = 0x14,
-		[PLL_OFF_CONFIG_CTL_U1] = 0x18,
-		[PLL_OFF_TEST_CTL] = 0x1c,
-		[PLL_OFF_TEST_CTL_U] = 0x20,
-		[PLL_OFF_TEST_CTL_U1] = 0x24,
-		[PLL_OFF_OPMODE] = 0x28,
-		[PLL_OFF_STATUS] = 0x38,
+		[PLL_OFF_TEST_CTL] = 0x0c,
+		[PLL_OFF_TEST_CTL_U] = 0x10,
+		[PLL_OFF_USER_CTL] = 0x14,
+		[PLL_OFF_CONFIG_CTL] = 0x18,
+		[PLL_OFF_CONFIG_CTL_U] = 0x1c,
+		[PLL_OFF_STATUS] = 0x20,
 	},
-	[CLK_ALPHA_PLL_TYPE_ZONDA_5LPE] = {
-		[PLL_OFF_L_VAL] = 0x04,
-		[PLL_OFF_ALPHA_VAL] = 0x08,
-		[PLL_OFF_USER_CTL] = 0x0c,
-		[PLL_OFF_CONFIG_CTL] = 0x10,
-		[PLL_OFF_CONFIG_CTL_U] = 0x14,
-		[PLL_OFF_CONFIG_CTL_U1] = 0x18,
-		[PLL_OFF_TEST_CTL] = 0x1c,
-		[PLL_OFF_TEST_CTL_U] = 0x20,
-		[PLL_OFF_TEST_CTL_U1] = 0x24,
-		[PLL_OFF_OPMODE] = 0x28,
-		[PLL_OFF_STATUS] = 0x38,
-	},
+
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_regs);
 
@@ -398,35 +336,29 @@ EXPORT_SYMBOL_GPL(clk_alpha_pll_regs);
 #define PLL_RUN			0x1
 #define PLL_OUT_MASK		0x7
 #define PLL_RATE_MARGIN		500
-#define PLL_5LPE_ENABLE_VOTE_RUN	BIT(21)
-#define PLL_EVO_ENABLE_VOTE_RUN		BIT(25)
 
 /* TRION PLL specific settings and offsets */
 #define TRION_PLL_CAL_VAL	0x44
 #define TRION_PCAL_DONE		BIT(26)
 
 /* LUCID PLL specific settings and offsets */
-#define LUCID_PLL_CAL_VAL		0x44
 #define LUCID_PCAL_DONE		BIT(27)
 
 /* LUCID 5LPE PLL specific settings and offsets */
 #define LUCID_5LPE_PCAL_DONE		BIT(11)
 #define LUCID_5LPE_ALPHA_PLL_ACK_LATCH	BIT(13)
 #define LUCID_5LPE_PLL_LATCH_INPUT	BIT(14)
+#define LUCID_5LPE_ENABLE_VOTE_RUN	BIT(21)
 
 /* LUCID EVO PLL specific settings and offsets */
 #define LUCID_EVO_PCAL_NOT_DONE		BIT(8)
+#define LUCID_EVO_ENABLE_VOTE_RUN       BIT(25)
 #define LUCID_EVO_PLL_L_VAL_MASK        GENMASK(15, 0)
 #define LUCID_EVO_PLL_CAL_L_VAL_SHIFT	16
-#define LUCID_OLE_PLL_PROCESS_CAL_L_VAL_SHIFT	24
-#define LUCID_OLE_PROCESS_CAL_L_VAL_MASK	GENMASK(23, 16)
-#define LUCID_EVO_STATUS_EN		BIT(8)
-#define LUCID_EVO_STATUS_SEL_SHIFT	10
-#define LUCID_EVO_STATUS_SEL_MASK	GENMASK(14, 10)
-#define LUCID_EVO_STATUS_MAX		32
+#define LUCID_OLE_PLL_RINGOSC_CAL_L_VAL_SHIFT	24
 
 /* PONGO ELU PLL specific setting and offsets */
-#define PONGO_PLL_OUT_MASK		0x3
+#define PONGO_PLL_OUT_MASK		GENMASK(1, 0)
 #define PONGO_PLL_L_VAL_MASK		GENMASK(11, 0)
 #define PONGO_XO_PRESENT		BIT(10)
 #define PONGO_CLOCK_SELECT		BIT(12)
@@ -435,7 +367,6 @@ EXPORT_SYMBOL_GPL(clk_alpha_pll_regs);
 #define ZONDA_PLL_OUT_MASK	0xf
 #define ZONDA_STAY_IN_CFA	BIT(16)
 #define ZONDA_PLL_FREQ_LOCK_DET	BIT(29)
-#define ZONDA_5LPE_ENABLE_VOTE_RUN	BIT(21)
 
 #define pll_alpha_width(p)					\
 		((PLL_ALPHA_VAL_U(p) - PLL_ALPHA_VAL(p) == 4) ?	\
@@ -455,13 +386,11 @@ static int wait_for_pll(struct clk_alpha_pll *pll, u32 mask, bool inverse,
 	u32 val;
 	int count;
 	int ret;
-	u64 time;
+	const char *name = clk_hw_get_name(&pll->clkr.hw);
 
 	ret = regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
 	if (ret)
 		return ret;
-
-	time = sched_clock();
 
 	/* Pongo PLLs using a 32KHz reference can take upwards of 1500us to lock. */
 	for (count = 1500; count > 0; count--) {
@@ -475,11 +404,8 @@ static int wait_for_pll(struct clk_alpha_pll *pll, u32 mask, bool inverse,
 
 		udelay(1);
 	}
-	time = sched_clock() - time;
 
-	pr_info("PLL lock bit detection total wait time: %lld ns\n", time);
-
-	WARN_CLK(&pll->clkr.hw, 1, "pll failed to %s!\n", action);
+	WARN(1, "%s failed to %s!\n", name, action);
 	return -ETIMEDOUT;
 }
 
@@ -507,24 +433,11 @@ static int wait_for_pll(struct clk_alpha_pll *pll, u32 mask, bool inverse,
 #define wait_for_pll_update_ack_clear(pll) \
 	wait_for_pll(pll, ALPHA_PLL_ACK_LATCH, 1, "update_ack_clear")
 
-static void clk_alpha_pll_write_config(struct clk_alpha_pll *pll, struct regmap *regmap,
-				       unsigned int reg_type, unsigned int val)
+static void clk_alpha_pll_write_config(struct regmap *regmap, unsigned int reg,
+					unsigned int val)
 {
-	unsigned int reg;
-
-	/*
-	 * The pll_configure() functions are shared across many generations of
-	 * PLL, which may have different numbers of configuration registers. If
-	 * the common function attempts to configure a register that doesn't
-	 * exist for the specific instance, then just skip it.
-	 */
-	reg = pll->regs[reg_type];
-	if (!reg)
-		return;
-
-	reg += pll->offset;
-
-	regmap_write(regmap, reg, val);
+	if (val)
+		regmap_write(regmap, reg, val);
 }
 
 void clk_alpha_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
@@ -532,13 +445,9 @@ void clk_alpha_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
 {
 	u32 val, mask;
 
-	if (config->l)
-		regmap_write(regmap, PLL_L_VAL(pll), config->l);
-	if (config->alpha)
-		regmap_write(regmap, PLL_ALPHA_VAL(pll), config->alpha);
-	if (config->config_ctl_val)
-		regmap_write(regmap, PLL_CONFIG_CTL(pll),
-				config->config_ctl_val);
+	regmap_write(regmap, PLL_L_VAL(pll), config->l);
+	regmap_write(regmap, PLL_ALPHA_VAL(pll), config->alpha);
+	regmap_write(regmap, PLL_CONFIG_CTL(pll), config->config_ctl_val);
 
 	if (pll_has_64bit_config(pll))
 		regmap_write(regmap, PLL_CONFIG_CTL_U(pll),
@@ -547,67 +456,43 @@ void clk_alpha_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
 	if (pll_alpha_width(pll) > 32)
 		regmap_write(regmap, PLL_ALPHA_VAL_U(pll), config->alpha_hi);
 
-	if (config->main_output_mask || config->aux_output_mask ||
-		config->aux2_output_mask || config->early_output_mask ||
-		config->pre_div_val || config->vco_val ||
-		config->alpha_en_mask) {
-		val = config->main_output_mask;
-		val |= config->aux_output_mask;
-		val |= config->aux2_output_mask;
-		val |= config->early_output_mask;
-		val |= config->pre_div_val;
-		val |= config->vco_val;
-		val |= config->alpha_en_mask;
+	val = config->main_output_mask;
+	val |= config->aux_output_mask;
+	val |= config->aux2_output_mask;
+	val |= config->early_output_mask;
+	val |= config->pre_div_val;
+	val |= config->post_div_val;
+	val |= config->vco_val;
+	val |= config->alpha_en_mask;
+	val |= config->alpha_mode_mask;
 
-		mask = config->main_output_mask;
-		mask |= config->aux_output_mask;
-		mask |= config->aux2_output_mask;
-		mask |= config->early_output_mask;
-		mask |= config->pre_div_mask;
-		mask |= config->vco_mask;
-		mask |= config->alpha_en_mask;
+	mask = config->main_output_mask;
+	mask |= config->aux_output_mask;
+	mask |= config->aux2_output_mask;
+	mask |= config->early_output_mask;
+	mask |= config->pre_div_mask;
+	mask |= config->post_div_mask;
+	mask |= config->vco_mask;
+	mask |= config->alpha_en_mask;
+	mask |= config->alpha_mode_mask;
 
-		regmap_update_bits(regmap, PLL_USER_CTL(pll), mask, val);
-	}
+	regmap_update_bits(regmap, PLL_USER_CTL(pll), mask, val);
 
-	if (config->post_div_mask) {
-		mask = config->post_div_mask;
-		val = config->post_div_val;
-		regmap_update_bits(regmap, PLL_USER_CTL(pll), mask, val);
-	}
-
-	 /* Do not bypass the latch interface */
-	if (pll->flags & SUPPORTS_SLEW)
-		regmap_update_bits(regmap, PLL_USER_CTL_U(pll),
-		PLL_LATCH_INTERFACE, (u32)~PLL_LATCH_INTERFACE);
-
-	if (pll->flags & SUPPORTS_DYNAMIC_UPDATE) {
-		regmap_update_bits(regmap, PLL_MODE(pll),
-				PLL_UPDATE_BYPASS,
-				PLL_UPDATE_BYPASS);
-	}
-
-	if (config->test_ctl_mask) {
-		mask = config->test_ctl_mask;
-		val = config->test_ctl_val;
+	if (config->test_ctl_mask)
 		regmap_update_bits(regmap, PLL_TEST_CTL(pll),
 				   config->test_ctl_mask,
 				   config->test_ctl_val);
-	} else {
-		clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL,
+	else
+		clk_alpha_pll_write_config(regmap, PLL_TEST_CTL(pll),
 					   config->test_ctl_val);
-	}
 
-	if (config->test_ctl_hi_mask) {
-		mask = config->test_ctl_hi_mask;
-		val = config->test_ctl_hi_val;
+	if (config->test_ctl_hi_mask)
 		regmap_update_bits(regmap, PLL_TEST_CTL_U(pll),
 				   config->test_ctl_hi_mask,
 				   config->test_ctl_hi_val);
-	} else {
-		clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U,
+	else
+		clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U(pll),
 					   config->test_ctl_hi_val);
-	}
 
 	if (pll->flags & SUPPORTS_FSM_MODE)
 		qcom_pll_set_fsm_mode(regmap, PLL_MODE(pll), 6, 0);
@@ -774,21 +659,12 @@ static void clk_alpha_pll_disable(struct clk_hw *hw)
 static unsigned long
 alpha_pll_calc_rate(u64 prate, u32 l, u32 a, u32 alpha_width)
 {
-	unsigned long rate;
-
-	rate = (prate * l) + ((prate * a) >> ALPHA_SHIFT(alpha_width));
-
-	/*
-	 * PLLs with narrow ALPHA (e.g. 16 bits) aren't able to hit all
-	 * frequencies precisely and may be under by a few hundred Hz. Round to
-	 * the nearest KHz to avoid reporting strange, slightly lower than
-	 * requested frequencies. The small delta has no functional impact.
-	 */
-	return roundup(rate, 1000);
+	return (prate * l) + ((prate * a) >> ALPHA_SHIFT(alpha_width));
 }
 
 static unsigned long
-alpha_pll_round_rate(unsigned long rate, unsigned long prate, u32 *l, u64 *a, u32 alpha_width)
+alpha_pll_round_rate(unsigned long rate, unsigned long prate, u32 *l, u64 *a,
+		     u32 alpha_width)
 {
 	u64 remainder;
 	u64 quotient;
@@ -805,7 +681,10 @@ alpha_pll_round_rate(unsigned long rate, unsigned long prate, u32 *l, u64 *a, u3
 	/* Upper ALPHA_BITWIDTH bits of Alpha */
 	quotient = remainder << ALPHA_SHIFT(alpha_width);
 
-	do_div(quotient, prate);
+	remainder = do_div(quotient, prate);
+
+	if (remainder)
+		quotient++;
 
 	*a = quotient;
 	return alpha_pll_calc_rate(prate, *l, *a, alpha_width);
@@ -832,14 +711,19 @@ clk_alpha_pll_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
 	u32 alpha_width = pll_alpha_width(pll);
 
-	regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l);
+	if (regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l))
+		return 0;
 
-	regmap_read(pll->clkr.regmap, PLL_USER_CTL(pll), &ctl);
+	if (regmap_read(pll->clkr.regmap, PLL_USER_CTL(pll), &ctl))
+		return 0;
+
 	if (ctl & PLL_ALPHA_EN) {
-		regmap_read(pll->clkr.regmap, PLL_ALPHA_VAL(pll), &low);
+		if (regmap_read(pll->clkr.regmap, PLL_ALPHA_VAL(pll), &low))
+			return 0;
 		if (alpha_width > 32) {
-			regmap_read(pll->clkr.regmap, PLL_ALPHA_VAL_U(pll),
-				    &high);
+			if (regmap_read(pll->clkr.regmap, PLL_ALPHA_VAL_U(pll),
+					&high))
+				return 0;
 			a = (u64)high << 32 | low;
 		} else {
 			a = low & GENMASK(alpha_width - 1, 0);
@@ -852,48 +736,6 @@ clk_alpha_pll_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
 	return alpha_pll_calc_rate(prate, l, a, alpha_width);
 }
 
-static int clk_alpha_pll_dynamic_update(struct clk_alpha_pll *pll)
-{
-	int ret;
-
-	/* Latch the input to the PLL */
-	regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-				PLL_UPDATE, PLL_UPDATE);
-
-	/* Wait for 2 reference cycle before checking ACK bit */
-	udelay(1);
-
-	ret = wait_for_pll_update_ack_set(pll);
-	if (ret)
-		return ret;
-
-	/* Return latch input to 0 */
-	regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-				PLL_UPDATE, (u32)~PLL_UPDATE);
-
-	ret = wait_for_pll_enable_lock(pll);
-	if (ret)
-		return ret;
-
-	return 0;
-}
-
-static const struct pll_vco_data
-	*find_vco_data(const struct pll_vco_data *data,
-			unsigned long rate, size_t size)
-{
-	int i;
-
-	if (!data)
-		return NULL;
-
-	for (i = 0; i < size; i++) {
-		if (rate == data[i].freq)
-			return &data[i];
-	}
-
-	return &data[i - 1];
-}
 
 static int __clk_alpha_pll_update_latch(struct clk_alpha_pll *pll)
 {
@@ -928,11 +770,7 @@ static int __clk_alpha_pll_update_latch(struct clk_alpha_pll *pll)
 			return ret;
 	}
 
-	if (pll->flags & SUPPORTS_DYNAMIC_UPDATE)
-		ret = wait_for_pll_enable_lock(pll);
-	else
-		ret = wait_for_pll_update_ack_clear(pll);
-
+	ret = wait_for_pll_update_ack_clear(pll);
 	if (ret)
 		return ret;
 
@@ -952,55 +790,18 @@ static int clk_alpha_pll_update_latch(struct clk_alpha_pll *pll,
 	return __clk_alpha_pll_update_latch(pll);
 }
 
-static int __clk_alpha_pll_set_rate(struct clk_hw *hw, unsigned long rate,
-				    unsigned long prate,
-				    int (*is_enabled)(struct clk_hw *))
+static void clk_alpha_pll_update_configs(struct clk_alpha_pll *pll, const struct pll_vco *vco,
+					 u32 l, u64 alpha, u32 alpha_width, bool alpha_en)
 {
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	struct clk_alpha_pll_postdiv *pll_postdiv =
-		to_clk_alpha_pll_postdiv(hw);
-	const struct pll_vco *vco;
-	const struct pll_vco_data *data;
-	u32 l, alpha_width = pll_alpha_width(pll);
-	u64 a;
-	bool is_pll_enabled = false;
-
-	unsigned long rrate;
-
-	rrate = alpha_pll_round_rate(rate, prate, &l, &a, alpha_width);
-	if (rrate != rate) {
-		pr_err("alpha_pll: Call clk_set_rate with rounded rates!\n");
-		return -EINVAL;
-	}
-
-	vco = alpha_pll_find_vco(pll, rate);
-	if (pll->vco_table && !vco) {
-		pr_err("%s: alpha pll not in a valid vco range\n",
-		       clk_hw_get_name(hw));
-		return -EINVAL;
-	}
-
-	/*
-	 * For PLLs that do not support dynamic programming (dynamic_update
-	 * is not set), ensure PLL is off before changing rate. For
-	 * optimization reasons, assume no downstream clock is actively
-	 * using it.
-	 */
-	if (is_enabled(&pll->clkr.hw) &&
-	    !(pll->flags & SUPPORTS_DYNAMIC_UPDATE)) {
-		is_pll_enabled = true;
-		clk_alpha_pll_disable(hw);
-	}
-
 	regmap_write(pll->clkr.regmap, PLL_L_VAL(pll), l);
 
 	if (alpha_width > ALPHA_BITWIDTH)
-		a <<= alpha_width - ALPHA_BITWIDTH;
+		alpha <<= alpha_width - ALPHA_BITWIDTH;
 
 	if (alpha_width > 32)
-		regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL_U(pll), a >> 32);
+		regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL_U(pll), upper_32_bits(alpha));
 
-	regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL(pll), a);
+	regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL(pll), lower_32_bits(alpha));
 
 	if (vco) {
 		regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
@@ -1008,30 +809,28 @@ static int __clk_alpha_pll_set_rate(struct clk_hw *hw, unsigned long rate,
 				   vco->val << PLL_VCO_SHIFT);
 	}
 
-	data = find_vco_data(pll->vco_data, rate, pll->num_vco_data);
-	if (data) {
-		if (data->freq == rate)
-			regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
-				PLL_POST_DIV_MASK(pll_postdiv)
-				<< PLL_POST_DIV_SHIFT,
-				data->post_div_val << PLL_POST_DIV_SHIFT);
-		else
-			regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
-					PLL_POST_DIV_MASK(pll_postdiv)
-					<< PLL_POST_DIV_SHIFT,
-					0x0 << PLL_VCO_SHIFT);
+	if (alpha_en)
+		regmap_set_bits(pll->clkr.regmap, PLL_USER_CTL(pll), PLL_ALPHA_EN);
+}
+
+static int __clk_alpha_pll_set_rate(struct clk_hw *hw, unsigned long rate,
+				    unsigned long prate,
+				    int (*is_enabled)(struct clk_hw *))
+{
+	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
+	const struct pll_vco *vco;
+	u32 l, alpha_width = pll_alpha_width(pll);
+	u64 a;
+
+	rate = alpha_pll_round_rate(rate, prate, &l, &a, alpha_width);
+	vco = alpha_pll_find_vco(pll, rate);
+	if (pll->vco_table && !vco) {
+		pr_err("%s: alpha pll not in a valid vco range\n",
+		       clk_hw_get_name(hw));
+		return -EINVAL;
 	}
 
-	regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
-			   PLL_ALPHA_EN, PLL_ALPHA_EN);
-
-	if (is_enabled(&pll->clkr.hw) &&
-		(pll->flags & SUPPORTS_DYNAMIC_UPDATE))
-		clk_alpha_pll_dynamic_update(pll);
-
-	if (!is_enabled(&pll->clkr.hw) && is_pll_enabled &&
-		!(pll->flags & SUPPORTS_DYNAMIC_UPDATE))
-		clk_alpha_pll_enable(hw);
+	clk_alpha_pll_update_configs(pll, vco, l, a, alpha_width, true);
 
 	return clk_alpha_pll_update_latch(pll, is_enabled);
 }
@@ -1050,25 +849,25 @@ static int clk_alpha_pll_hwfsm_set_rate(struct clk_hw *hw, unsigned long rate,
 					clk_alpha_pll_hwfsm_is_enabled);
 }
 
-static long clk_alpha_pll_round_rate(struct clk_hw *hw, unsigned long rate,
-				     unsigned long *prate)
+static int clk_alpha_pll_determine_rate(struct clk_hw *hw,
+					struct clk_rate_request *req)
 {
 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
 	u32 l, alpha_width = pll_alpha_width(pll);
 	u64 a;
 	unsigned long min_freq, max_freq;
 
-	if (rate < pll->min_supported_freq)
-		return pll->min_supported_freq;
-
-	rate = alpha_pll_round_rate(rate, *prate, &l, &a, alpha_width);
-	if (!pll->vco_table || alpha_pll_find_vco(pll, rate))
-		return rate;
+	req->rate = alpha_pll_round_rate(req->rate, req->best_parent_rate, &l,
+					 &a, alpha_width);
+	if (!pll->vco_table || alpha_pll_find_vco(pll, req->rate))
+		return 0;
 
 	min_freq = pll->vco_table[0].min_freq;
 	max_freq = pll->vco_table[pll->num_vco - 1].max_freq;
 
-	return clamp(rate, min_freq, max_freq);
+	req->rate = clamp(req->rate, min_freq, max_freq);
+
+	return 0;
 }
 
 void clk_huayra_2290_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
@@ -1076,15 +875,15 @@ void clk_huayra_2290_pll_configure(struct clk_alpha_pll *pll, struct regmap *reg
 {
 	u32 val;
 
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL, config->config_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U, config->config_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U1, config->config_ctl_hi1_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL, config->test_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U, config->test_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U1, config->test_ctl_hi1_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_L_VAL, config->l);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_ALPHA_VAL, config->alpha);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL, config->user_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL(pll), config->config_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U(pll), config->config_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U1(pll), config->config_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL(pll), config->test_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U(pll), config->test_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U1(pll), config->test_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_L_VAL(pll), config->l);
+	clk_alpha_pll_write_config(regmap, PLL_ALPHA_VAL(pll), config->alpha);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL(pll), config->user_ctl_val);
 
 	/* Set PLL_BYPASSNL */
 	regmap_update_bits(regmap, PLL_MODE(pll), PLL_BYPASSNL, PLL_BYPASSNL);
@@ -1115,7 +914,7 @@ alpha_huayra_pll_calc_rate(u64 prate, u32 l, u32 a)
 	if (a >= BIT(PLL_HUAYRA_ALPHA_WIDTH - 1))
 		l -= 1;
 
-	return alpha_pll_calc_rate(prate, l, a, PLL_HUAYRA_ALPHA_WIDTH);
+	return (prate * l) + (prate * a >> PLL_HUAYRA_ALPHA_WIDTH);
 }
 
 static unsigned long
@@ -1135,7 +934,10 @@ alpha_huayra_pll_round_rate(unsigned long rate, unsigned long prate,
 	}
 
 	quotient = remainder << PLL_HUAYRA_ALPHA_WIDTH;
-	do_div(quotient, prate);
+	remainder = do_div(quotient, prate);
+
+	if (remainder)
+		quotient++;
 
 	/*
 	 * alpha_val should be in two’s complement number in the range
@@ -1156,8 +958,11 @@ alpha_pll_huayra_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
 	u32 l, alpha = 0, ctl, alpha_m, alpha_n;
 
-	regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l);
-	regmap_read(pll->clkr.regmap, PLL_USER_CTL(pll), &ctl);
+	if (regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l))
+		return 0;
+
+	if (regmap_read(pll->clkr.regmap, PLL_USER_CTL(pll), &ctl))
+		return 0;
 
 	if (ctl & PLL_ALPHA_EN) {
 		regmap_read(pll->clkr.regmap, PLL_ALPHA_VAL(pll), &alpha);
@@ -1246,12 +1051,15 @@ static int alpha_pll_huayra_set_rate(struct clk_hw *hw, unsigned long rate,
 	return 0;
 }
 
-static long alpha_pll_huayra_round_rate(struct clk_hw *hw, unsigned long rate,
-					unsigned long *prate)
+static int alpha_pll_huayra_determine_rate(struct clk_hw *hw,
+					   struct clk_rate_request *req)
 {
 	u32 l, a;
 
-	return alpha_huayra_pll_round_rate(rate, *prate, &l, &a);
+	req->rate = alpha_huayra_pll_round_rate(req->rate,
+						req->best_parent_rate, &l, &a);
+
+	return 0;
 }
 
 static int trion_pll_is_enabled(struct clk_alpha_pll *pll,
@@ -1351,320 +1159,59 @@ clk_trion_pll_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
 	u32 l, frac, alpha_width = pll_alpha_width(pll);
 
-	regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l);
-	regmap_read(pll->clkr.regmap, PLL_ALPHA_VAL(pll), &frac);
+	if (regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l))
+		return 0;
+
+	if (regmap_read(pll->clkr.regmap, PLL_ALPHA_VAL(pll), &frac))
+		return 0;
 
 	return alpha_pll_calc_rate(parent_rate, l, frac, alpha_width);
 }
 
-static void clk_alpha_pll_list_registers(struct seq_file *f, struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	int size, i, val;
-
-	static struct clk_register_data data[] = {
-		{"PLL_MODE", PLL_OFF_MODE},
-		{"PLL_L_VAL", PLL_OFF_L_VAL},
-		{"PLL_ALPHA_VAL", PLL_OFF_ALPHA_VAL},
-		{"PLL_ALPHA_VAL_U", PLL_OFF_ALPHA_VAL_U},
-		{"PLL_TEST_CTL", PLL_OFF_TEST_CTL},
-		{"PLL_TEST_CTL_U", PLL_OFF_TEST_CTL_U},
-		{"PLL_USER_CTL", PLL_OFF_USER_CTL},
-		{"PLL_USER_CTL_U", PLL_OFF_USER_CTL_U},
-		{"PLL_CONFIG_CTL", PLL_OFF_CONFIG_CTL},
-		{"PLL_STATUS", PLL_OFF_STATUS},
-	};
-
-	static struct clk_register_data data1[] = {
-		{"APSS_PLL_VOTE", 0x0},
-	};
-
-	size = ARRAY_SIZE(data);
-
-	for (i = 0; i < size; i++) {
-		regmap_read(pll->clkr.regmap, pll->offset +
-				pll->regs[data[i].offset], &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data[i].name, val);
-	}
-
-	regmap_read(pll->clkr.regmap, pll->offset +
-					pll->regs[data[0].offset], &val);
-
-	if (val & PLL_FSM_ENA) {
-		regmap_read(pll->clkr.regmap, pll->clkr.enable_reg +
-					data1[0].offset, &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data1[0].name, val);
-	}
-}
-
-static struct clk_regmap_ops clk_alpha_pll_regmap_ops = {
-	.list_registers = clk_alpha_pll_list_registers,
-};
-
-static int clk_alpha_pll_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-
-	if (!rclk->ops)
-		rclk->ops = &clk_alpha_pll_regmap_ops;
-
-	return 0;
-}
-
-static int get_pll_type(struct clk_alpha_pll *pll,
-				const u8 clk_alpha_pll_regs[][PLL_OFF_MAX_REGS])
-{
-	if (pll->regs)
-		return (pll->regs - clk_alpha_pll_regs[0]) / (PLL_OFF_MAX_REGS);
-
-	pr_debug("pll->regs not defined\n");
-	return -EINVAL;
-}
-
-static void clk_pll_restore_context(struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	int type = get_pll_type(pll, clk_alpha_pll_regs);
-
-	if (!pll->config)
-		return;
-
-	switch (type) {
-	case CLK_ALPHA_PLL_TYPE_DEFAULT:
-	case CLK_ALPHA_PLL_TYPE_HUAYRA:
-		clk_alpha_pll_configure(pll, pll->clkr.regmap, pll->config);
-		break;
-	case CLK_ALPHA_PLL_TYPE_FABIA:
-		clk_fabia_pll_configure(pll, pll->clkr.regmap, pll->config);
-		break;
-	case CLK_ALPHA_PLL_TYPE_TRION:
-		clk_trion_pll_configure(pll, pll->clkr.regmap, pll->config);
-		break;
-	case CLK_ALPHA_PLL_TYPE_ZONDA:
-		clk_zonda_pll_configure(pll, pll->clkr.regmap, pll->config);
-		break;
-	case CLK_ALPHA_PLL_TYPE_REGERA:
-		clk_regera_pll_configure(pll, pll->clkr.regmap, pll->config);
-		break;
-	case CLK_ALPHA_PLL_TYPE_AGERA:
-		clk_agera_pll_configure(pll, pll->clkr.regmap, pll->config);
-		break;
-	case CLK_ALPHA_PLL_TYPE_LUCID_EVO:
-		clk_lucid_evo_pll_configure(pll, pll->clkr.regmap, pll->config);
-		break;
-	case CLK_ALPHA_PLL_TYPE_TAYCAN_EKO_T:
-		clk_taycan_eko_t_pll_configure(pll, pll->clkr.regmap, pll->config);
-		break;
-	case CLK_ALPHA_PLL_TYPE_RIVIAN_EVO:
-		clk_rivian_evo_pll_configure(pll, pll->clkr.regmap, pll->config);
-		break;
-	case CLK_ALPHA_PLL_TYPE_RIVIAN_EKO_T:
-		clk_rivian_eko_t_pll_configure(pll, pll->clkr.regmap, pll->config);
-		break;
-	case CLK_ALPHA_PLL_TYPE_LUCID_5LPE:
-		clk_lucid_5lpe_pll_configure(pll, pll->clkr.regmap,
-					pll->config);
-		break;
-	default:
-		pr_err("Invalid pll type!\n");
-	}
-}
-
 const struct clk_ops clk_alpha_pll_fixed_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = clk_alpha_pll_enable,
 	.disable = clk_alpha_pll_disable,
 	.is_enabled = clk_alpha_pll_is_enabled,
 	.recalc_rate = clk_alpha_pll_recalc_rate,
-	.init = clk_alpha_pll_init,
-	.debug_init = clk_common_debug_init,
-	.restore_context = clk_pll_restore_context,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_fixed_ops);
 
 const struct clk_ops clk_alpha_pll_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = clk_alpha_pll_enable,
 	.disable = clk_alpha_pll_disable,
 	.is_enabled = clk_alpha_pll_is_enabled,
 	.recalc_rate = clk_alpha_pll_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
+	.determine_rate = clk_alpha_pll_determine_rate,
 	.set_rate = clk_alpha_pll_set_rate,
-	.init = clk_alpha_pll_init,
-	.debug_init = clk_common_debug_init,
-	.restore_context = clk_pll_restore_context,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_ops);
 
-static void clk_alpha_pll_huayra_list_registers(struct seq_file *f,
-							struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	int size, i, val;
-
-	static struct clk_register_data data[] = {
-		{"PLL_MODE", PLL_OFF_MODE},
-		{"PLL_L_VAL", PLL_OFF_L_VAL},
-		{"PLL_ALPHA_VAL", PLL_OFF_ALPHA_VAL},
-		{"PLL_USER_CTL", PLL_OFF_USER_CTL},
-		{"PLL_CONFIG_CTL", PLL_OFF_CONFIG_CTL},
-		{"PLL_CONFIG_CTL_U", PLL_OFF_CONFIG_CTL_U},
-		{"PLL_CONFIG_CTL_U1", PLL_OFF_CONFIG_CTL_U1},
-		{"PLL_TEST_CTL", PLL_OFF_TEST_CTL},
-		{"PLL_TEST_CTL_U", PLL_OFF_TEST_CTL_U},
-		{"PLL_TEST_CTL_U1", PLL_OFF_TEST_CTL_U1},
-		{"PLL_OPMODE", PLL_OFF_OPMODE},
-		{"PLL_STATUS", PLL_OFF_STATUS},
-	};
-
-	static struct clk_register_data data1[] = {
-		{"APSS_PLL_VOTE", 0x0},
-	};
-
-	size = ARRAY_SIZE(data);
-
-	for (i = 0; i < size; i++) {
-		regmap_read(pll->clkr.regmap, pll->offset +
-					pll->regs[data[i].offset], &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data[i].name, val);
-	}
-
-	regmap_read(pll->clkr.regmap, pll->offset + pll->regs[data[0].offset],
-								&val);
-
-	if (val & PLL_FSM_ENA) {
-		regmap_read(pll->clkr.regmap, pll->clkr.enable_reg +
-				data1[0].offset, &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data1[0].name, val);
-	}
-}
-
-static struct clk_regmap_ops clk_alpha_pll_huayra_regmap_ops = {
-	.list_registers = clk_alpha_pll_huayra_list_registers,
-};
-
-static int clk_alpha_pll_huayra_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-
-	if (!rclk->ops)
-		rclk->ops = &clk_alpha_pll_huayra_regmap_ops;
-
-	return 0;
-}
-
 const struct clk_ops clk_alpha_pll_huayra_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = clk_alpha_pll_enable,
 	.disable = clk_alpha_pll_disable,
 	.is_enabled = clk_alpha_pll_is_enabled,
 	.recalc_rate = alpha_pll_huayra_recalc_rate,
-	.round_rate = alpha_pll_huayra_round_rate,
+	.determine_rate = alpha_pll_huayra_determine_rate,
 	.set_rate = alpha_pll_huayra_set_rate,
-	.init = clk_alpha_pll_huayra_init,
-	.debug_init = clk_common_debug_init,
-	.restore_context = clk_pll_restore_context,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_huayra_ops);
 
 const struct clk_ops clk_alpha_pll_hwfsm_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = clk_alpha_pll_hwfsm_enable,
 	.disable = clk_alpha_pll_hwfsm_disable,
 	.is_enabled = clk_alpha_pll_hwfsm_is_enabled,
 	.recalc_rate = clk_alpha_pll_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
+	.determine_rate = clk_alpha_pll_determine_rate,
 	.set_rate = clk_alpha_pll_hwfsm_set_rate,
-	.init = clk_alpha_pll_init,
-	.debug_init = clk_common_debug_init,
-	.restore_context = clk_pll_restore_context,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_hwfsm_ops);
 
-static void clk_trion_pll_list_registers(struct seq_file *f, struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	int size, i, val;
-
-	static struct clk_register_data data[] = {
-		{"PLL_MODE", PLL_OFF_MODE},
-		{"PLL_L_VAL", PLL_OFF_L_VAL},
-		{"PLL_CAL_L_VAL", PLL_OFF_CAL_L_VAL},
-		{"PLL_USER_CTL", PLL_OFF_USER_CTL},
-		{"PLL_USER_CTL_U", PLL_OFF_USER_CTL_U},
-		{"PLL_USER_CTL_U1", PLL_OFF_USER_CTL_U1},
-		{"PLL_CONFIG_CTL", PLL_OFF_CONFIG_CTL},
-		{"PLL_CONFIG_CTL_U", PLL_OFF_CONFIG_CTL_U},
-		{"PLL_CONFIG_CTL_U1", PLL_OFF_CONFIG_CTL_U1},
-		{"PLL_TEST_CTL", PLL_OFF_TEST_CTL},
-		{"PLL_TEST_CTL_U", PLL_OFF_TEST_CTL_U},
-		{"PLL_TEST_CTL_U1", PLL_OFF_TEST_CTL_U1},
-		{"PLL_STATUS", PLL_OFF_STATUS},
-		{"PLL_OPMODE", PLL_OFF_OPMODE},
-		{"PLL_ALPHA_VAL", PLL_OFF_ALPHA_VAL},
-	};
-
-	static struct clk_register_data data1[] = {
-		{"APSS_PLL_VOTE", 0x0},
-	};
-
-	size = ARRAY_SIZE(data);
-
-	for (i = 0; i < size; i++) {
-		regmap_read(pll->clkr.regmap, pll->offset +
-					pll->regs[data[i].offset], &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data[i].name, val);
-	}
-
-	regmap_read(pll->clkr.regmap, pll->offset + pll->regs[data[0].offset],
-								&val);
-
-	if (val & PLL_FSM_ENA) {
-		regmap_read(pll->clkr.regmap, pll->clkr.enable_reg +
-				data1[0].offset, &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data1[0].name, val);
-	}
-}
-
-static struct clk_regmap_ops clk_trion_pll_regmap_ops = {
-	.list_registers = &clk_trion_pll_list_registers,
-};
-
-static int clk_trion_pll_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-
-	if (!rclk->ops)
-		rclk->ops = &clk_trion_pll_regmap_ops;
-
-	return 0;
-}
-
 const struct clk_ops clk_alpha_pll_fixed_trion_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = clk_trion_pll_enable,
 	.disable = clk_trion_pll_disable,
 	.is_enabled = clk_trion_pll_is_enabled,
 	.recalc_rate = clk_trion_pll_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
-	.debug_init = clk_common_debug_init,
-	.init = clk_trion_pll_init,
-	.restore_context = clk_pll_restore_context,
+	.determine_rate = clk_alpha_pll_determine_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_fixed_trion_ops);
 
@@ -1674,7 +1221,8 @@ clk_alpha_pll_postdiv_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
 	struct clk_alpha_pll_postdiv *pll = to_clk_alpha_pll_postdiv(hw);
 	u32 ctl;
 
-	regmap_read(pll->clkr.regmap, PLL_USER_CTL(pll), &ctl);
+	if (regmap_read(pll->clkr.regmap, PLL_USER_CTL(pll), &ctl))
+		return 0;
 
 	ctl >>= PLL_POST_DIV_SHIFT;
 	ctl &= PLL_POST_DIV_MASK(pll);
@@ -1698,9 +1246,8 @@ static const struct clk_div_table clk_alpha_2bit_div_table[] = {
 	{ }
 };
 
-static long
-clk_alpha_pll_postdiv_round_rate(struct clk_hw *hw, unsigned long rate,
-				 unsigned long *prate)
+static int clk_alpha_pll_postdiv_determine_rate(struct clk_hw *hw,
+						struct clk_rate_request *req)
 {
 	struct clk_alpha_pll_postdiv *pll = to_clk_alpha_pll_postdiv(hw);
 	const struct clk_div_table *table;
@@ -1710,16 +1257,14 @@ clk_alpha_pll_postdiv_round_rate(struct clk_hw *hw, unsigned long rate,
 	else
 		table = clk_alpha_div_table;
 
-	return divider_round_rate(hw, rate, prate, table,
-				  pll->width, CLK_DIVIDER_POWER_OF_TWO);
+	return divider_determine_rate(hw, req, table, pll->width,
+				      CLK_DIVIDER_POWER_OF_TWO);
 }
 
-static long
-clk_alpha_pll_postdiv_round_ro_rate(struct clk_hw *hw, unsigned long rate,
-				    unsigned long *prate)
+static int clk_alpha_pll_postdiv_ro_determine_rate(struct clk_hw *hw,
+						   struct clk_rate_request *req)
 {
 	struct clk_alpha_pll_postdiv *pll = to_clk_alpha_pll_postdiv(hw);
-	struct clk_hw *parent_hw;
 	u32 ctl, div;
 
 	regmap_read(pll->clkr.regmap, PLL_USER_CTL(pll), &ctl);
@@ -1728,15 +1273,13 @@ clk_alpha_pll_postdiv_round_ro_rate(struct clk_hw *hw, unsigned long rate,
 	ctl &= BIT(pll->width) - 1;
 	div = 1 << fls(ctl);
 
-	if (clk_hw_get_flags(hw) & CLK_SET_RATE_PARENT) {
-		parent_hw = clk_hw_get_parent(hw);
-		if (!parent_hw)
-			return -EINVAL;
+	if (clk_hw_get_flags(hw) & CLK_SET_RATE_PARENT)
+		req->best_parent_rate = clk_hw_round_rate(clk_hw_get_parent(hw),
+							  div * req->rate);
 
-		*prate = clk_hw_round_rate(parent_hw, div * rate);
-	}
+	req->rate = DIV_ROUND_UP_ULL((u64)req->best_parent_rate, div);
 
-	return DIV_ROUND_UP_ULL((u64)*prate, div);
+	return 0;
 }
 
 static int clk_alpha_pll_postdiv_set_rate(struct clk_hw *hw, unsigned long rate,
@@ -1755,13 +1298,13 @@ static int clk_alpha_pll_postdiv_set_rate(struct clk_hw *hw, unsigned long rate,
 
 const struct clk_ops clk_alpha_pll_postdiv_ops = {
 	.recalc_rate = clk_alpha_pll_postdiv_recalc_rate,
-	.round_rate = clk_alpha_pll_postdiv_round_rate,
+	.determine_rate = clk_alpha_pll_postdiv_determine_rate,
 	.set_rate = clk_alpha_pll_postdiv_set_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_postdiv_ops);
 
 const struct clk_ops clk_alpha_pll_postdiv_ro_ops = {
-	.round_rate = clk_alpha_pll_postdiv_round_ro_rate,
+	.determine_rate = clk_alpha_pll_postdiv_ro_determine_rate,
 	.recalc_rate = clk_alpha_pll_postdiv_recalc_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_postdiv_ro_ops);
@@ -1771,14 +1314,20 @@ void clk_fabia_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
 {
 	u32 val, mask;
 
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_L_VAL, config->l);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_FRAC, config->alpha);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL, config->config_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U, config->config_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL, config->user_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL_U, config->user_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL, config->test_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U, config->test_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_L_VAL(pll), config->l);
+	clk_alpha_pll_write_config(regmap, PLL_FRAC(pll), config->alpha);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL(pll),
+						config->config_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U(pll),
+						config->config_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL(pll),
+						config->user_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL_U(pll),
+						config->user_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL(pll),
+						config->test_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U(pll),
+						config->test_ctl_hi_val);
 
 	if (config->post_div_mask) {
 		mask = config->post_div_mask;
@@ -1890,8 +1439,11 @@ static unsigned long alpha_pll_fabia_recalc_rate(struct clk_hw *hw,
 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
 	u32 l, frac, alpha_width = pll_alpha_width(pll);
 
-	regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l);
-	regmap_read(pll->clkr.regmap, PLL_FRAC(pll), &frac);
+	if (regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l))
+		return 0;
+
+	if (regmap_read(pll->clkr.regmap, PLL_FRAC(pll), &frac))
+		return 0;
 
 	return alpha_pll_calc_rate(parent_rate, l, frac, alpha_width);
 }
@@ -1946,10 +1498,6 @@ static int alpha_pll_fabia_prepare(struct clk_hw *hw)
 	u64 a;
 	int ret;
 
-	ret = clk_prepare_regmap(hw);
-	if (ret)
-		return ret;
-
 	/* Check if calibration needs to be done i.e. PLL is in reset */
 	ret = regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
 	if (ret)
@@ -1994,92 +1542,23 @@ static int alpha_pll_fabia_prepare(struct clk_hw *hw)
 	return 0;
 }
 
-static void clk_fabia_pll_list_registers(struct seq_file *f, struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	int size, i, val;
-
-	static struct clk_register_data data[] = {
-		{"PLL_MODE", PLL_OFF_MODE},
-		{"PLL_L_VAL", PLL_OFF_L_VAL},
-		{"PLL_CAL_L_VAL", PLL_OFF_CAL_L_VAL},
-		{"PLL_USER_CTL", PLL_OFF_USER_CTL},
-		{"PLL_USER_CTL_U", PLL_OFF_USER_CTL_U},
-		{"PLL_CONFIG_CTL", PLL_OFF_CONFIG_CTL},
-		{"PLL_CONFIG_CTL_U", PLL_OFF_CONFIG_CTL_U},
-		{"PLL_TEST_CTL", PLL_OFF_TEST_CTL},
-		{"PLL_TEST_CTL_U", PLL_OFF_TEST_CTL_U},
-		{"PLL_STATUS", PLL_OFF_STATUS},
-		{"PLL_OPMODE", PLL_OFF_OPMODE},
-		{"PLL_FRAC", PLL_OFF_FRAC},
-	};
-
-	static struct clk_register_data data1[] = {
-		{"APSS_PLL_VOTE", 0x0},
-	};
-
-	size = ARRAY_SIZE(data);
-
-	for (i = 0; i < size; i++) {
-		regmap_read(pll->clkr.regmap, pll->offset +
-					pll->regs[data[i].offset], &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data[i].name, val);
-	}
-
-	regmap_read(pll->clkr.regmap, pll->offset + pll->regs[data[0].offset],
-								&val);
-
-	if (val & PLL_FSM_ENA) {
-		regmap_read(pll->clkr.regmap, pll->clkr.enable_reg +
-				data1[0].offset, &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data1[0].name, val);
-	}
-}
-
-static struct clk_regmap_ops clk_fabia_pll_regmap_ops = {
-	.list_registers = &clk_fabia_pll_list_registers,
-};
-
-static int clk_fabia_pll_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-
-	if (!rclk->ops)
-		rclk->ops = &clk_fabia_pll_regmap_ops;
-
-	return 0;
-}
-
 const struct clk_ops clk_alpha_pll_fabia_ops = {
 	.prepare = alpha_pll_fabia_prepare,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = alpha_pll_fabia_enable,
 	.disable = alpha_pll_fabia_disable,
 	.is_enabled = clk_alpha_pll_is_enabled,
 	.set_rate = alpha_pll_fabia_set_rate,
 	.recalc_rate = alpha_pll_fabia_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
-	.debug_init = clk_common_debug_init,
-	.init = clk_fabia_pll_init,
-	.restore_context = clk_pll_restore_context,
+	.determine_rate = clk_alpha_pll_determine_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_fabia_ops);
 
 const struct clk_ops clk_alpha_pll_fixed_fabia_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = alpha_pll_fabia_enable,
 	.disable = alpha_pll_fabia_disable,
 	.is_enabled = clk_alpha_pll_is_enabled,
 	.recalc_rate = alpha_pll_fabia_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
-	.debug_init = clk_common_debug_init,
-	.init = clk_fabia_pll_init,
-	.restore_context = clk_pll_restore_context,
+	.determine_rate = clk_alpha_pll_determine_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_fixed_fabia_ops);
 
@@ -2114,12 +1593,8 @@ clk_trion_pll_postdiv_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
 	struct regmap *regmap = pll->clkr.regmap;
 	u32 i, div = 1, val;
 
-	if (!pll->post_div_table) {
-		pr_err("Missing the post_div_table for the PLL\n");
-		return -EINVAL;
-	}
-
-	regmap_read(regmap, PLL_USER_CTL(pll), &val);
+	if (regmap_read(regmap, PLL_USER_CTL(pll), &val))
+		return 0;
 
 	val >>= pll->post_div_shift;
 	val &= PLL_POST_DIV_MASK(pll);
@@ -2134,14 +1609,13 @@ clk_trion_pll_postdiv_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
 	return (parent_rate / div);
 }
 
-static long
-clk_trion_pll_postdiv_round_rate(struct clk_hw *hw, unsigned long rate,
-				 unsigned long *prate)
+static int clk_trion_pll_postdiv_determine_rate(struct clk_hw *hw,
+						struct clk_rate_request *req)
 {
 	struct clk_alpha_pll_postdiv *pll = to_clk_alpha_pll_postdiv(hw);
 
-	return divider_round_rate(hw, rate, prate, pll->post_div_table,
-				  pll->width, CLK_DIVIDER_ROUND_CLOSEST);
+	return divider_determine_rate(hw, req, pll->post_div_table, pll->width,
+				      CLK_DIVIDER_ROUND_CLOSEST);
 };
 
 static int
@@ -2151,11 +1625,6 @@ clk_trion_pll_postdiv_set_rate(struct clk_hw *hw, unsigned long rate,
 	struct clk_alpha_pll_postdiv *pll = to_clk_alpha_pll_postdiv(hw);
 	struct regmap *regmap = pll->clkr.regmap;
 	int i, val = 0, div;
-
-	if (!pll->post_div_table) {
-		pr_err("Missing the post_div_table for the PLL\n");
-		return -EINVAL;
-	}
 
 	div = DIV_ROUND_UP_ULL(parent_rate, rate);
 	for (i = 0; i < pll->num_post_div; i++) {
@@ -2172,18 +1641,18 @@ clk_trion_pll_postdiv_set_rate(struct clk_hw *hw, unsigned long rate,
 
 const struct clk_ops clk_alpha_pll_postdiv_trion_ops = {
 	.recalc_rate = clk_trion_pll_postdiv_recalc_rate,
-	.round_rate = clk_trion_pll_postdiv_round_rate,
+	.determine_rate = clk_trion_pll_postdiv_determine_rate,
 	.set_rate = clk_trion_pll_postdiv_set_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_postdiv_trion_ops);
 
-static long clk_alpha_pll_postdiv_fabia_round_rate(struct clk_hw *hw,
-				unsigned long rate, unsigned long *prate)
+static int clk_alpha_pll_postdiv_fabia_determine_rate(struct clk_hw *hw,
+						      struct clk_rate_request *req)
 {
 	struct clk_alpha_pll_postdiv *pll = to_clk_alpha_pll_postdiv(hw);
 
-	return divider_round_rate(hw, rate, prate, pll->post_div_table,
-				pll->width, CLK_DIVIDER_ROUND_CLOSEST);
+	return divider_determine_rate(hw, req, pll->post_div_table, pll->width,
+				      CLK_DIVIDER_ROUND_CLOSEST);
 }
 
 static int clk_alpha_pll_postdiv_fabia_set_rate(struct clk_hw *hw,
@@ -2218,61 +1687,10 @@ static int clk_alpha_pll_postdiv_fabia_set_rate(struct clk_hw *hw,
 
 const struct clk_ops clk_alpha_pll_postdiv_fabia_ops = {
 	.recalc_rate = clk_alpha_pll_postdiv_fabia_recalc_rate,
-	.round_rate = clk_alpha_pll_postdiv_fabia_round_rate,
+	.determine_rate = clk_alpha_pll_postdiv_fabia_determine_rate,
 	.set_rate = clk_alpha_pll_postdiv_fabia_set_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_postdiv_fabia_ops);
-
-/**
- * clk_lucid_5lpe_pll_configure - configure the trion pll
- *
- * @pll: clk alpha pll
- * @regmap: register map
- * @config: configuration to apply for pll
- */
-void clk_lucid_5lpe_pll_configure(struct clk_alpha_pll *pll,
-		struct regmap *regmap,	const struct alpha_pll_config *config)
-{
-	/*
-	 * If the bootloader left the PLL enabled it's likely that there are
-	 * RCGs that will lock up if we disable the PLL below.
-	 */
-	if (trion_pll_is_enabled(pll, regmap)) {
-		pr_debug("Trion PLL is already enabled, skipping configuration\n");
-		return;
-	}
-
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_L_VAL, config->l);
-
-	if (config->cal_l)
-		regmap_write(regmap, PLL_CAL_L_VAL(pll), config->cal_l);
-	else
-		regmap_write(regmap, PLL_CAL_L_VAL(pll), LUCID_PLL_CAL_VAL);
-
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_ALPHA_VAL, config->alpha);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL, config->config_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U, config->config_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U1, config->config_ctl_hi1_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL, config->user_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL_U, config->user_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL_U1, config->user_ctl_hi1_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL, config->test_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U, config->test_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U1, config->test_ctl_hi1_val);
-
-	/* Disable PLL output */
-	regmap_update_bits(regmap, PLL_MODE(pll),  PLL_OUTCTRL, 0);
-
-	/* Set operation mode to STANDBY */
-	regmap_write(regmap, PLL_OPMODE(pll), PLL_STANDBY);
-
-	/* PLL should be in OFF mode before continuing */
-	wmb();
-
-	/* Place the PLL in STANDBY mode */
-	regmap_update_bits(regmap, PLL_MODE(pll), PLL_RESET_N, PLL_RESET_N);
-}
-EXPORT_SYMBOL_GPL(clk_lucid_5lpe_pll_configure);
 
 /**
  * clk_trion_pll_configure - configure the trion pll
@@ -2293,30 +1711,30 @@ void clk_trion_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
 		return;
 	}
 
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_L_VAL, config->l);
-
-	if (config->cal_l)
-		regmap_write(regmap, PLL_CAL_L_VAL(pll), config->cal_l);
-	else
-		regmap_write(regmap, PLL_CAL_L_VAL(pll), TRION_PLL_CAL_VAL);
-
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_ALPHA_VAL, config->alpha);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL, config->config_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U, config->config_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U1, config->config_ctl_hi1_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL, config->user_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL_U, config->user_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL_U1, config->user_ctl_hi1_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL, config->test_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U, config->test_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U1, config->test_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_L_VAL(pll), config->l);
+	regmap_write(regmap, PLL_CAL_L_VAL(pll), TRION_PLL_CAL_VAL);
+	clk_alpha_pll_write_config(regmap, PLL_ALPHA_VAL(pll), config->alpha);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL(pll),
+				     config->config_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U(pll),
+				     config->config_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U1(pll),
+				     config->config_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL(pll),
+					config->user_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL_U(pll),
+					config->user_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL_U1(pll),
+					config->user_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL(pll),
+					config->test_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U(pll),
+					config->test_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U1(pll),
+					config->test_ctl_hi1_val);
 
 	regmap_update_bits(regmap, PLL_MODE(pll), PLL_UPDATE_BYPASS,
 			   PLL_UPDATE_BYPASS);
-
-	if (pll->flags & SUPPORTS_FSM_LEGACY_MODE)
-		regmap_update_bits(regmap, PLL_MODE(pll), PLL_FSM_LEGACY_MODE,
-						PLL_FSM_LEGACY_MODE);
 
 	/* Disable PLL output */
 	regmap_update_bits(regmap, PLL_MODE(pll),  PLL_OUTCTRL, 0);
@@ -2339,10 +1757,6 @@ static int __alpha_pll_trion_prepare(struct clk_hw *hw, u32 pcal_done)
 	u32 val;
 	int ret;
 
-	ret = clk_prepare_regmap(hw);
-	if (ret)
-		return ret;
-
 	/* Return early if calibration is not needed. */
 	regmap_read(pll->clkr.regmap, PLL_STATUS(pll), &val);
 	if (val & pcal_done)
@@ -2363,25 +1777,7 @@ static int alpha_pll_trion_prepare(struct clk_hw *hw)
 
 static int alpha_pll_lucid_prepare(struct clk_hw *hw)
 {
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	u32 val;
-	int ret;
-
-	ret = clk_prepare_regmap(hw);
-	if (ret)
-		return ret;
-
-	/* Return early if calibration is not needed. */
-	regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
-	if (val & LUCID_PCAL_DONE)
-		return 0;
-
-	/* On/off to calibrate */
-	ret = clk_trion_pll_enable(hw);
-	if (!ret)
-		clk_trion_pll_disable(hw);
-
-	return ret;
+	return __alpha_pll_trion_prepare(hw, LUCID_PCAL_DONE);
 }
 
 static int __alpha_pll_trion_set_rate(struct clk_hw *hw, unsigned long rate,
@@ -2399,41 +1795,26 @@ static int __alpha_pll_trion_set_rate(struct clk_hw *hw, unsigned long rate,
 	if (ret < 0)
 		return ret;
 
-	regmap_update_bits(pll->clkr.regmap, PLL_L_VAL(pll), LUCID_EVO_PLL_L_VAL_MASK, l);
+	regmap_update_bits(pll->clkr.regmap, PLL_L_VAL(pll), LUCID_EVO_PLL_L_VAL_MASK,  l);
 	regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL(pll), a);
 
-	/*
-	 * Latch the new L and ALPHA values. This is only necessary when the
-	 * PLL is in RUN or STANDBY. If the PLL is in RESET, then the latch
-	 * interface is disabled and the ACK won't assert. The PLL will
-	 * automatically latch the values when transitioning out of RESET.
-	 */
+	/* Latch the PLL input */
+	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll), latch_bit, latch_bit);
+	if (ret)
+		return ret;
+
+	/* Wait for 2 reference cycles before checking the ACK bit. */
+	udelay(1);
 	regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
-	if (val & PLL_RESET_N) {
-		/* Latch the PLL input */
-		ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll), latch_bit, latch_bit);
-		if (ret)
-			return ret;
-
-		/* Wait for 2 reference cycles before checking the ACK bit. */
-		udelay(1);
-		regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
-		if (!(val & PLL_UPDATE_BYPASS)) {
-			ret = wait_for_pll_update(pll);
-			if (ret)
-				WARN_CLK(&pll->clkr.hw, 1, "PLL Update clear failed\n");
-			return ret;
-		} else if (!(val & latch_ack)) {
-			WARN_CLK(&pll->clkr.hw, 1,
-				 "Lucid PLL latch failed. Output may be unstable!\n");
-			return -EINVAL;
-		}
-
-		/* Return the latch input to 0 */
-		ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll), latch_bit, 0);
-		if (ret)
-			return ret;
+	if (!(val & latch_ack)) {
+		pr_err("Lucid PLL latch failed. Output may be unstable!\n");
+		return -EINVAL;
 	}
+
+	/* Return the latch input to 0 */
+	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll), latch_bit, 0);
+	if (ret)
+		return ret;
 
 	if (clk_hw_is_enabled(hw)) {
 		ret = wait_for_pll_enable_lock(pll);
@@ -2454,104 +1835,29 @@ static int alpha_pll_trion_set_rate(struct clk_hw *hw, unsigned long rate,
 
 const struct clk_ops clk_alpha_pll_trion_ops = {
 	.prepare = alpha_pll_trion_prepare,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = clk_trion_pll_enable,
 	.disable = clk_trion_pll_disable,
 	.is_enabled = clk_trion_pll_is_enabled,
 	.recalc_rate = clk_trion_pll_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
+	.determine_rate = clk_alpha_pll_determine_rate,
 	.set_rate = alpha_pll_trion_set_rate,
-	.debug_init = clk_common_debug_init,
-	.init = clk_trion_pll_init,
-	.restore_context = clk_pll_restore_context,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_trion_ops);
 
-static void lucid_pll_list_registers(struct seq_file *f,
-		struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	int size, i, val;
-
-	static struct clk_register_data data[] = {
-		{"PLL_MODE", PLL_OFF_MODE},
-		{"PLL_L_VAL", PLL_OFF_L_VAL},
-		{"PLL_CAL_L_VAL", PLL_OFF_CAL_L_VAL},
-		{"PLL_USER_CTL", PLL_OFF_USER_CTL},
-		{"PLL_USER_CTL_U", PLL_OFF_USER_CTL_U},
-		{"PLL_USER_CTL_U1", PLL_OFF_USER_CTL_U1},
-		{"PLL_CONFIG_CTL", PLL_OFF_CONFIG_CTL},
-		{"PLL_CONFIG_CTL_U", PLL_OFF_CONFIG_CTL_U},
-		{"PLL_CONFIG_CTL_U1", PLL_OFF_CONFIG_CTL_U1},
-		{"PLL_TEST_CTL", PLL_OFF_TEST_CTL},
-		{"PLL_TEST_CTL_U", PLL_OFF_TEST_CTL_U},
-		{"PLL_TEST_CTL_U1", PLL_OFF_TEST_CTL_U1},
-		{"PLL_STATUS", PLL_OFF_STATUS},
-		{"PLL_OPMODE", PLL_OFF_OPMODE},
-		{"PLL_ALPHA_VAL", PLL_OFF_ALPHA_VAL},
-		{"PLL_SSC_DELTA_ALPHA", PLL_OFF_SSC_DELTA_ALPHA},
-		{"PLL_SSC_NUM_STEPS", PLL_OFF_SSC_NUM_STEPS},
-		{"PLL_SSC_UPDATE_RATE", PLL_OFF_SSC_UPDATE_RATE},
-	};
-
-	static struct clk_register_data data1[] = {
-		{"APSS_PLL_VOTE", 0x0},
-	};
-
-	size = ARRAY_SIZE(data);
-
-	for (i = 0; i < size; i++) {
-		regmap_read(pll->clkr.regmap, pll->offset +
-					pll->regs[data[i].offset], &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data[i].name, val);
-	}
-
-	regmap_read(pll->clkr.regmap, pll->offset +
-					pll->regs[data[0].offset], &val);
-
-	if (val & PLL_FSM_ENA) {
-		regmap_read(pll->clkr.regmap, pll->clkr.enable_reg +
-					data1[0].offset, &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data1[0].name, val);
-	}
-}
-
-static struct clk_regmap_ops clk_lucid_pll_regmap_ops = {
-	.list_registers = &lucid_pll_list_registers,
-};
-
-static int clk_lucid_pll_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-
-	if (!rclk->ops)
-		rclk->ops = &clk_lucid_pll_regmap_ops;
-
-	return 0;
-}
-
 const struct clk_ops clk_alpha_pll_lucid_ops = {
 	.prepare = alpha_pll_lucid_prepare,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = clk_trion_pll_enable,
 	.disable = clk_trion_pll_disable,
 	.is_enabled = clk_trion_pll_is_enabled,
 	.recalc_rate = clk_trion_pll_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
+	.determine_rate = clk_alpha_pll_determine_rate,
 	.set_rate = alpha_pll_trion_set_rate,
-	.debug_init = clk_common_debug_init,
-	.init = clk_lucid_pll_init,
-	.restore_context = clk_pll_restore_context,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_lucid_ops);
 
 const struct clk_ops clk_alpha_pll_postdiv_lucid_ops = {
 	.recalc_rate = clk_alpha_pll_postdiv_fabia_recalc_rate,
-	.round_rate = clk_alpha_pll_postdiv_fabia_round_rate,
+	.determine_rate = clk_alpha_pll_postdiv_fabia_determine_rate,
 	.set_rate = clk_alpha_pll_postdiv_fabia_set_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_postdiv_lucid_ops);
@@ -2559,13 +1865,18 @@ EXPORT_SYMBOL_GPL(clk_alpha_pll_postdiv_lucid_ops);
 void clk_agera_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
 			const struct alpha_pll_config *config)
 {
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_L_VAL, config->l);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_ALPHA_VAL, config->alpha);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL, config->user_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL, config->config_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U, config->config_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL, config->test_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap,  PLL_OFF_TEST_CTL_U, config->test_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_L_VAL(pll), config->l);
+	clk_alpha_pll_write_config(regmap, PLL_ALPHA_VAL(pll), config->alpha);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL(pll),
+							config->user_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL(pll),
+						config->config_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U(pll),
+						config->config_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL(pll),
+						config->test_ctl_val);
+	clk_alpha_pll_write_config(regmap,  PLL_TEST_CTL_U(pll),
+						config->test_ctl_hi_val);
 }
 EXPORT_SYMBOL_GPL(clk_agera_pll_configure);
 
@@ -2593,75 +1904,67 @@ static int clk_alpha_pll_agera_set_rate(struct clk_hw *hw, unsigned long rate,
 	return 0;
 }
 
-static void clk_agera_pll_list_registers(struct seq_file *f, struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	int size, i, val;
-
-	static struct clk_register_data data[] = {
-		{"PLL_MODE", PLL_OFF_MODE},
-		{"PLL_L_VAL", PLL_OFF_L_VAL},
-		{"PLL_ALPHA_VAL", PLL_OFF_ALPHA_VAL},
-		{"PLL_USER_CTL", PLL_OFF_USER_CTL},
-		{"PLL_CONFIG_CTL", PLL_OFF_CONFIG_CTL},
-		{"PLL_CONFIG_CTL_U", PLL_OFF_CONFIG_CTL_U},
-		{"PLL_TEST_CTL", PLL_OFF_TEST_CTL},
-		{"PLL_TEST_CTL_U", PLL_OFF_TEST_CTL_U},
-		{"PLL_STATUS", PLL_OFF_STATUS},
-	};
-
-	static struct clk_register_data data1[] = {
-		{"APSS_PLL_VOTE", 0x0},
-	};
-
-
-	size = ARRAY_SIZE(data);
-
-	for (i = 0; i < size; i++) {
-		regmap_read(pll->clkr.regmap, pll->offset +
-					pll->regs[data[i].offset], &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data[i].name, val);
-	}
-
-	regmap_read(pll->clkr.regmap, pll->offset + pll->regs[data[0].offset],
-								&val);
-	if (val & PLL_FSM_ENA) {
-		regmap_read(pll->clkr.regmap, pll->clkr.enable_reg +
-				data1[0].offset, &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data1[0].name, val);
-	}
-}
-
-static struct clk_regmap_ops clk_agera_pll_regmap_ops = {
-	.list_registers = clk_agera_pll_list_registers,
-};
-
-static int clk_agera_pll_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-
-	if (!rclk->ops)
-		rclk->ops = &clk_agera_pll_regmap_ops;
-
-	return 0;
-}
-
 const struct clk_ops clk_alpha_pll_agera_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = clk_alpha_pll_enable,
 	.disable = clk_alpha_pll_disable,
 	.is_enabled = clk_alpha_pll_is_enabled,
 	.recalc_rate = alpha_pll_fabia_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
+	.determine_rate = clk_alpha_pll_determine_rate,
 	.set_rate = clk_alpha_pll_agera_set_rate,
-	.debug_init = clk_common_debug_init,
-	.init = clk_agera_pll_init,
-	.restore_context = clk_pll_restore_context,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_agera_ops);
+
+/**
+ * clk_lucid_5lpe_pll_configure - configure the lucid 5lpe pll
+ *
+ * @pll: clk alpha pll
+ * @regmap: register map
+ * @config: configuration to apply for pll
+ */
+void clk_lucid_5lpe_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
+				  const struct alpha_pll_config *config)
+{
+	/*
+	 * If the bootloader left the PLL enabled it's likely that there are
+	 * RCGs that will lock up if we disable the PLL below.
+	 */
+	if (trion_pll_is_enabled(pll, regmap)) {
+		pr_debug("Lucid 5LPE PLL is already enabled, skipping configuration\n");
+		return;
+	}
+
+	clk_alpha_pll_write_config(regmap, PLL_L_VAL(pll), config->l);
+	regmap_write(regmap, PLL_CAL_L_VAL(pll), TRION_PLL_CAL_VAL);
+	clk_alpha_pll_write_config(regmap, PLL_ALPHA_VAL(pll), config->alpha);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL(pll),
+				     config->config_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U(pll),
+				     config->config_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U1(pll),
+				     config->config_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL(pll),
+					config->user_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL_U(pll),
+					config->user_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL_U1(pll),
+					config->user_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL(pll),
+					config->test_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U(pll),
+					config->test_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U1(pll),
+					config->test_ctl_hi1_val);
+
+	/* Disable PLL output */
+	regmap_update_bits(regmap, PLL_MODE(pll),  PLL_OUTCTRL, 0);
+
+	/* Set operation mode to OFF */
+	regmap_write(regmap, PLL_OPMODE(pll), PLL_STANDBY);
+
+	/* Place the PLL in STANDBY mode */
+	regmap_update_bits(regmap, PLL_MODE(pll), PLL_RESET_N, PLL_RESET_N);
+}
+EXPORT_SYMBOL_GPL(clk_lucid_5lpe_pll_configure);
 
 static int alpha_pll_lucid_5lpe_enable(struct clk_hw *hw)
 {
@@ -2674,7 +1977,7 @@ static int alpha_pll_lucid_5lpe_enable(struct clk_hw *hw)
 		return ret;
 
 	/* If in FSM mode, just vote for it */
-	if (val & PLL_5LPE_ENABLE_VOTE_RUN) {
+	if (val & LUCID_5LPE_ENABLE_VOTE_RUN) {
 		ret = clk_enable_regmap(hw);
 		if (ret)
 			return ret;
@@ -2682,9 +1985,8 @@ static int alpha_pll_lucid_5lpe_enable(struct clk_hw *hw)
 	}
 
 	/* Check if PLL is already enabled, return if enabled */
-	ret = trion_pll_is_enabled(pll, pll->clkr.regmap);
-	if (ret < 0)
-		return ret;
+	if (trion_pll_is_enabled(pll, pll->clkr.regmap))
+		return 0;
 
 	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll), PLL_RESET_N, PLL_RESET_N);
 	if (ret)
@@ -2716,7 +2018,7 @@ static void alpha_pll_lucid_5lpe_disable(struct clk_hw *hw)
 		return;
 
 	/* If in FSM mode, just unvote it */
-	if (val & PLL_5LPE_ENABLE_VOTE_RUN) {
+	if (val & LUCID_5LPE_ENABLE_VOTE_RUN) {
 		clk_disable_regmap(hw);
 		return;
 	}
@@ -2733,9 +2035,6 @@ static void alpha_pll_lucid_5lpe_disable(struct clk_hw *hw)
 
 	/* Place the PLL mode in STANDBY */
 	regmap_write(pll->clkr.regmap, PLL_OPMODE(pll), PLL_STANDBY);
-
-	if (pll->flags & DISABLE_TO_OFF)
-		regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll), PLL_RESET_N, 0);
 }
 
 /*
@@ -2748,10 +2047,6 @@ static int alpha_pll_lucid_5lpe_prepare(struct clk_hw *hw)
 	struct clk_hw *p;
 	u32 val = 0;
 	int ret;
-
-	ret = clk_prepare_regmap(hw);
-	if (ret)
-		return ret;
 
 	/* Return early if calibration is not needed. */
 	regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
@@ -2771,67 +2066,10 @@ static int alpha_pll_lucid_5lpe_prepare(struct clk_hw *hw)
 	return 0;
 }
 
-static int __alpha_pll_lucid_5lpe_set_rate(struct clk_hw *hw, unsigned long rate,
-				      unsigned long prate, u32 latch_bit, u32 latch_ack)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	unsigned long rrate;
-	u32 val, l, alpha_width = pll_alpha_width(pll);
-	u64 a;
-	int ret;
-
-	rrate = alpha_pll_round_rate(rate, prate, &l, &a, alpha_width);
-
-	ret = alpha_pll_check_rate_margin(hw, rrate, rate);
-	if (ret < 0)
-		return ret;
-
-	regmap_update_bits(pll->clkr.regmap, PLL_L_VAL(pll), LUCID_EVO_PLL_L_VAL_MASK, l);
-	regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL(pll), a);
-
-	/*
-	 * Latch the new L and ALPHA values. This is only necessary when the
-	 * PLL is in RUN or STANDBY. If the PLL is in RESET, then the latch
-	 * interface is disabled and the ACK won't assert. The PLL will
-	 * automatically latch the values when transitioning out of RESET.
-	 */
-	regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
-	if (val & PLL_RESET_N) {
-		/* Latch the PLL input */
-		ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll), latch_bit, latch_bit);
-		if (ret)
-			return ret;
-
-		/* Wait for 2 reference cycles before checking the ACK bit. */
-		udelay(1);
-		regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
-		if (!(val & latch_ack)) {
-			WARN_CLK(&pll->clkr.hw, 1,
-				 "Lucid PLL latch failed. Output may be unstable!\n");
-			return -EINVAL;
-		}
-
-		/* Return the latch input to 0 */
-		ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll), latch_bit, 0);
-		if (ret)
-			return ret;
-	}
-
-	if (clk_hw_is_enabled(hw)) {
-		ret = wait_for_pll_enable_lock(pll);
-		if (ret)
-			return ret;
-	}
-
-	/* Wait for PLL output to stabilize */
-	udelay(100);
-	return 0;
-}
-
 static int alpha_pll_lucid_5lpe_set_rate(struct clk_hw *hw, unsigned long rate,
 					 unsigned long prate)
 {
-	return __alpha_pll_lucid_5lpe_set_rate(hw, rate, prate,
+	return __alpha_pll_trion_set_rate(hw, rate, prate,
 					  LUCID_5LPE_PLL_LATCH_INPUT,
 					  LUCID_5LPE_ALPHA_PLL_ACK_LATCH);
 }
@@ -2878,45 +2116,32 @@ static int __clk_lucid_pll_postdiv_set_rate(struct clk_hw *hw, unsigned long rat
 static int clk_lucid_5lpe_pll_postdiv_set_rate(struct clk_hw *hw, unsigned long rate,
 					       unsigned long parent_rate)
 {
-	return __clk_lucid_pll_postdiv_set_rate(hw, rate, parent_rate, PLL_5LPE_ENABLE_VOTE_RUN);
+	return __clk_lucid_pll_postdiv_set_rate(hw, rate, parent_rate, LUCID_5LPE_ENABLE_VOTE_RUN);
 }
 
 const struct clk_ops clk_alpha_pll_lucid_5lpe_ops = {
 	.prepare = alpha_pll_lucid_5lpe_prepare,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = alpha_pll_lucid_5lpe_enable,
 	.disable = alpha_pll_lucid_5lpe_disable,
 	.is_enabled = clk_trion_pll_is_enabled,
 	.recalc_rate = clk_trion_pll_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
+	.determine_rate = clk_alpha_pll_determine_rate,
 	.set_rate = alpha_pll_lucid_5lpe_set_rate,
-	.debug_init = clk_common_debug_init,
-	.init = clk_lucid_pll_init,
-	.restore_context = clk_pll_restore_context,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_lucid_5lpe_ops);
 
 const struct clk_ops clk_alpha_pll_fixed_lucid_5lpe_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = alpha_pll_lucid_5lpe_enable,
 	.disable = alpha_pll_lucid_5lpe_disable,
 	.is_enabled = clk_trion_pll_is_enabled,
 	.recalc_rate = clk_trion_pll_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
-	.debug_init = clk_common_debug_init,
-	.init = clk_lucid_pll_init,
-	.restore_context = clk_pll_restore_context,
+	.determine_rate = clk_alpha_pll_determine_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_fixed_lucid_5lpe_ops);
 
 const struct clk_ops clk_alpha_pll_postdiv_lucid_5lpe_ops = {
 	.recalc_rate = clk_alpha_pll_postdiv_fabia_recalc_rate,
-	.round_rate = clk_alpha_pll_postdiv_fabia_round_rate,
+	.determine_rate = clk_alpha_pll_postdiv_fabia_determine_rate,
 	.set_rate = clk_lucid_5lpe_pll_postdiv_set_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_postdiv_lucid_5lpe_ops);
@@ -2924,17 +2149,17 @@ EXPORT_SYMBOL_GPL(clk_alpha_pll_postdiv_lucid_5lpe_ops);
 void clk_zonda_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
 			     const struct alpha_pll_config *config)
 {
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_L_VAL, config->l);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_ALPHA_VAL, config->alpha);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL, config->config_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U, config->config_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U1, config->config_ctl_hi1_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL, config->user_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL_U, config->user_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL_U1, config->user_ctl_hi1_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL, config->test_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U, config->test_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U1, config->test_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_L_VAL(pll), config->l);
+	clk_alpha_pll_write_config(regmap, PLL_ALPHA_VAL(pll), config->alpha);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL(pll), config->config_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U(pll), config->config_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U1(pll), config->config_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL(pll), config->user_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL_U(pll), config->user_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL_U1(pll), config->user_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL(pll), config->test_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U(pll), config->test_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U1(pll), config->test_ctl_hi1_val);
 
 	regmap_update_bits(regmap, PLL_MODE(pll), PLL_BYPASSNL, 0);
 
@@ -3032,10 +2257,8 @@ static void zonda_pll_adjust_l_val(unsigned long rate, unsigned long prate, u32 
 
 	quotient = rate;
 	remainder = do_div(quotient, prate);
-	*l = quotient;
 
-	if ((remainder * 2) / prate)
-		*l = *l + 1;
+	*l = rate + (u32)(remainder * 2 >= prate);
 }
 
 static int clk_zonda_pll_set_rate(struct clk_hw *hw, unsigned long rate,
@@ -3082,250 +2305,20 @@ static int clk_zonda_pll_set_rate(struct clk_hw *hw, unsigned long rate,
 	return 0;
 }
 
-static unsigned long alpha_pll_adjust_calc_rate(u64 prate, u32 l, u32 frac,
-		u32 alpha_width)
-{
-	uint64_t tmp;
-
-	frac = 100 - DIV_ROUND_UP_ULL((frac * 100), BIT(alpha_width));
-
-	tmp = frac * prate;
-	do_div(tmp, 100);
-
-	return (l * prate) - tmp;
-}
-
-static unsigned long
-clk_zonda_pll_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	u32 l, frac, alpha_width = pll_alpha_width(pll);
-
-	regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l);
-	regmap_read(pll->clkr.regmap, PLL_ALPHA_VAL(pll), &frac);
-
-	if (frac & BIT(15))
-		return alpha_pll_adjust_calc_rate(parent_rate, l, frac,
-								alpha_width);
-	else
-		return alpha_pll_calc_rate(parent_rate, l, frac, alpha_width);
-}
-
-static void clk_alpha_pll_zonda_list_registers(struct seq_file *f,
-							struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	int size, i, val;
-
-	static struct clk_register_data data[] = {
-		{"PLL_MODE", PLL_OFF_MODE},
-		{"PLL_L_VAL", PLL_OFF_L_VAL},
-		{"PLL_ALPHA_VAL", PLL_OFF_ALPHA_VAL},
-		{"PLL_USER_CTL", PLL_OFF_USER_CTL},
-		{"PLL_CONFIG_CTL", PLL_OFF_CONFIG_CTL},
-		{"PLL_CONFIG_CTL_U", PLL_OFF_CONFIG_CTL_U},
-		{"PLL_CONFIG_CTL_U1", PLL_OFF_CONFIG_CTL_U1},
-		{"PLL_TEST_CTL", PLL_OFF_TEST_CTL},
-		{"PLL_TEST_CTL_U", PLL_OFF_TEST_CTL_U},
-		{"PLL_TEST_CTL_U1", PLL_OFF_TEST_CTL_U1},
-		{"PLL_OPMODE", PLL_OFF_OPMODE},
-		{"PLL_STATUS", PLL_OFF_STATUS},
-		{"PLL_SSC_DELTA_ALPHA", PLL_OFF_SSC_DELTA_ALPHA},
-		{"PLL_SSC_UPDATE_RATE", PLL_OFF_SSC_UPDATE_RATE},
-	};
-
-	static struct clk_register_data data1[] = {
-		{"APSS_PLL_VOTE", 0x0},
-	};
-
-	size = ARRAY_SIZE(data);
-
-	for (i = 0; i < size; i++) {
-		regmap_read(pll->clkr.regmap, pll->offset +
-					pll->regs[data[i].offset], &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data[i].name, val);
-	}
-
-	regmap_read(pll->clkr.regmap, pll->offset + pll->regs[data[0].offset],
-								&val);
-
-	if (val & PLL_FSM_ENA) {
-		regmap_read(pll->clkr.regmap, pll->clkr.enable_reg +
-				data1[0].offset, &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data1[0].name, val);
-	}
-}
-
-static struct clk_regmap_ops clk_alpha_pll_zonda_regmap_ops = {
-	.list_registers = clk_alpha_pll_zonda_list_registers,
-};
-
-static int clk_alpha_pll_zonda_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-
-	if (!rclk->ops)
-		rclk->ops = &clk_alpha_pll_zonda_regmap_ops;
-
-	return 0;
-}
-
 const struct clk_ops clk_alpha_pll_zonda_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = clk_zonda_pll_enable,
 	.disable = clk_zonda_pll_disable,
 	.is_enabled = clk_trion_pll_is_enabled,
-	.recalc_rate = clk_zonda_pll_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
+	.recalc_rate = clk_trion_pll_recalc_rate,
+	.determine_rate = clk_alpha_pll_determine_rate,
 	.set_rate = clk_zonda_pll_set_rate,
-	.debug_init = clk_common_debug_init,
-	.init = clk_alpha_pll_zonda_init,
-	.restore_context = clk_pll_restore_context,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_zonda_ops);
-
-static int clk_zonda_5lpe_pll_enable(struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	u32 val, test_ctl_val;
-	int ret;
-
-	ret = regmap_read(pll->clkr.regmap, PLL_USER_CTL(pll), &val);
-	if (ret)
-		return ret;
-
-	/* If in FSM mode, just vote for it */
-	if (val & ZONDA_5LPE_ENABLE_VOTE_RUN) {
-		ret = clk_enable_regmap(hw);
-		if (ret)
-			return ret;
-		return wait_for_pll_enable_active(pll);
-	}
-
-	/* Check if PLL is already enabled */
-	ret = trion_pll_is_enabled(pll, pll->clkr.regmap);
-	if (ret < 0)
-		return ret;
-	else if (ret) {
-		pr_warn("%s PLL is already enabled\n",
-				clk_hw_get_name(&pll->clkr.hw));
-		return 0;
-	}
-
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-						 PLL_RESET_N | PLL_BYPASSNL,
-						 PLL_RESET_N | PLL_BYPASSNL);
-	if (ret)
-		return ret;
-
-	/* Set operation mode to RUN */
-	regmap_write(pll->clkr.regmap, PLL_OPMODE(pll), PLL_RUN);
-
-	ret = regmap_read(pll->clkr.regmap, PLL_TEST_CTL(pll), &test_ctl_val);
-	if (ret)
-		return ret;
-
-	/* If cfa mode then poll for freq lock */
-	if (test_ctl_val & ZONDA_STAY_IN_CFA)
-		ret = wait_for_zonda_pll_freq_lock(pll);
-	else
-		ret = wait_for_pll_enable_lock(pll);
-	if (ret)
-		return ret;
-
-	/* Enable the PLL outputs */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
-				ZONDA_PLL_OUT_MASK, ZONDA_PLL_OUT_MASK);
-	if (ret)
-		return ret;
-
-	/* Enable the global PLL outputs */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-				 PLL_OUTCTRL, PLL_OUTCTRL);
-	if (ret)
-		return ret;
-
-	/* Ensure that the write above goes through before returning. */
-	mb();
-
-	return ret;
-}
-
-static void clk_zonda_5lpe_pll_disable(struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	u32 val, mask;
-	int ret;
-
-	ret = regmap_read(pll->clkr.regmap, PLL_USER_CTL(pll), &val);
-	if (ret)
-		return;
-
-	/* If in FSM mode, just unvote it */
-	if (val & ZONDA_5LPE_ENABLE_VOTE_RUN) {
-		clk_disable_regmap(hw);
-		return;
-	}
-
-	/* Disable the global PLL output */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-							PLL_OUTCTRL, 0);
-	if (ret)
-		return;
-
-	/* Disable the PLL outputs */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
-			PLL_OUT_MASK, 0);
-	if (ret)
-		return;
-
-	/* Place the PLL mode in STANDBY */
-	regmap_write(pll->clkr.regmap, PLL_OPMODE(pll),
-			PLL_STANDBY);
-
-	mask = PLL_RESET_N | PLL_BYPASSNL;
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll), mask, 0);
-	if (ret)
-		return;
-}
-
-const struct clk_ops clk_alpha_pll_zonda_5lpe_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
-	.enable = clk_zonda_5lpe_pll_enable,
-	.disable = clk_zonda_5lpe_pll_disable,
-	.is_enabled = clk_trion_pll_is_enabled,
-	.recalc_rate = clk_trion_pll_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
-	.set_rate = clk_zonda_pll_set_rate,
-	.debug_init = clk_common_debug_init,
-	.init = clk_alpha_pll_zonda_init,
-};
-EXPORT_SYMBOL_GPL(clk_alpha_pll_zonda_5lpe_ops);
 
 void clk_lucid_evo_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
 				 const struct alpha_pll_config *config)
 {
 	u32 lval = config->l;
-	u32 regval;
-
-	regmap_update_bits(regmap, PLL_USER_CTL(pll), PLL_OUT_MASK, PLL_OUT_MASK);
-
-	if (trion_pll_is_enabled(pll, regmap))
-		return;
-
-	if (pll->flags & DISABLE_TO_OFF)
-		regmap_update_bits(regmap, PLL_MODE(pll), PLL_RESET_N, 0);
-
-	regmap_read(regmap, PLL_L_VAL(pll), &regval);
-	regval &= LUCID_EVO_PLL_L_VAL_MASK;
-	if (regval)
-		return;
 
 	/*
 	 * If the bootloader left the PLL enabled it's likely that there are
@@ -3336,31 +2329,57 @@ void clk_lucid_evo_pll_configure(struct clk_alpha_pll *pll, struct regmap *regma
 		return;
 	}
 
-	if (config->cal_l)
-		lval |= config->cal_l << LUCID_EVO_PLL_CAL_L_VAL_SHIFT;
-	else
-		lval |= TRION_PLL_CAL_VAL << LUCID_EVO_PLL_CAL_L_VAL_SHIFT;
-
-	lval |= TRION_PLL_CAL_VAL << LUCID_OLE_PLL_PROCESS_CAL_L_VAL_SHIFT;
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_L_VAL, lval);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_ALPHA_VAL, config->alpha);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL, config->config_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U, config->config_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U1, config->config_ctl_hi1_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL,
-				   config->user_ctl_val | PLL_OUT_MASK);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL_U, config->user_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL, config->test_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U, config->test_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U1, config->test_ctl_hi1_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U2, config->test_ctl_hi2_val);
+	lval |= TRION_PLL_CAL_VAL << LUCID_EVO_PLL_CAL_L_VAL_SHIFT;
+	clk_alpha_pll_write_config(regmap, PLL_L_VAL(pll), lval);
+	clk_alpha_pll_write_config(regmap, PLL_ALPHA_VAL(pll), config->alpha);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL(pll), config->config_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U(pll), config->config_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U1(pll), config->config_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL(pll), config->user_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL_U(pll), config->user_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL(pll), config->test_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U(pll), config->test_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U1(pll), config->test_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U2(pll), config->test_ctl_hi2_val);
 
 	/* Disable PLL output */
 	regmap_update_bits(regmap, PLL_MODE(pll), PLL_OUTCTRL, 0);
+
+	/* Set operation mode to STANDBY and de-assert the reset */
+	regmap_write(regmap, PLL_OPMODE(pll), PLL_STANDBY);
+	regmap_update_bits(regmap, PLL_MODE(pll), PLL_RESET_N, PLL_RESET_N);
 }
 EXPORT_SYMBOL_GPL(clk_lucid_evo_pll_configure);
 
-static int _alpha_pll_lucid_evo_enable(struct clk_hw *hw)
+void clk_lucid_ole_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
+				 const struct alpha_pll_config *config)
+{
+	u32 lval = config->l;
+
+	lval |= TRION_PLL_CAL_VAL << LUCID_EVO_PLL_CAL_L_VAL_SHIFT;
+	lval |= TRION_PLL_CAL_VAL << LUCID_OLE_PLL_RINGOSC_CAL_L_VAL_SHIFT;
+	clk_alpha_pll_write_config(regmap, PLL_L_VAL(pll), lval);
+	clk_alpha_pll_write_config(regmap, PLL_ALPHA_VAL(pll), config->alpha);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL(pll), config->config_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U(pll), config->config_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U1(pll), config->config_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL(pll), config->user_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL_U(pll), config->user_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL(pll), config->test_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U(pll), config->test_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U1(pll), config->test_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U2(pll), config->test_ctl_hi2_val);
+
+	/* Disable PLL output */
+	regmap_update_bits(regmap, PLL_MODE(pll), PLL_OUTCTRL, 0);
+
+	/* Set operation mode to STANDBY and de-assert the reset */
+	regmap_write(regmap, PLL_OPMODE(pll), PLL_STANDBY);
+	regmap_update_bits(regmap, PLL_MODE(pll), PLL_RESET_N, PLL_RESET_N);
+}
+EXPORT_SYMBOL_GPL(clk_lucid_ole_pll_configure);
+
+static int alpha_pll_lucid_evo_enable(struct clk_hw *hw)
 {
 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
 	struct regmap *regmap = pll->clkr.regmap;
@@ -3372,7 +2391,7 @@ static int _alpha_pll_lucid_evo_enable(struct clk_hw *hw)
 		return ret;
 
 	/* If in FSM mode, just vote for it */
-	if (val & PLL_EVO_ENABLE_VOTE_RUN) {
+	if (val & LUCID_EVO_ENABLE_VOTE_RUN) {
 		ret = clk_enable_regmap(hw);
 		if (ret)
 			return ret;
@@ -3380,13 +2399,8 @@ static int _alpha_pll_lucid_evo_enable(struct clk_hw *hw)
 	}
 
 	/* Check if PLL is already enabled */
-	ret = trion_pll_is_enabled(pll, regmap);
-	if (ret < 0) {
-		return ret;
-	} else if (ret) {
-		pr_warn("%s PLL is already enabled\n", clk_hw_get_name(&pll->clkr.hw));
+	if (trion_pll_is_enabled(pll, regmap))
 		return 0;
-	}
 
 	ret = regmap_update_bits(regmap, PLL_MODE(pll), PLL_RESET_N, PLL_RESET_N);
 	if (ret)
@@ -3399,6 +2413,11 @@ static int _alpha_pll_lucid_evo_enable(struct clk_hw *hw)
 	if (ret)
 		return ret;
 
+	/* Enable the PLL outputs */
+	ret = regmap_update_bits(regmap, PLL_USER_CTL(pll), PLL_OUT_MASK, PLL_OUT_MASK);
+	if (ret)
+		return ret;
+
 	/* Enable the global PLL outputs */
 	ret = regmap_update_bits(regmap, PLL_MODE(pll), PLL_OUTCTRL, PLL_OUTCTRL);
 	if (ret)
@@ -3407,16 +2426,6 @@ static int _alpha_pll_lucid_evo_enable(struct clk_hw *hw)
 	/* Ensure that the write above goes through before returning. */
 	mb();
 	return ret;
-}
-
-static int alpha_pll_lucid_evo_enable(struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-
-	if (!(pll->flags & ENABLE_IN_PREPARE))
-		return _alpha_pll_lucid_evo_enable(hw);
-
-	return 0;
 }
 
 static void _alpha_pll_lucid_evo_disable(struct clk_hw *hw, bool reset)
@@ -3431,7 +2440,7 @@ static void _alpha_pll_lucid_evo_disable(struct clk_hw *hw, bool reset)
 		return;
 
 	/* If in FSM mode, just unvote it */
-	if (val & PLL_EVO_ENABLE_VOTE_RUN) {
+	if (val & LUCID_EVO_ENABLE_VOTE_RUN) {
 		clk_disable_regmap(hw);
 		return;
 	}
@@ -3441,101 +2450,51 @@ static void _alpha_pll_lucid_evo_disable(struct clk_hw *hw, bool reset)
 	if (ret)
 		return;
 
+	/* Disable the PLL outputs */
+	ret = regmap_update_bits(regmap, PLL_USER_CTL(pll), PLL_OUT_MASK, 0);
+	if (ret)
+		return;
+
 	/* Place the PLL mode in STANDBY */
 	regmap_write(regmap, PLL_OPMODE(pll), PLL_STANDBY);
 
-	if (reset || pll->flags & DISABLE_TO_OFF)
+	if (reset)
 		regmap_update_bits(regmap, PLL_MODE(pll), PLL_RESET_N, 0);
 }
 
-/*
- * The Lucid PLL requires a power-on self-calibration which happens when the
- * PLL comes out of reset. The calibration is performed at an output frequency
- * of ~1300 MHz which means that SW will have to vote on a voltage that's
- * equal to or greater than SVS_L1 on the corresponding rail. Since this is not
- * feasible to do in the atomic enable path, temporarily bring up the PLL here,
- * let it calibrate, and place it in standby before returning.
- */
 static int _alpha_pll_lucid_evo_prepare(struct clk_hw *hw, bool reset)
 {
 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-	struct regmap *regmap = pll->clkr.regmap;
 	struct clk_hw *p;
-	unsigned long rate;
-	u32 val;
-	int vdd_level;
+	u32 val = 0;
 	int ret;
 
-	ret = clk_prepare_regmap(hw);
-	if (ret)
-		return ret;
-
 	/* Return early if calibration is not needed. */
-	regmap_read(regmap, PLL_MODE(pll), &val);
-	if (!(val & LUCID_EVO_PCAL_NOT_DONE) && !(pll->flags & ENABLE_IN_PREPARE))
+	regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
+	if (!(val & LUCID_EVO_PCAL_NOT_DONE))
 		return 0;
 
 	p = clk_hw_get_parent(hw);
-	if (!p) {
-		ret = -EINVAL;
-		goto err;
-	}
+	if (!p)
+		return -EINVAL;
 
-	/* Find required FMax voltage for pll calibration */
-	regmap_read(regmap, PLL_L_VAL(pll), &val);
-	val = (val & LUCID_OLE_PROCESS_CAL_L_VAL_MASK) >> LUCID_EVO_PLL_CAL_L_VAL_SHIFT;
-
-	rate = val * clk_hw_get_rate(p);
-	rate = clk_hw_round_rate(hw, rate);
-
-	vdd_level = clk_find_vdd_level(hw, &rclk->vdd_data, rate);
-	if (vdd_level < 0) {
-		ret = vdd_level;
-		goto err;
-	}
-
-	ret = clk_vote_vdd_level(&rclk->vdd_data, vdd_level);
+	ret = alpha_pll_lucid_evo_enable(hw);
 	if (ret)
-		goto err;
+		return ret;
 
-	ret = _alpha_pll_lucid_evo_enable(hw);
-	clk_unvote_vdd_level(&rclk->vdd_data, vdd_level);
-	if (ret)
-		goto err;
-
-	/* Do not disable pll if ENABLE_IN_PREPARE*/
-	if (!(pll->flags & ENABLE_IN_PREPARE))
-		_alpha_pll_lucid_evo_disable(hw, reset);
+	_alpha_pll_lucid_evo_disable(hw, reset);
 
 	return 0;
-
-err:
-	clk_unprepare_regmap(hw);
-	return ret;
 }
 
 static void alpha_pll_lucid_evo_disable(struct clk_hw *hw)
 {
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-
-	if (!(pll->flags & ENABLE_IN_PREPARE))
-		_alpha_pll_lucid_evo_disable(hw, false);
+	_alpha_pll_lucid_evo_disable(hw, false);
 }
 
 static int alpha_pll_lucid_evo_prepare(struct clk_hw *hw)
 {
 	return _alpha_pll_lucid_evo_prepare(hw, false);
-}
-
-static void alpha_pll_lucid_evo_unprepare(struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-
-	if (pll->flags & ENABLE_IN_PREPARE)
-		_alpha_pll_lucid_evo_disable(hw, false);
-
-	clk_unprepare_regmap(hw);
 }
 
 static void alpha_pll_reset_lucid_evo_disable(struct clk_hw *hw)
@@ -3555,9 +2514,12 @@ static unsigned long alpha_pll_lucid_evo_recalc_rate(struct clk_hw *hw,
 	struct regmap *regmap = pll->clkr.regmap;
 	u32 l, frac;
 
-	regmap_read(regmap, PLL_L_VAL(pll), &l);
+	if (regmap_read(regmap, PLL_L_VAL(pll), &l))
+		return 0;
 	l &= LUCID_EVO_PLL_L_VAL_MASK;
-	regmap_read(regmap, PLL_ALPHA_VAL(pll), &frac);
+
+	if (regmap_read(regmap, PLL_ALPHA_VAL(pll), &frac))
+		return 0;
 
 	return alpha_pll_calc_rate(parent_rate, l, frac, pll_alpha_width(pll));
 }
@@ -3565,856 +2527,73 @@ static unsigned long alpha_pll_lucid_evo_recalc_rate(struct clk_hw *hw,
 static int clk_lucid_evo_pll_postdiv_set_rate(struct clk_hw *hw, unsigned long rate,
 					      unsigned long parent_rate)
 {
-	return __clk_lucid_pll_postdiv_set_rate(hw, rate, parent_rate, PLL_EVO_ENABLE_VOTE_RUN);
-}
-
-static void lucid_evo_pll_list_status(struct seq_file *f, struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	int i, val, test_ctl_val, test_ctl_reg, status_reg;
-	struct regmap *regmap = pll->clkr.regmap;
-
-	/* Reading the STATUS registers is only possible if the PLL is out of reset. */
-	regmap_read(regmap, PLL_MODE(pll), &val);
-	if (!(val & PLL_RESET_N))
-		return;
-
-	test_ctl_reg = pll->offset + pll->regs[PLL_OFF_TEST_CTL];
-	status_reg = pll->offset + pll->regs[PLL_OFF_STATUS];
-
-	regmap_read(regmap, test_ctl_reg, &test_ctl_val);
-	regmap_update_bits(regmap, test_ctl_reg, LUCID_EVO_STATUS_EN, LUCID_EVO_STATUS_EN);
-
-	for (i = 0; i < LUCID_EVO_STATUS_MAX; i++) {
-		regmap_update_bits(regmap, test_ctl_reg, LUCID_EVO_STATUS_SEL_MASK,
-				   i << LUCID_EVO_STATUS_SEL_SHIFT);
-		regmap_read(regmap, status_reg, &val);
-		clock_debug_output(f, "       PLL_STATUS_%02d: 0x%.8x\n", i, val);
-	}
-
-	/* Restore original TEST_CTL value so we don't keep the STATUS bus enabled. */
-	regmap_write(regmap, test_ctl_reg, test_ctl_val);
-}
-
-static void _lucid_evo_pll_list_registers(struct seq_file *f, struct clk_hw *hw, bool read_only)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	int size, i, val;
-
-	static struct clk_register_data data[] = {
-		{"PLL_MODE", PLL_OFF_MODE},
-		{"PLL_OPMODE", PLL_OFF_OPMODE},
-		{"PLL_STATE", PLL_OFF_STATE},
-		{"PLL_L_VAL", PLL_OFF_L_VAL},
-		{"PLL_ALPHA_VAL", PLL_OFF_ALPHA_VAL},
-		{"PLL_USER_CTL", PLL_OFF_USER_CTL},
-		{"PLL_USER_CTL_U", PLL_OFF_USER_CTL_U},
-		{"PLL_CONFIG_CTL", PLL_OFF_CONFIG_CTL},
-		{"PLL_CONFIG_CTL_U", PLL_OFF_CONFIG_CTL_U},
-		{"PLL_CONFIG_CTL_U1", PLL_OFF_CONFIG_CTL_U1},
-		{"PLL_TEST_CTL", PLL_OFF_TEST_CTL},
-		{"PLL_TEST_CTL_U", PLL_OFF_TEST_CTL_U},
-		{"PLL_TEST_CTL_U1", PLL_OFF_TEST_CTL_U1},
-	};
-
-	static struct clk_register_data data1[] = {
-		{"APSS_PLL_VOTE", 0x0},
-	};
-
-	size = ARRAY_SIZE(data);
-
-	for (i = 0; i < size; i++) {
-		if (i > 0 && pll->regs[data[i].offset] == 0)
-			continue;
-
-		regmap_read(pll->clkr.regmap, pll->offset +
-					pll->regs[data[i].offset], &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data[i].name, val);
-	}
-
-	regmap_read(pll->clkr.regmap, PLL_USER_CTL(pll), &val);
-
-	if (val & PLL_EVO_ENABLE_VOTE_RUN) {
-		regmap_read(pll->clkr.regmap, pll->clkr.enable_reg +
-					data1[0].offset, &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data1[0].name, val);
-	}
-
-	/*
-	 * Dumping the status banks requires poking the TEST_CTL register,
-	 * which we can't do for votable PLLs for which we only have write
-	 * access to the HLOS vote register and not to the main PLL registers.
-	 */
-	if (!read_only)
-		lucid_evo_pll_list_status(f, hw);
-}
-
-static void lucid_evo_pll_list_registers(struct seq_file *f, struct clk_hw *hw)
-{
-	_lucid_evo_pll_list_registers(f, hw, false);
-}
-
-static struct clk_regmap_ops clk_lucid_evo_pll_regmap_ops = {
-	.list_registers = &lucid_evo_pll_list_registers,
-};
-
-static int clk_lucid_evo_pll_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-
-	if (!rclk->ops)
-		rclk->ops = &clk_lucid_evo_pll_regmap_ops;
-
-	return 0;
-}
-
-static void fixed_lucid_evo_pll_list_registers(struct seq_file *f, struct clk_hw *hw)
-{
-	_lucid_evo_pll_list_registers(f, hw, true);
-}
-
-static struct clk_regmap_ops clk_fixed_lucid_evo_pll_regmap_ops = {
-	.list_registers = &fixed_lucid_evo_pll_list_registers,
-};
-
-static int clk_fixed_lucid_evo_pll_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-
-	if (!rclk->ops)
-		rclk->ops = &clk_fixed_lucid_evo_pll_regmap_ops;
-
-	return 0;
+	return __clk_lucid_pll_postdiv_set_rate(hw, rate, parent_rate, LUCID_EVO_ENABLE_VOTE_RUN);
 }
 
 const struct clk_ops clk_alpha_pll_fixed_lucid_evo_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = alpha_pll_lucid_evo_enable,
 	.disable = alpha_pll_lucid_evo_disable,
 	.is_enabled = clk_trion_pll_is_enabled,
 	.recalc_rate = alpha_pll_lucid_evo_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
-	.init = clk_fixed_lucid_evo_pll_init,
-	.debug_init = clk_common_debug_init,
-	.restore_context = clk_pll_restore_context,
+	.determine_rate = clk_alpha_pll_determine_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_fixed_lucid_evo_ops);
 
 const struct clk_ops clk_alpha_pll_postdiv_lucid_evo_ops = {
 	.recalc_rate = clk_alpha_pll_postdiv_fabia_recalc_rate,
-	.round_rate = clk_alpha_pll_postdiv_fabia_round_rate,
+	.determine_rate = clk_alpha_pll_postdiv_fabia_determine_rate,
 	.set_rate = clk_lucid_evo_pll_postdiv_set_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_postdiv_lucid_evo_ops);
 
 const struct clk_ops clk_alpha_pll_lucid_evo_ops = {
 	.prepare = alpha_pll_lucid_evo_prepare,
-	.unprepare = alpha_pll_lucid_evo_unprepare,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = alpha_pll_lucid_evo_enable,
 	.disable = alpha_pll_lucid_evo_disable,
 	.is_enabled = clk_trion_pll_is_enabled,
 	.recalc_rate = alpha_pll_lucid_evo_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
+	.determine_rate = clk_alpha_pll_determine_rate,
 	.set_rate = alpha_pll_lucid_5lpe_set_rate,
-	.init = clk_lucid_evo_pll_init,
-	.debug_init = clk_common_debug_init,
-	.restore_context = clk_pll_restore_context,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_lucid_evo_ops);
 
 const struct clk_ops clk_alpha_pll_reset_lucid_evo_ops = {
 	.prepare = alpha_pll_reset_lucid_evo_prepare,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
 	.enable = alpha_pll_lucid_evo_enable,
 	.disable = alpha_pll_reset_lucid_evo_disable,
 	.is_enabled = clk_trion_pll_is_enabled,
 	.recalc_rate = alpha_pll_lucid_evo_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
+	.determine_rate = clk_alpha_pll_determine_rate,
 	.set_rate = alpha_pll_lucid_5lpe_set_rate,
-	.init = clk_lucid_evo_pll_init,
-	.debug_init = clk_common_debug_init,
-	.restore_context = clk_pll_restore_context,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_reset_lucid_evo_ops);
 
-unsigned long lucid_evo_calc_pll(struct clk_hw *hw, u32 l, u64 a)
+static int alpha_pll_pongo_elu_prepare(struct clk_hw *hw)
 {
-	struct clk_hw *p;
-	unsigned long prate;
-
-	p = clk_hw_get_parent(hw);
-	if (!p)
-		return 0;
-
-	prate = clk_hw_get_rate(p);
-	return alpha_pll_calc_rate(prate, l, a, ALPHA_REG_16BIT_WIDTH);
-}
-
-static struct clk_regmap_ops clk_lucid_evo_pll_crm_regmap_ops = {
-	.list_registers = lucid_evo_pll_list_registers,
-	.calc_pll = lucid_evo_calc_pll,
-};
-
-unsigned long lucid_evo_calc_pll_out(struct clk_hw *hw, u32 l, u64 a)
-{
-	struct clk_hw *p;
-	unsigned long parent_rate;
-
-	p = clk_hw_get_parent(hw);
-	if (!p)
-		return 0;
-
-	parent_rate = lucid_evo_calc_pll(p, l, a);
-
-	return clk_alpha_pll_postdiv_fabia_recalc_rate(hw, parent_rate);
-}
-
-static struct clk_regmap_ops clk_lucid_evo_pll_crm_postdiv_regmap_ops = {
-	.calc_pll = lucid_evo_calc_pll_out,
-};
-
-static int clk_lucid_evo_pll_crm_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-
-	if (!rclk->ops)
-		rclk->ops = &clk_lucid_evo_pll_crm_regmap_ops;
-
-	return 0;
-}
-
-const struct clk_ops clk_alpha_pll_crm_lucid_evo_ops = {
-	.recalc_rate = alpha_pll_lucid_evo_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
-	.debug_init = clk_common_debug_init,
-	.init = clk_lucid_evo_pll_crm_init,
-	.restore_context = clk_pll_restore_context,
-};
-EXPORT_SYMBOL_GPL(clk_alpha_pll_crm_lucid_evo_ops);
-
-static int clk_lucid_evo_pll_crm_postdiv_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-
-	if (!rclk->ops)
-		rclk->ops = &clk_lucid_evo_pll_crm_postdiv_regmap_ops;
-
-	return 0;
-}
-
-const struct clk_ops clk_alpha_pll_crm_postdiv_lucid_evo_ops = {
-	.recalc_rate = clk_alpha_pll_postdiv_fabia_recalc_rate,
-	.round_rate = clk_alpha_pll_postdiv_fabia_round_rate,
-	.init = clk_lucid_evo_pll_crm_postdiv_init,
-};
-EXPORT_SYMBOL_GPL(clk_alpha_pll_crm_postdiv_lucid_evo_ops);
-
-static int __zonda_pll_is_enabled(struct clk_alpha_pll *pll,
-					struct regmap *regmap)
-{
-	u32 mode_regval, opmode_regval;
+	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
+	struct regmap *regmap = pll->clkr.regmap;
 	int ret;
 
-	ret = regmap_read(regmap, PLL_MODE(pll), &mode_regval);
-	ret |= regmap_read(regmap, PLL_OPMODE(pll), &opmode_regval);
+	/* Enable PLL intially to one-time calibrate against XO. */
+	regmap_write(regmap, PLL_OPMODE(pll), PLL_RUN);
+	regmap_update_bits(regmap, PLL_MODE(pll), PLL_RESET_N, PLL_RESET_N);
+	regmap_update_bits(regmap, PLL_MODE(pll), PONGO_XO_PRESENT, PONGO_XO_PRESENT);
+
+	/* Set regmap for wait_for_pll() */
+	pll->clkr.regmap = regmap;
+	ret = wait_for_pll_enable_lock(pll);
 	if (ret) {
-		pr_err("zonda pll is enabled reg read failed\n");
+		/* Reverse calibration - disable PLL output */
+		regmap_update_bits(regmap, PLL_MODE(pll), PLL_OUTCTRL, 0);
 		return ret;
 	}
 
-	return ((opmode_regval & PLL_RUN) &&
-		(mode_regval & PLL_OUTCTRL));
-}
-
-static int clk_zonda_pll_is_enabled(struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-
-	return __zonda_pll_is_enabled(pll, pll->clkr.regmap);
-}
-
-static int clk_zonda_evo_pll_enable(struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	u32 val, test_ctl_val;
-	int ret;
-
-	ret = regmap_read(pll->clkr.regmap, PLL_USER_CTL(pll), &val);
-	if (ret)
-		return ret;
-
-	if (val & PLL_EVO_ENABLE_VOTE_RUN) {
-		ret = clk_enable_regmap(hw);
-		if (ret)
-			return ret;
-		return wait_for_pll_enable_active(pll);
-	}
-
-	/* Get the PLL out of bypass mode */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-						PLL_BYPASSNL, PLL_BYPASSNL);
-	if (ret)
-		return ret;
-
-	/*
-	 * H/W requires a 1us delay between disabling the bypass and
-	 * de-asserting the reset.
-	 */
-	mb();
-	udelay(1);
-
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-						 PLL_RESET_N, PLL_RESET_N);
-	if (ret)
-		return ret;
-
-	/* Set operation mode to RUN */
-	regmap_write(pll->clkr.regmap, PLL_OPMODE(pll),
-						PLL_RUN);
-
-	ret = regmap_read(pll->clkr.regmap, PLL_TEST_CTL(pll), &test_ctl_val);
-	if (ret)
-		return ret;
-
-	/* If cfa mode then poll for freq lock */
-	if (test_ctl_val & ZONDA_STAY_IN_CFA)
-		ret = wait_for_zonda_pll_freq_lock(pll);
-	else
-		ret = wait_for_pll_enable_lock(pll);
-	if (ret)
-		return ret;
-
-	/* Enable the PLL outputs */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
-				ZONDA_PLL_OUT_MASK, ZONDA_PLL_OUT_MASK);
-	if (ret)
-		return ret;
-
-	/* Enable the global PLL outputs */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-				 PLL_OUTCTRL, PLL_OUTCTRL);
-	if (ret)
-		return ret;
-
-	/* Ensure that the write above goes through before returning. */
-	mb();
-
-	return 0;
-}
-
-static void clk_zonda_evo_pll_disable(struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	u32 val, mask;
-	int ret;
-
-	ret = regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
-	if (ret)
-		return;
-
-	if (val & PLL_EVO_ENABLE_VOTE_RUN) {
-		clk_disable_regmap(hw);
-		return;
-	}
-
-	/* Disable the global PLL output */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-							PLL_OUTCTRL, 0);
-	if (ret)
-		return;
-
-	/* Disable the PLL outputs */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
-					ZONDA_PLL_OUT_MASK, 0);
-
-	/* Put the PLL in bypass and reset */
-	mask = PLL_RESET_N | PLL_BYPASSNL;
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll), mask, 0);
-	if (ret)
-		return;
-
-	/* Place the PLL mode in OFF state */
-	regmap_write(pll->clkr.regmap, PLL_OPMODE(pll),
-			0x0);
-}
-
-static unsigned long
-clk_zonda_evo_pll_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	u32 l, frac;
-
-	regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l);
-	regmap_read(pll->clkr.regmap, PLL_ALPHA_VAL(pll), &frac);
-
-	return alpha_pll_calc_rate(parent_rate, l, frac, ALPHA_BITWIDTH);
-}
-
-static void clk_alpha_pll_zonda_evo_list_registers(struct seq_file *f,
-							struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	int size, i, val;
-
-	static struct clk_register_data data[] = {
-		{"PLL_MODE", PLL_OFF_MODE},
-		{"PLL_L_VAL", PLL_OFF_L_VAL},
-		{"PLL_ALPHA_VAL", PLL_OFF_ALPHA_VAL},
-		{"PLL_USER_CTL", PLL_OFF_USER_CTL},
-		{"PLL_USER_CTL_U", PLL_OFF_USER_CTL_U},
-		{"PLL_CONFIG_CTL", PLL_OFF_CONFIG_CTL},
-		{"PLL_CONFIG_CTL_U", PLL_OFF_CONFIG_CTL_U},
-		{"PLL_CONFIG_CTL_U1", PLL_OFF_CONFIG_CTL_U1},
-		{"PLL_TEST_CTL", PLL_OFF_TEST_CTL},
-		{"PLL_TEST_CTL_U", PLL_OFF_TEST_CTL_U},
-		{"PLL_TEST_CTL_U1", PLL_OFF_TEST_CTL_U1},
-		{"PLL_OPMODE", PLL_OFF_OPMODE},
-	};
-
-	static struct clk_register_data data1[] = {
-		{"APSS_PLL_VOTE", 0x0},
-	};
-
-	size = ARRAY_SIZE(data);
-
-	for (i = 0; i < size; i++) {
-		regmap_read(pll->clkr.regmap, pll->offset +
-					pll->regs[data[i].offset], &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data[i].name, val);
-	}
-
-	regmap_read(pll->clkr.regmap, pll->offset + pll->regs[data[0].offset],
-								&val);
-
-	if (val & PLL_FSM_ENA) {
-		regmap_read(pll->clkr.regmap, pll->clkr.enable_reg +
-				data1[0].offset, &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data1[0].name, val);
-	}
-}
-
-static struct clk_regmap_ops clk_alpha_pll_zonda_evo_regmap_ops = {
-	.list_registers = clk_alpha_pll_zonda_evo_list_registers,
-};
-
-static int clk_alpha_pll_zonda_evo_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-
-	if (!rclk->ops)
-		rclk->ops = &clk_alpha_pll_zonda_evo_regmap_ops;
-	return 0;
-}
-
-int clk_zonda_evo_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
-				const struct alpha_pll_config *config)
-{
-	int ret;
-
-	ret = __zonda_pll_is_enabled(pll, regmap);
-	if (ret)
-		return ret;
-
-	if (config->l)
-		ret |= regmap_write(regmap, PLL_L_VAL(pll), config->l);
-
-	if (config->alpha)
-		ret |= regmap_write(regmap, PLL_ALPHA_VAL(pll), config->alpha);
-
-	if (config->config_ctl_val)
-		ret |= regmap_write(regmap, PLL_CONFIG_CTL(pll),
-				config->config_ctl_val);
-
-	if (config->config_ctl_hi_val)
-		ret |= regmap_write(regmap, PLL_CONFIG_CTL_U(pll),
-				config->config_ctl_hi_val);
-
-	if (config->config_ctl_hi1_val)
-		ret |= regmap_write(regmap, PLL_CONFIG_CTL_U1(pll),
-				config->config_ctl_hi1_val);
-
-	if (config->user_ctl_val)
-		ret |= regmap_write(regmap, PLL_USER_CTL(pll),
-				config->user_ctl_val);
-
-	if (config->user_ctl_hi_val)
-		ret |= regmap_write(regmap, PLL_USER_CTL_U(pll),
-				config->user_ctl_hi_val);
-
-	if (config->user_ctl_hi1_val)
-		ret |= regmap_write(regmap, PLL_USER_CTL_U1(pll),
-				config->user_ctl_hi1_val);
-
-	if (config->test_ctl_val)
-		ret |= regmap_write(regmap, PLL_TEST_CTL(pll),
-				config->test_ctl_val);
-
-	if (config->test_ctl_hi_val)
-		ret |= regmap_write(regmap, PLL_TEST_CTL_U(pll),
-				config->test_ctl_hi_val);
-
-	if (config->test_ctl_hi1_val)
-		ret |= regmap_write(regmap, PLL_TEST_CTL_U1(pll),
-				config->test_ctl_hi1_val);
-
-	ret |= regmap_update_bits(regmap, PLL_MODE(pll),
-			 PLL_BYPASSNL, 0);
-
-	/* Disable PLL output */
-	ret |= regmap_update_bits(regmap, PLL_MODE(pll),
-			 PLL_OUTCTRL, 0);
-
-	/* Set operation mode to OFF */
-	ret |= regmap_write(regmap, PLL_OPMODE(pll), PLL_STANDBY);
-
-	/* PLL should be in OFF mode before continuing */
-	wmb();
-
-	/* Place the PLL in STANDBY mode */
-	ret |= regmap_update_bits(regmap, PLL_MODE(pll),
-				 PLL_RESET_N, PLL_RESET_N);
-
-	return ret ? -EIO : 0;
-}
-EXPORT_SYMBOL_GPL(clk_zonda_evo_pll_configure);
-
-const struct clk_ops clk_alpha_pll_fixed_zonda_evo_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
-	.enable = clk_zonda_evo_pll_enable,
-	.disable = clk_zonda_evo_pll_disable,
-	.is_enabled = clk_zonda_pll_is_enabled,
-	.recalc_rate = clk_zonda_evo_pll_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
-	.debug_init = clk_common_debug_init,
-	.init = clk_alpha_pll_zonda_evo_init,
-#ifdef CONFIG_COMMON_CLK_QCOM_DEBUG
-	.list_rate_vdd_level = clk_list_rate_vdd_level,
-#endif
-};
-EXPORT_SYMBOL_GPL(clk_alpha_pll_fixed_zonda_evo_ops);
-
-const struct clk_ops clk_alpha_pll_postdiv_zonda_evo_ops = {
-	.recalc_rate = clk_alpha_pll_postdiv_fabia_recalc_rate,
-	.round_rate = clk_alpha_pll_postdiv_fabia_round_rate,
-	.set_rate = clk_alpha_pll_postdiv_fabia_set_rate,
-};
-EXPORT_SYMBOL_GPL(clk_alpha_pll_postdiv_zonda_evo_ops);
-
-void clk_rivian_evo_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
-				  const struct alpha_pll_config *config)
-{
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL, config->config_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U, config->config_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U1, config->config_ctl_hi1_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U2, config->config_ctl_hi2_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL, config->test_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U, config->test_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_L_VAL, config->l);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL, config->user_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL_U, config->user_ctl_hi_val);
-
+	/* Disable PLL after one-time calibration. */
 	regmap_write(regmap, PLL_OPMODE(pll), PLL_STANDBY);
 
-	regmap_update_bits(regmap, PLL_MODE(pll),
-			   PLL_RESET_N | PLL_BYPASSNL | PLL_OUTCTRL,
-			   PLL_RESET_N | PLL_BYPASSNL);
-}
-EXPORT_SYMBOL_GPL(clk_rivian_evo_pll_configure);
-
-static unsigned long clk_rivian_evo_pll_recalc_rate(struct clk_hw *hw,
-						    unsigned long parent_rate)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	u32 l;
-
-	regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l);
-
-	return parent_rate * l;
-}
-
-static long clk_rivian_evo_pll_round_rate(struct clk_hw *hw, unsigned long rate,
-					  unsigned long *prate)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	unsigned long min_freq, max_freq;
-	u32 l;
-	u64 a;
-
-	rate = alpha_pll_round_rate(rate, *prate, &l, &a, 0);
-	if (!pll->vco_table || alpha_pll_find_vco(pll, rate))
-		return rate;
-
-	min_freq = pll->vco_table[0].min_freq;
-	max_freq = pll->vco_table[pll->num_vco - 1].max_freq;
-
-	return clamp(rate, min_freq, max_freq);
-}
-
-const struct clk_ops clk_alpha_pll_rivian_evo_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
-	.enable = alpha_pll_lucid_5lpe_enable,
-	.disable = alpha_pll_lucid_5lpe_disable,
-	.is_enabled = clk_trion_pll_is_enabled,
-	.recalc_rate = clk_rivian_evo_pll_recalc_rate,
-	.round_rate = clk_rivian_evo_pll_round_rate,
-	.restore_context = clk_pll_restore_context,
-};
-EXPORT_SYMBOL_GPL(clk_alpha_pll_rivian_evo_ops);
-
-static int clk_alpha_pll_slew_update(struct clk_alpha_pll *pll)
-{
-	int ret;
-	u32 val;
-
-	regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-					PLL_UPDATE, PLL_UPDATE);
-	regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
-
-	ret = wait_for_pll_update(pll);
-	if (ret)
-		return ret;
-	/*
-	 * HPG mandates a wait of at least 570ns before polling the LOCK
-	 * detect bit. Have a delay of 1us just to be safe.
-	 */
-	mb();
-	udelay(1);
-
-	return wait_for_pll_enable_lock(pll);
-}
-
-static int clk_alpha_pll_slew_set_rate(struct clk_hw *hw, unsigned long rate,
-			unsigned long parent_rate)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	unsigned long freq_hz;
-	const struct pll_vco *curr_vco, *vco;
-	u32 l, alpha_width = pll_alpha_width(pll);
-	u64 a;
-
-	freq_hz =  alpha_pll_round_rate(rate, parent_rate, &l, &a, alpha_width);
-	if (freq_hz != rate) {
-		pr_err("alpha_pll: Call clk_set_rate with rounded rates!\n");
-		return -EINVAL;
-	}
-
-	curr_vco = alpha_pll_find_vco(pll, clk_hw_get_rate(hw));
-	if (!curr_vco) {
-		pr_err("alpha pll: not in a valid vco range\n");
-		return -EINVAL;
-	}
-
-	vco = alpha_pll_find_vco(pll, freq_hz);
-	if (!vco) {
-		pr_err("alpha pll: not in a valid vco range\n");
-		return -EINVAL;
-	}
-
-	/*
-	 * Dynamic pll update will not support switching frequencies across
-	 * vco ranges. In those cases fall back to normal alpha set rate.
-	 */
-	if (curr_vco->val != vco->val)
-		return clk_alpha_pll_set_rate(hw, rate, parent_rate);
-
-	a = a << (ALPHA_REG_BITWIDTH - ALPHA_BITWIDTH);
-
-	regmap_write(pll->clkr.regmap, PLL_L_VAL(pll), l);
-	regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL(pll), a);
-	regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL_U(pll), a >> 32);
-
-	/* Ensure that the write above goes through before proceeding. */
-	mb();
-
-	if (clk_hw_is_enabled(hw)) {
-		if (pll->flags & SUPPORTS_DYNAMIC_UPDATE)
-			clk_alpha_pll_dynamic_update(pll);
-		else
-			clk_alpha_pll_slew_update(pll);
-	}
-
-	return 0;
-}
-
-/*
- * Slewing plls should be bought up at frequency which is in the middle of the
- * desired VCO range. So after bringing up the pll at calibration freq, set it
- * back to desired frequency(that was set by previous clk_set_rate).
- */
-static int clk_alpha_pll_calibrate(struct clk_hw *hw)
-{
-	unsigned long calibration_freq, freq_hz;
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	struct clk_hw *parent;
-	const struct pll_vco *vco;
-	u64 a;
-	u32 l, alpha_width = pll_alpha_width(pll);
-	int rc;
-
-	parent = clk_hw_get_parent(hw);
-	if (!parent) {
-		pr_err("alpha pll: no valid parent found\n");
-		return -EINVAL;
-	}
-
-	vco = alpha_pll_find_vco(pll, clk_hw_get_rate(hw));
-	if (!vco) {
-		pr_err("alpha pll: not in a valid vco range\n");
-		return -EINVAL;
-	}
-
-	/*
-	 * As during slewing plls vco_sel won't be allowed to change, vco table
-	 * should have only one entry table, i.e. index = 0, find the
-	 * calibration frequency.
-	 */
-	calibration_freq = (pll->vco_table[0].min_freq +
-					pll->vco_table[0].max_freq)/2;
-
-	freq_hz = alpha_pll_round_rate(calibration_freq,
-			clk_hw_get_rate(parent), &l, &a, alpha_width);
-	if (freq_hz != calibration_freq) {
-		pr_err("alpha_pll: call clk_set_rate with rounded rates!\n");
-		return -EINVAL;
-	}
-
-	/* Setup PLL for calibration frequency */
-	a <<= (ALPHA_REG_BITWIDTH - ALPHA_BITWIDTH);
-
-	regmap_write(pll->clkr.regmap, PLL_L_VAL(pll), l);
-	regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL(pll), a);
-	regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL_U(pll), a >> 32);
-
-	regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
-				PLL_VCO_MASK << PLL_VCO_SHIFT,
-				vco->val << PLL_VCO_SHIFT);
-
-	regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
-				PLL_ALPHA_EN, PLL_ALPHA_EN);
-
-	/* Bringup the pll at calibration frequency */
-	rc = clk_alpha_pll_enable(hw);
-	if (rc) {
-		pr_err("alpha pll calibration failed\n");
-		return rc;
-	}
-
-	/*
-	 * PLL is already running at calibration frequency.
-	 * So slew pll to the previously set frequency.
-	 */
-	freq_hz = alpha_pll_round_rate(clk_hw_get_rate(hw),
-			clk_hw_get_rate(parent), &l, &a, alpha_width);
-
-
-	pr_debug("pll %s: setting back to required rate %lu, freq_hz %ld\n",
-				hw->init->name, clk_hw_get_rate(hw), freq_hz);
-
-	/* Setup the PLL for the new frequency */
-	a <<= (ALPHA_REG_BITWIDTH - ALPHA_BITWIDTH);
-
-	regmap_write(pll->clkr.regmap, PLL_L_VAL(pll), l);
-	regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL(pll), a);
-	regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL_U(pll), a >> 32);
-
-	regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
-				PLL_ALPHA_EN, PLL_ALPHA_EN);
-
-	if (pll->flags & SUPPORTS_DYNAMIC_UPDATE)
-		return clk_alpha_pll_dynamic_update(pll);
-	else
-		return clk_alpha_pll_slew_update(pll);
-}
-
-static int clk_alpha_pll_slew_enable(struct clk_hw *hw)
-{
-	int rc;
-
-	rc = clk_alpha_pll_calibrate(hw);
-	if (rc)
-		return rc;
-
-	return clk_alpha_pll_enable(hw);
-}
-
-const struct clk_ops clk_alpha_pll_slew_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
-	.enable = clk_alpha_pll_slew_enable,
-	.disable = clk_alpha_pll_disable,
-	.recalc_rate = clk_alpha_pll_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
-	.set_rate = clk_alpha_pll_slew_set_rate,
-	.init = clk_alpha_pll_init,
-	.debug_init = clk_common_debug_init,
-#ifdef CONFIG_COMMON_CLK_QCOM_DEBUG
-	.list_rate_vdd_level = clk_list_rate_vdd_level,
-#endif
-};
-EXPORT_SYMBOL_GPL(clk_alpha_pll_slew_ops);
-
-static void pongo_elu_pll_list_registers(struct seq_file *f,
-		struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	int size, i, val;
-
-	static struct clk_register_data data[] = {
-		{"PLL_MODE", PLL_OFF_MODE},
-		{"PLL_OPMODE", PLL_OFF_OPMODE},
-		{"PLL_STATUS", PLL_OFF_STATUS},
-		{"PLL_L_VAL", PLL_OFF_L_VAL},
-		{"PLL_ALPHA_VAL", PLL_OFF_ALPHA_VAL},
-		{"PLL_USER_CTL", PLL_OFF_USER_CTL},
-		{"PLL_USER_CTL_U", PLL_OFF_USER_CTL_U},
-		{"PLL_CONFIG_CTL", PLL_OFF_CONFIG_CTL},
-		{"PLL_CONFIG_CTL_U", PLL_OFF_CONFIG_CTL_U},
-		{"PLL_CONFIG_CTL_U1", PLL_OFF_CONFIG_CTL_U1},
-		{"PLL_CONFIG_CTL_U2", PLL_OFF_CONFIG_CTL_U2},
-		{"PLL_TEST_CTL", PLL_OFF_TEST_CTL},
-		{"PLL_TEST_CTL_U", PLL_OFF_TEST_CTL_U},
-		{"PLL_TEST_CTL_U1", PLL_OFF_TEST_CTL_U1},
-		{"PLL_TEST_CTL_U2", PLL_OFF_TEST_CTL_U2},
-		{"PLL_TEST_CTL_U3", PLL_OFF_TEST_CTL_U3},
-	};
-
-	size = ARRAY_SIZE(data);
-
-	for (i = 0; i < size; i++) {
-		if (i > 0 && pll->regs[data[i].offset] == 0)
-			continue;
-
-		regmap_read(pll->clkr.regmap, pll->offset +
-					pll->regs[data[i].offset], &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data[i].name, val);
-	}
-}
-
-static struct clk_regmap_ops clk_pongo_elu_pll_regmap_ops = {
-	.list_registers = &pongo_elu_pll_list_registers,
-};
-
-static int clk_pongo_elu_pll_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
-
-	if (!rclk->ops)
-		rclk->ops = &clk_pongo_elu_pll_regmap_ops;
+	/* Select internally generated clock. */
+	regmap_update_bits(regmap, PLL_MODE(pll), PONGO_CLOCK_SELECT,
+			   PONGO_CLOCK_SELECT);
 
 	return 0;
 }
@@ -4426,13 +2605,8 @@ static int alpha_pll_pongo_elu_enable(struct clk_hw *hw)
 	int ret;
 
 	/* Check if PLL is already enabled */
-	ret = trion_pll_is_enabled(pll, regmap);
-	if (ret < 0) {
-		return ret;
-	} else if (ret) {
-		pr_warn("%s PLL is already enabled\n", clk_hw_get_name(&pll->clkr.hw));
+	if (trion_pll_is_enabled(pll, regmap))
 		return 0;
-	}
 
 	ret = regmap_update_bits(regmap, PLL_MODE(pll), PLL_RESET_N, PLL_RESET_N);
 	if (ret)
@@ -4452,6 +2626,7 @@ static int alpha_pll_pongo_elu_enable(struct clk_hw *hw)
 
 	/* Ensure that the write above goes through before returning. */
 	mb();
+
 	return ret;
 }
 
@@ -4477,74 +2652,121 @@ static unsigned long alpha_pll_pongo_elu_recalc_rate(struct clk_hw *hw,
 	struct regmap *regmap = pll->clkr.regmap;
 	u32 l;
 
-	regmap_read(regmap, PLL_L_VAL(pll), &l);
+	if (regmap_read(regmap, PLL_L_VAL(pll), &l))
+		return 0;
+
 	l &= PONGO_PLL_L_VAL_MASK;
 
 	return alpha_pll_calc_rate(parent_rate, l, 0, pll_alpha_width(pll));
 }
 
 const struct clk_ops clk_alpha_pll_pongo_elu_ops = {
+	.prepare = alpha_pll_pongo_elu_prepare,
 	.enable = alpha_pll_pongo_elu_enable,
 	.disable = alpha_pll_pongo_elu_disable,
 	.recalc_rate = alpha_pll_pongo_elu_recalc_rate,
-	.init = clk_pongo_elu_pll_init,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_pongo_elu_ops);
 
-void clk_pongo_elu_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
+void clk_pongo_elu_pll_configure(struct clk_alpha_pll *pll,
+				 struct regmap *regmap,
 				 const struct alpha_pll_config *config)
 {
-	u32 lval = config->l;
-	u32 regval;
-	int ret;
+	u32 val;
 
-	regmap_update_bits(regmap, PLL_USER_CTL(pll), PONGO_PLL_OUT_MASK, PONGO_PLL_OUT_MASK);
+	regmap_update_bits(regmap, PLL_USER_CTL(pll), PONGO_PLL_OUT_MASK,
+			   PONGO_PLL_OUT_MASK);
 
 	if (trion_pll_is_enabled(pll, regmap))
 		return;
 
-	regmap_read(regmap, PLL_L_VAL(pll), &regval);
-	regval &= PONGO_PLL_L_VAL_MASK;
-	if (regval)
+	if (regmap_read(regmap, PLL_L_VAL(pll), &val))
+		return;
+	val &= PONGO_PLL_L_VAL_MASK;
+	if (val)
 		return;
 
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_L_VAL, lval);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_ALPHA_VAL, config->alpha);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL, config->config_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U, config->config_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U1, config->config_ctl_hi1_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_CONFIG_CTL_U2, config->config_ctl_hi2_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL,
+	clk_alpha_pll_write_config(regmap, PLL_L_VAL(pll), config->l);
+	clk_alpha_pll_write_config(regmap, PLL_ALPHA_VAL(pll), config->alpha);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL(pll), config->config_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U(pll), config->config_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U1(pll), config->config_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U2(pll), config->config_ctl_hi2_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL(pll),
 				   config->user_ctl_val | PONGO_PLL_OUT_MASK);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_USER_CTL_U, config->user_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL, config->test_ctl_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U, config->test_ctl_hi_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U1, config->test_ctl_hi1_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U2, config->test_ctl_hi2_val);
-	clk_alpha_pll_write_config(pll, regmap, PLL_OFF_TEST_CTL_U3, config->test_ctl_hi3_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL_U(pll), config->user_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL(pll), config->test_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U(pll), config->test_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U1(pll), config->test_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U2(pll), config->test_ctl_hi2_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U3(pll), config->test_ctl_hi3_val);
 
 	/* Disable PLL output */
 	regmap_update_bits(regmap, PLL_MODE(pll), PLL_OUTCTRL, 0);
-
-	/* Enable PLL intially to one-time calibrate against XO. */
-	regmap_write(regmap, PLL_OPMODE(pll), PLL_RUN);
-	regmap_update_bits(regmap, PLL_MODE(pll), PLL_RESET_N, PLL_RESET_N);
-	regmap_update_bits(regmap, PLL_MODE(pll), PONGO_XO_PRESENT, PONGO_XO_PRESENT);
-
-	pll->clkr.regmap = regmap;
-
-	ret = wait_for_pll_enable_lock(pll);
-	if (ret)
-		pr_warn("%s PLL didn't lock for initial calibration: ret=%d\n",
-			qcom_clk_hw_get_name(&pll->clkr.hw), ret);
-
-	/* Disable PLL after one-time calibration. */
-	regmap_write(regmap, PLL_OPMODE(pll), PLL_STANDBY);
-
-	/* Select internally generated clock. */
-	regmap_update_bits(regmap, PLL_MODE(pll), PONGO_CLOCK_SELECT, PONGO_CLOCK_SELECT);
 }
 EXPORT_SYMBOL_GPL(clk_pongo_elu_pll_configure);
+
+void clk_rivian_evo_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
+				  const struct alpha_pll_config *config)
+{
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL(pll), config->config_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U(pll), config->config_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U1(pll), config->config_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL(pll), config->test_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U(pll), config->test_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_L_VAL(pll), config->l);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL(pll), config->user_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL_U(pll), config->user_ctl_hi_val);
+
+	regmap_write(regmap, PLL_OPMODE(pll), PLL_STANDBY);
+
+	regmap_update_bits(regmap, PLL_MODE(pll),
+			   PLL_RESET_N | PLL_BYPASSNL | PLL_OUTCTRL,
+			   PLL_RESET_N | PLL_BYPASSNL);
+}
+EXPORT_SYMBOL_GPL(clk_rivian_evo_pll_configure);
+
+static unsigned long clk_rivian_evo_pll_recalc_rate(struct clk_hw *hw,
+						    unsigned long parent_rate)
+{
+	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
+	u32 l;
+
+	if (regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l))
+		return 0;
+
+	return parent_rate * l;
+}
+
+static int clk_rivian_evo_pll_determine_rate(struct clk_hw *hw,
+					     struct clk_rate_request *req)
+{
+	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
+	unsigned long min_freq, max_freq;
+	u32 l;
+	u64 a;
+
+	req->rate = alpha_pll_round_rate(req->rate, req->best_parent_rate, &l,
+					 &a, 0);
+	if (!pll->vco_table || alpha_pll_find_vco(pll, req->rate))
+		return 0;
+
+	min_freq = pll->vco_table[0].min_freq;
+	max_freq = pll->vco_table[pll->num_vco - 1].max_freq;
+
+	req->rate = clamp(req->rate, min_freq, max_freq);
+
+	return 0;
+}
+
+const struct clk_ops clk_alpha_pll_rivian_evo_ops = {
+	.enable = alpha_pll_lucid_5lpe_enable,
+	.disable = alpha_pll_lucid_5lpe_disable,
+	.is_enabled = clk_trion_pll_is_enabled,
+	.recalc_rate = clk_rivian_evo_pll_recalc_rate,
+	.determine_rate = clk_rivian_evo_pll_determine_rate,
+};
+EXPORT_SYMBOL_GPL(clk_alpha_pll_rivian_evo_ops);
 
 void clk_stromer_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
 			       const struct alpha_pll_config *config)
@@ -4726,319 +2948,237 @@ const struct clk_ops clk_alpha_pll_stromer_plus_ops = {
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_stromer_plus_ops);
 
-int clk_regera_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
-				const struct alpha_pll_config *config)
+void clk_regera_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
+			     const struct alpha_pll_config *config)
 {
-	u32 mode_regval;
-	int ret;
+	clk_alpha_pll_write_config(regmap, PLL_L_VAL(pll), config->l);
+	clk_alpha_pll_write_config(regmap, PLL_ALPHA_VAL(pll), config->alpha);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL(pll), config->config_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U(pll), config->config_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_CONFIG_CTL_U1(pll), config->config_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL(pll), config->user_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL_U(pll), config->user_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_USER_CTL_U1(pll), config->user_ctl_hi1_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL(pll), config->test_ctl_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U(pll), config->test_ctl_hi_val);
+	clk_alpha_pll_write_config(regmap, PLL_TEST_CTL_U1(pll), config->test_ctl_hi1_val);
 
-	if (!config) {
-		pr_err("PLL configuration missing.\n");
-		return -EINVAL;
-	}
-
-	ret = regmap_read(regmap, PLL_MODE(pll), &mode_regval);
-	if (ret)
-		return ret;
-
-	if (mode_regval & PLL_LOCK_DET) {
-		pr_warn("PLL is already enabled. Skipping configuration.\n");
-		return 0;
-	}
-
-	if (config->alpha)
-		regmap_write(regmap, PLL_ALPHA_VAL(pll), config->alpha);
-
-	if (config->l)
-		regmap_write(regmap, PLL_L_VAL(pll), config->l);
-
-	if (config->config_ctl_val)
-		regmap_write(regmap, PLL_CONFIG_CTL(pll),
-						config->config_ctl_val);
-
-	if (config->config_ctl_hi_val)
-		regmap_write(regmap, PLL_CONFIG_CTL_U(pll),
-						config->config_ctl_hi_val);
-
-	if (config->config_ctl_hi1_val)
-		regmap_write(regmap, PLL_CONFIG_CTL_U1(pll),
-						config->config_ctl_hi1_val);
-
-	if (config->user_ctl_val)
-		regmap_write(regmap, PLL_USER_CTL(pll), config->user_ctl_val);
-
-	if (config->test_ctl_val)
-		regmap_write(regmap, PLL_TEST_CTL(pll), config->test_ctl_val);
-
-	if (config->test_ctl_hi_val)
-		regmap_write(regmap, PLL_TEST_CTL_U(pll),
-						config->test_ctl_hi_val);
-
-	if (config->test_ctl_hi1_val)
-		regmap_write(regmap, PLL_TEST_CTL_U1(pll),
-						config->test_ctl_hi1_val);
-
-	/* Set operation mode to OFF */
+	/* Set operation mode to STANDBY */
 	regmap_write(regmap, PLL_OPMODE(pll), PLL_STANDBY);
-
-	return 0;
 }
 EXPORT_SYMBOL_GPL(clk_regera_pll_configure);
 
-static int clk_regera_pll_enable(struct clk_hw *hw)
+const struct clk_ops clk_alpha_pll_regera_ops = {
+	.enable = clk_zonda_pll_enable,
+	.disable = clk_zonda_pll_disable,
+	.is_enabled = clk_alpha_pll_is_enabled,
+	.recalc_rate = clk_trion_pll_recalc_rate,
+	.determine_rate = clk_alpha_pll_determine_rate,
+	.set_rate = clk_zonda_pll_set_rate,
+};
+EXPORT_SYMBOL_GPL(clk_alpha_pll_regera_ops);
+
+void qcom_clk_alpha_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap)
 {
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	u32 val, l_val;
+	const struct clk_init_data *init = pll->clkr.hw.init;
+
+	switch (GET_PLL_TYPE(pll)) {
+	case CLK_ALPHA_PLL_TYPE_LUCID_OLE:
+		clk_lucid_ole_pll_configure(pll, regmap, pll->config);
+		break;
+	case CLK_ALPHA_PLL_TYPE_LUCID_EVO:
+		clk_lucid_evo_pll_configure(pll, regmap, pll->config);
+		break;
+	case CLK_ALPHA_PLL_TYPE_TAYCAN_ELU:
+		clk_taycan_elu_pll_configure(pll, regmap, pll->config);
+		break;
+	case CLK_ALPHA_PLL_TYPE_RIVIAN_EVO:
+		clk_rivian_evo_pll_configure(pll, regmap, pll->config);
+		break;
+	case CLK_ALPHA_PLL_TYPE_TRION:
+		clk_trion_pll_configure(pll, regmap, pll->config);
+		break;
+	case CLK_ALPHA_PLL_TYPE_HUAYRA_2290:
+		clk_huayra_2290_pll_configure(pll, regmap, pll->config);
+		break;
+	case CLK_ALPHA_PLL_TYPE_FABIA:
+		clk_fabia_pll_configure(pll, regmap, pll->config);
+		break;
+	case CLK_ALPHA_PLL_TYPE_AGERA:
+		clk_agera_pll_configure(pll, regmap, pll->config);
+		break;
+	case CLK_ALPHA_PLL_TYPE_PONGO_ELU:
+		clk_pongo_elu_pll_configure(pll, regmap, pll->config);
+		break;
+	case CLK_ALPHA_PLL_TYPE_ZONDA:
+	case CLK_ALPHA_PLL_TYPE_ZONDA_OLE:
+		clk_zonda_pll_configure(pll, regmap, pll->config);
+		break;
+	case CLK_ALPHA_PLL_TYPE_STROMER:
+	case CLK_ALPHA_PLL_TYPE_STROMER_PLUS:
+		clk_stromer_pll_configure(pll, regmap, pll->config);
+		break;
+	case CLK_ALPHA_PLL_TYPE_DEFAULT:
+	case CLK_ALPHA_PLL_TYPE_DEFAULT_EVO:
+	case CLK_ALPHA_PLL_TYPE_HUAYRA:
+	case CLK_ALPHA_PLL_TYPE_HUAYRA_APSS:
+	case CLK_ALPHA_PLL_TYPE_BRAMMO:
+	case CLK_ALPHA_PLL_TYPE_BRAMMO_EVO:
+		clk_alpha_pll_configure(pll, regmap, pll->config);
+		break;
+	default:
+		WARN(1, "%s: invalid pll type\n", init->name);
+		break;
+	}
+}
+EXPORT_SYMBOL_GPL(qcom_clk_alpha_pll_configure);
+
+static int clk_alpha_pll_slew_update(struct clk_alpha_pll *pll)
+{
+	u32 val;
 	int ret;
 
-	ret = regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
+	regmap_set_bits(pll->clkr.regmap, PLL_MODE(pll), PLL_UPDATE);
+	regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
+
+	ret = wait_for_pll_update(pll);
 	if (ret)
 		return ret;
-
-	/* If in FSM mode, just vote for it */
-	if (val & PLL_VOTE_FSM_ENA) {
-		ret = clk_enable_regmap(hw);
-		if (ret)
-			return ret;
-		return wait_for_pll_enable_active(pll);
-	}
-
-	ret = regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l_val);
-	if (ret)
-		return ret;
-
-	/* PLL has lost it's L value, needs reconfiguration */
-	if (!l_val) {
-		ret = clk_regera_pll_configure(pll, pll->clkr.regmap,
-						pll->config);
-		if (ret) {
-			pr_err("Failed to configure %s\n", clk_hw_get_name(hw));
-			return ret;
-		}
-		pr_warn("%s: PLL configuration lost, reconfiguration of PLL done.\n",
-				clk_hw_get_name(hw));
-	}
-
-	/* Get the PLL out of bypass mode */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-						PLL_BYPASSNL, PLL_BYPASSNL);
-	if (ret)
-		return ret;
-
 	/*
-	 * H/W requires a 1us delay between disabling the bypass and
-	 * de-asserting the reset.
+	 * Hardware programming mandates a wait of at least 570ns before polling the LOCK
+	 * detect bit. Have a delay of 1us just to be safe.
 	 */
-	mb();
 	udelay(1);
 
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-						 PLL_RESET_N, PLL_RESET_N);
-	if (ret)
-		return ret;
-
-	/* Set operation mode to RUN */
-	regmap_write(pll->clkr.regmap, PLL_OPMODE(pll), PLL_RUN);
-
-	ret = wait_for_pll_enable_lock(pll);
-	if (ret)
-		return ret;
-
-	/* Enable the PLL outputs */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
-				ZONDA_PLL_OUT_MASK, ZONDA_PLL_OUT_MASK);
-	if (ret)
-		return ret;
-
-	/* Enable the global PLL outputs */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-				 PLL_OUTCTRL, PLL_OUTCTRL);
-	if (ret)
-		return ret;
-
-	/* Ensure that the write above goes through before returning. */
-	mb();
-	return ret;
+	return wait_for_pll_enable_lock(pll);
 }
 
-static void clk_regera_pll_disable(struct clk_hw *hw)
-{
-	int ret;
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	u32 val, mask;
-
-	ret = regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
-	if (ret)
-		return;
-
-	/* If in FSM mode, just unvote it */
-	if (val & PLL_VOTE_FSM_ENA) {
-		clk_disable_regmap(hw);
-		return;
-	}
-
-	/* Disable the global PLL output */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll),
-							PLL_OUTCTRL, 0);
-	if (ret)
-		return;
-
-	/* Disable the PLL outputs */
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
-					ZONDA_PLL_OUT_MASK, 0);
-
-	/* Put the PLL in bypass and reset */
-	mask = PLL_RESET_N | PLL_BYPASSNL;
-	ret = regmap_update_bits(pll->clkr.regmap, PLL_MODE(pll), mask, 0);
-	if (ret)
-		return;
-
-	/* Place the PLL mode in OFF state */
-	regmap_write(pll->clkr.regmap, PLL_OPMODE(pll), PLL_STANDBY);
-}
-
-static int clk_regera_pll_set_rate(struct clk_hw *hw, unsigned long rate,
-				  unsigned long prate)
+static int clk_alpha_pll_slew_set_rate(struct clk_hw *hw, unsigned long rate,
+					unsigned long parent_rate)
 {
 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	unsigned long rrate;
-	u32 l, regval, alpha_width = pll_alpha_width(pll);
+	const struct pll_vco *curr_vco, *vco;
+	unsigned long freq_hz;
 	u64 a;
-	int ret;
+	u32 l;
 
-	ret = regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l);
-	if (ret)
-		return ret;
-
-	/* PLL has lost it's L value, needs reconfiguration */
-	if (!l) {
-		ret = clk_regera_pll_configure(pll, pll->clkr.regmap,
-						pll->config);
-		if (ret) {
-			pr_err("Failed to configure %s\n", clk_hw_get_name(hw));
-			return ret;
-		}
-		pr_warn("%s: PLL configuration lost, reconfiguration of PLL done.\n",
-				clk_hw_get_name(hw));
-	}
-
-	rrate = alpha_pll_round_rate(rate, prate, &l, &a, alpha_width);
-	/*
-	 * Due to a limited number of bits for fractional rate programming, the
-	 * rounded up rate could be marginally higher than the requested rate.
-	 */
-	if (rrate > (rate + PLL_RATE_MARGIN) || rrate < rate) {
-		pr_err("Call set rate on the PLL with rounded rates!\n");
+	freq_hz = alpha_pll_round_rate(rate, parent_rate, &l, &a, ALPHA_REG_BITWIDTH);
+	if (freq_hz != rate) {
+		pr_err("alpha_pll: Call clk_set_rate with rounded rates!\n");
 		return -EINVAL;
 	}
 
-	if (a && (a & BIT(15)))
-		zonda_pll_adjust_l_val(rate, prate, &l);
-
-	regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL(pll), a);
-	regmap_write(pll->clkr.regmap, PLL_L_VAL(pll), l);
-
-	/* Return early if the PLL is disabled */
-	ret = regmap_read(pll->clkr.regmap, PLL_OPMODE(pll), &regval);
-	if (ret)
-		return ret;
-
-	if (regval == PLL_STANDBY)
-		return 0;
-
-	/* Wait before polling for the frequency latch */
-	udelay(5);
-
-	ret = wait_for_pll_enable_lock(pll);
-	if (ret)
-		return ret;
-
-	/* Wait for PLL output to stabilize */
-	udelay(100);
-	return 0;
-}
-
-static unsigned long
-clk_regera_pll_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	u32 l, frac, alpha_width = pll_alpha_width(pll);
-
-	regmap_read(pll->clkr.regmap, PLL_L_VAL(pll), &l);
-	regmap_read(pll->clkr.regmap, PLL_ALPHA_VAL(pll), &frac);
-
-	return alpha_pll_calc_rate(parent_rate, l, frac, alpha_width);
-}
-
-static void clk_regera_pll_list_registers(struct seq_file *f, struct clk_hw *hw)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	int size, i, val;
-
-	static struct clk_register_data data[] = {
-		{"PLL_MODE", PLL_OFF_MODE},
-		{"PLL_L_VAL", PLL_OFF_L_VAL},
-		{"PLL_ALPHA_VAL", PLL_OFF_ALPHA_VAL},
-		{"PLL_USER_CTL", PLL_OFF_USER_CTL},
-		{"PLL_CONFIG_CTL", PLL_OFF_CONFIG_CTL},
-		{"PLL_CONFIG_CTL_U", PLL_OFF_CONFIG_CTL_U},
-		{"PLL_CONFIG_CTL_U1", PLL_OFF_CONFIG_CTL_U1},
-		{"PLL_TEST_CTL", PLL_OFF_TEST_CTL},
-		{"PLL_TEST_CTL_U", PLL_OFF_TEST_CTL_U},
-		{"PLL_TEST_CTL_U1", PLL_OFF_TEST_CTL_U1},
-		{"PLL_OPMODE", PLL_OFF_OPMODE},
-		{"PLL_STATUS", PLL_OFF_STATUS},
-	};
-
-	static struct clk_register_data data1[] = {
-		{"APSS_PLL_VOTE", 0x0},
-	};
-
-
-	size = ARRAY_SIZE(data);
-
-	for (i = 0; i < size; i++) {
-		regmap_read(pll->clkr.regmap, pll->offset +
-					pll->regs[data[i].offset], &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data[i].name, val);
+	curr_vco = alpha_pll_find_vco(pll, clk_hw_get_rate(hw));
+	if (!curr_vco) {
+		pr_err("alpha pll: not in a valid vco range\n");
+		return -EINVAL;
 	}
 
-	regmap_read(pll->clkr.regmap, pll->offset + pll->regs[data[0].offset],
-								&val);
-	if (val & PLL_FSM_ENA) {
-		regmap_read(pll->clkr.regmap, pll->clkr.enable_reg +
-				data1[0].offset, &val);
-		clock_debug_output(f, "%20s: 0x%.8x\n", data1[0].name, val);
+	vco = alpha_pll_find_vco(pll, freq_hz);
+	if (!vco) {
+		pr_err("alpha pll: not in a valid vco range\n");
+		return -EINVAL;
 	}
-}
 
-static struct clk_regmap_ops clk_regera_pll_regmap_ops = {
-	.list_registers = clk_regera_pll_list_registers,
-};
+	/*
+	 * Dynamic pll update will not support switching frequencies across
+	 * vco ranges. In those cases fall back to normal alpha set rate.
+	 */
+	if (curr_vco->val != vco->val)
+		return clk_alpha_pll_set_rate(hw, rate, parent_rate);
 
-static int clk_regera_pll_init(struct clk_hw *hw)
-{
-	struct clk_regmap *rclk = to_clk_regmap(hw);
+	clk_alpha_pll_update_configs(pll, NULL, l, a, ALPHA_REG_BITWIDTH, false);
 
-	if (!rclk->ops)
-		rclk->ops = &clk_regera_pll_regmap_ops;
+	/* Ensure that the write above goes before slewing the PLL */
+	mb();
+
+	if (clk_hw_is_enabled(hw))
+		return clk_alpha_pll_slew_update(pll);
 
 	return 0;
 }
 
-const struct clk_ops clk_regera_pll_ops = {
-	.prepare = clk_prepare_regmap,
-	.unprepare = clk_unprepare_regmap,
-	.pre_rate_change = clk_pre_change_regmap,
-	.post_rate_change = clk_post_change_regmap,
-	.enable = clk_regera_pll_enable,
-	.disable = clk_regera_pll_disable,
-	.is_enabled = clk_alpha_pll_is_enabled,
-	.recalc_rate = clk_regera_pll_recalc_rate,
-	.round_rate = clk_alpha_pll_round_rate,
-	.set_rate = clk_regera_pll_set_rate,
-	.debug_init = clk_common_debug_init,
-	.init = clk_regera_pll_init,
-	.restore_context = clk_pll_restore_context,
+/*
+ * Slewing plls should be bought up at frequency which is in the middle of the
+ * desired VCO range. So after bringing up the pll at calibration freq, set it
+ * back to desired frequency(that was set by previous clk_set_rate).
+ */
+static int clk_alpha_pll_calibrate(struct clk_hw *hw)
+{
+	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
+	struct clk_hw *parent;
+	const struct pll_vco *vco;
+	unsigned long calibration_freq, freq_hz;
+	u64 a;
+	u32 l;
+	int rc;
+
+	parent = clk_hw_get_parent(hw);
+	if (!parent) {
+		pr_err("alpha pll: no valid parent found\n");
+		return -EINVAL;
+	}
+
+	vco = alpha_pll_find_vco(pll, clk_hw_get_rate(hw));
+	if (!vco) {
+		pr_err("alpha pll: not in a valid vco range\n");
+		return -EINVAL;
+	}
+
+	/*
+	 * As during slewing plls vco_sel won't be allowed to change, vco table
+	 * should have only one entry table, i.e. index = 0, find the
+	 * calibration frequency.
+	 */
+	calibration_freq = (pll->vco_table[0].min_freq + pll->vco_table[0].max_freq) / 2;
+
+	freq_hz = alpha_pll_round_rate(calibration_freq, clk_hw_get_rate(parent),
+					&l, &a, ALPHA_REG_BITWIDTH);
+	if (freq_hz != calibration_freq) {
+		pr_err("alpha_pll: call clk_set_rate with rounded rates!\n");
+		return -EINVAL;
+	}
+
+	clk_alpha_pll_update_configs(pll, vco, l, a, ALPHA_REG_BITWIDTH, false);
+
+	/* Bringup the pll at calibration frequency */
+	rc = clk_alpha_pll_enable(hw);
+	if (rc) {
+		pr_err("alpha pll calibration failed\n");
+		return rc;
+	}
+
+	/*
+	 * PLL is already running at calibration frequency.
+	 * So slew pll to the previously set frequency.
+	 */
+	freq_hz = alpha_pll_round_rate(clk_hw_get_rate(hw),
+			clk_hw_get_rate(parent), &l, &a, ALPHA_REG_BITWIDTH);
+
+	pr_debug("pll %s: setting back to required rate %lu, freq_hz %ld\n",
+		clk_hw_get_name(hw), clk_hw_get_rate(hw), freq_hz);
+
+	clk_alpha_pll_update_configs(pll, NULL, l, a, ALPHA_REG_BITWIDTH, true);
+
+	return clk_alpha_pll_slew_update(pll);
+}
+
+static int clk_alpha_pll_slew_enable(struct clk_hw *hw)
+{
+	int rc;
+
+	rc = clk_alpha_pll_calibrate(hw);
+	if (rc)
+		return rc;
+
+	return clk_alpha_pll_enable(hw);
+}
+
+const struct clk_ops clk_alpha_pll_slew_ops = {
+	.enable = clk_alpha_pll_slew_enable,
+	.disable = clk_alpha_pll_disable,
+	.recalc_rate = clk_alpha_pll_recalc_rate,
+	.determine_rate = clk_alpha_pll_determine_rate,
+	.set_rate = clk_alpha_pll_slew_set_rate,
 };
-EXPORT_SYMBOL_GPL(clk_regera_pll_ops);
+EXPORT_SYMBOL(clk_alpha_pll_slew_ops);

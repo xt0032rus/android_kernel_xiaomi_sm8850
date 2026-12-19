@@ -12,7 +12,6 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/types.h>
-#include <linux/mm.h>
 
 #include "common.h"
 
@@ -88,7 +87,7 @@ static ssize_t partition_id_show(struct device *dev,
 {
 	struct ffa_device *ffa_dev = to_ffa_dev(dev);
 
-	return scnprintf(buf, PAGE_SIZE, "0x%04x\n", ffa_dev->vm_id);
+	return sprintf(buf, "0x%04x\n", ffa_dev->vm_id);
 }
 static DEVICE_ATTR_RO(partition_id);
 
@@ -97,7 +96,7 @@ static ssize_t uuid_show(struct device *dev, struct device_attribute *attr,
 {
 	struct ffa_device *ffa_dev = to_ffa_dev(dev);
 
-	return scnprintf(buf, PAGE_SIZE, "%pUb\n", &ffa_dev->uuid);
+	return sprintf(buf, "%pUb\n", &ffa_dev->uuid);
 }
 static DEVICE_ATTR_RO(uuid);
 

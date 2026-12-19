@@ -1,16 +1,34 @@
-load(":arch/arm64/gunyah/modules.bzl", register_ch_arm64_gunyah = "register_modules")
-load(":drivers/modules.bzl", register_ivers = "register_modules")
-load(":kernel/modules.bzl", register_rnel = "register_modules")
-load(":lib/modules.bzl", register_b = "register_modules")
-load(":mm/modules.bzl", register_ = "register_modules")
-load(":net/modules.bzl", register_t = "register_modules")
-load(":sound/modules.bzl", register_und = "register_modules")
+# SPDX-License-Identifier: GPL-2.0 OR Apache-2.0
+# Copyright (C) 2025 The Android Open Source Project
 
-def register_modules(registry):
-    register_ch_arm64_gunyah(registry)
-    register_ivers(registry)
-    register_rnel(registry)
-    register_b(registry)
-    register_(registry)
-    register_t(registry)
-    register_und(registry)
+"""Re-exports of symbols for external usage regarding to lists of modules.
+
+DO NOT ADD MORE SYMBOLS. Additional symbols for external usage should be added
+to bazel/modules.bzl, NOT modules.bzl (this file) or bazel/modules_private.bzl.
+"""
+
+load(
+    ":bazel/modules.bzl",
+    _get_gki_modules_list = "get_gki_modules_list",
+    _get_kunit_modules_list = "get_kunit_modules_list",
+)
+
+visibility("public")
+
+def get_gki_modules_list(*args, **kwargs):
+    # buildifier: disable=print
+    print("""
+WARNING: {this_modules_bzl} is deprecated. Load get_gki_modules_list() from {new_modules_bzl} instead.""".format(
+        this_modules_bzl = str(Label(":modules.bzl")),
+        new_modules_bzl = str(Label(":bazel/modules.bzl")),
+    ))
+    return _get_gki_modules_list(*args, **kwargs)
+
+def get_kunit_modules_list(*args, **kwargs):
+    # buildifier: disable=print
+    print("""
+WARNING: {this_modules_bzl} is deprecated. Load get_kunit_modules_list() from {new_modules_bzl} instead.""".format(
+        this_modules_bzl = str(Label(":modules.bzl")),
+        new_modules_bzl = str(Label(":bazel/modules.bzl")),
+    ))
+    return _get_kunit_modules_list(*args, **kwargs)

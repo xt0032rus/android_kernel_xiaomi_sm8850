@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Run gen_init_cpio from the directory containing the static probe ELF.
+dir /dev 0755 0 0
+nod /dev/console 0600 0 0 c 5 1
+nod /dev/kmsg 0600 0 0 c 1 11
+dir /proc 0555 0 0
+dir /sys 0555 0 0
+file /myron-ufs-screen-init myron-ufs-screen-init 0755 0 0

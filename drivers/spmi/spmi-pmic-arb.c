@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Copyright (c) 2012-2021, The Linux Foundation. All rights reserved. */
-/* Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries. */
+/*
+ * Copyright (c) 2012-2015, 2017, 2021, The Linux Foundation. All rights reserved.
+ */
 
+#include <linux/bitfield.h>
 #include <linux/bitmap.h>
-#include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/interrupt.h>
@@ -16,12 +17,9 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
-#include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/spmi.h>
-#include <linux/string.h>
-#include <linux/soc/qcom/spmi-pmic-arb.h>
 
 /* PMIC Arbiter configuration registers */
 #define PMIC_ARB_VERSION		0x0000
@@ -35,8 +33,6 @@
 #define PMIC_ARB_FEATURES		0x0004
 #define PMIC_ARB_FEATURES_PERIPH_MASK	GENMASK(10, 0)
 #define PMIC_ARB_FEATURES_V8_PERIPH_MASK	GENMASK(12, 0)
-
-#define PMIC_ARB_FEATURES1		0x0008
 
 /* PMIC Arbiter channel registers offsets */
 #define PMIC_ARB_CMD			0x00
@@ -56,11 +52,11 @@
 #define SPMI_MAPPING_BIT_IS_1_RESULT(X)	(((X) >> 0) & 0xFF)
 
 #define SPMI_MAPPING_TABLE_TREE_DEPTH	16	/* Maximum of 16-bits */
-/* PPID is 12 bit for SPMI and 13 bit for eSPMI */
 #define PMIC_ARB_MAX_PPID		BIT(13)
 #define PMIC_ARB_APID_VALID		BIT(15)
-#define PMIC_ARB_CHAN_IS_IRQ_OWNER(reg)	((reg) & BIT(24))
-#define PMIC_ARB_V8_CHAN_IS_IRQ_OWNER(reg)	((reg) & BIT(31))
+#define PMIC_ARB_CHAN_IS_IRQ_OWNER_MASK	BIT(24)
+#define PMIC_ARB_V8_CHAN_IS_IRQ_OWNER_MASK	BIT(31)
+
 #define INVALID_EE				0xFF
 
 /* Ownership Table */
@@ -105,7 +101,6 @@ enum pmic_arb_channel {
 };
 
 #define PMIC_ARB_MAX_BUSES		4
-#define PMIC_ARB_MAX_BUSES_V8		4
 
 /* Maximum number of support PMIC peripherals */
 #define PMIC_ARB_MAX_PERIPHS		512
@@ -115,22 +110,27 @@ enum pmic_arb_channel {
 #define PMIC_ARB_MAX_TRANS_BYTES	(8)
 
 #define PMIC_ARB_APID_MASK		0xFF
-#define PMIC_ARB_PPID_MASK		0xFFF
-#define PMIC_ARB_V8_PPID_MASK		0x1FFF
+#define PMIC_ARB_PPID_MASK		GENMASK(11, 0)
+#define PMIC_ARB_V8_PPID_MASK		GENMASK(12, 0)
 
 /* interrupt enable bit */
 #define SPMI_PIC_ACC_ENABLE_BIT		BIT(0)
 
-#define spec_to_hwirq(slave_id, periph_id, irq_id, apid) \
-	((((slave_id) & 0x1F)   << 28) | \
-	(((periph_id) & 0xFF)   << 20) | \
-	(((irq_id)    & 0x7)    << 16) | \
-	(((apid)      & 0x1FFF) << 0))
+#define HWIRQ_SID_MASK	GENMASK(28, 24)
+#define HWIRQ_PID_MASK	GENMASK(23, 16)
+#define HWIRQ_IRQID_MASK	GENMASK(15, 13)
+#define HWIRQ_APID_MASK	GENMASK(12, 0)
 
-#define hwirq_to_sid(hwirq)  (((hwirq) >> 28) & 0x1F)
-#define hwirq_to_per(hwirq)  (((hwirq) >> 20) & 0xFF)
-#define hwirq_to_irq(hwirq)  (((hwirq) >> 16) & 0x7)
-#define hwirq_to_apid(hwirq) (((hwirq) >> 0)  & 0x1FFF)
+#define spec_to_hwirq(slave_id, periph_id, irq_id, apid) \
+	(FIELD_PREP(HWIRQ_SID_MASK, (slave_id))  | \
+	 FIELD_PREP(HWIRQ_PID_MASK, (periph_id)) | \
+	 FIELD_PREP(HWIRQ_IRQID_MASK, (irq_id))  | \
+	 FIELD_PREP(HWIRQ_APID_MASK, (apid)))
+
+#define hwirq_to_sid(hwirq)  FIELD_GET(HWIRQ_SID_MASK, (hwirq))
+#define hwirq_to_per(hwirq)  FIELD_GET(HWIRQ_PID_MASK, (hwirq))
+#define hwirq_to_irq(hwirq)  FIELD_GET(HWIRQ_IRQID_MASK, (hwirq))
+#define hwirq_to_apid(hwirq) FIELD_GET(HWIRQ_APID_MASK, (hwirq))
 
 struct pmic_arb_ver_ops;
 
@@ -150,10 +150,11 @@ struct spmi_pmic_arb;
  * @intr:		address of the SPMI interrupt control registers.
  * @cnfg:		address of the PMIC Arbiter configuration registers.
  * @apid_owner:		on v8: address of APID owner mapping table registers
+ * @apid_owner_size:	on v8: size of this bus's owner table in bytes
  * @spmic:		spmi controller registered for this bus
  * @lock:		lock to synchronize accesses.
  * @base_apid:		on v7 and v8: minimum APID associated with the
-			particular SPMI bus instance
+ *			particular SPMI bus instance
  * @apid_count:		on v5, v7 and v8: number of APIDs associated with the
  *			particular SPMI bus instance
  * @mapping_table:	in-memory copy of PPID -> APID mapping table.
@@ -165,8 +166,6 @@ struct spmi_pmic_arb;
  * @max_apid:		maximum APID
  * @irq:		PMIC ARB interrupt.
  * @id:			unique ID of the bus
- * @debugfs:		debugfs directory pointer
- * @debug_spmi_addr:	SPMI address used for debugfs operations
  */
 struct spmi_pmic_arb_bus {
 	struct spmi_pmic_arb	*pmic_arb;
@@ -174,6 +173,7 @@ struct spmi_pmic_arb_bus {
 	void __iomem		*intr;
 	void __iomem		*cnfg;
 	void __iomem		*apid_owner;
+	resource_size_t		apid_owner_size;
 	struct spmi_controller	*spmic;
 	raw_spinlock_t		lock;
 	u16			base_apid;
@@ -187,8 +187,6 @@ struct spmi_pmic_arb_bus {
 	u16			max_apid;
 	int			irq;
 	u8			id;
-	struct dentry		*debugfs;
-	u32			debug_spmi_addr;
 };
 
 /**
@@ -196,11 +194,10 @@ struct spmi_pmic_arb_bus {
  *
  * @rd_base:		on v1 "core", on v2 "observer" register base off DT.
  * @wr_base:		on v1 "core", on v2 "chnls"    register base off DT.
- * @wr_base_phys:	Base physical address of the register range used for
- *			SPMI write commands.
  * @core:		core register base for v2 and above only (see above)
  * @core_size:		core register base size
  * @apid_map:		on v8, APID mapping table register base
+ * @apid_map_size:	on v8, size of the global APID mapping table in bytes
  * @channel:		execution environment channel to use for accesses.
  * @ee:			the current Execution Environment
  * @ver_ops:		version dependent operations.
@@ -211,10 +208,10 @@ struct spmi_pmic_arb_bus {
 struct spmi_pmic_arb {
 	void __iomem		*rd_base;
 	void __iomem		*wr_base;
-	phys_addr_t		wr_base_phys;
 	void __iomem		*core;
 	resource_size_t		core_size;
 	void __iomem		*apid_map;
+	resource_size_t		apid_map_size;
 	u8			channel;
 	u8			ee;
 	const struct pmic_arb_ver_ops *ver_ops;
@@ -246,9 +243,6 @@ struct spmi_pmic_arb {
  *			on v2 address of SPMI_PIC_IRQ_CLEARn.
  * @apid_map_offset:	offset of PMIC_ARB_REG_CHNLn
  * @apid_owner:		on v2 and later address of SPMI_PERIPHn_2OWNER_TABLE_REG
- * @wr_addr_map:	maps from an SPMI address to the physical address
- *			range of the registers used to perform an SPMI write
- *			command to the SPMI address.
  */
 struct pmic_arb_ver_ops {
 	const char *ver_str;
@@ -271,8 +265,6 @@ struct pmic_arb_ver_ops {
 	void __iomem *(*irq_clear)(struct spmi_pmic_arb_bus *bus, u16 n);
 	u32 (*apid_map_offset)(u16 n);
 	void __iomem *(*apid_owner)(struct spmi_pmic_arb_bus *bus, u16 n);
-	int (*wr_addr_map)(struct spmi_pmic_arb_bus *bus, u8 sid, u16 addr,
-			   struct resource *res_out);
 };
 
 static inline void pmic_arb_base_write(struct spmi_pmic_arb *pmic_arb,
@@ -944,7 +936,8 @@ static int qpnpint_irq_domain_translate(struct irq_domain *d,
 		return -EINVAL;
 	if (fwspec->param_count != 4)
 		return -EINVAL;
-	if (intspec[0] > 0x1F || intspec[1] > 0xFF || intspec[2] > 0x7)
+	if (intspec[0] > FIELD_MAX(HWIRQ_SID_MASK) || intspec[1] > FIELD_MAX(HWIRQ_PID_MASK) ||
+	    intspec[2] > FIELD_MAX(HWIRQ_IRQID_MASK))
 		return -EINVAL;
 
 	ppid = intspec[0] << 8 | intspec[1];
@@ -1032,17 +1025,11 @@ static int pmic_arb_get_core_resources_v1(struct platform_device *pdev,
 					  void __iomem *core)
 {
 	struct spmi_pmic_arb *pmic_arb = platform_get_drvdata(pdev);
-	struct resource *res;
 
 	pmic_arb->wr_base = core;
 	pmic_arb->rd_base = core;
 
 	pmic_arb->max_periphs = PMIC_ARB_MAX_PERIPHS;
-
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "core");
-	if (!res)
-		return -EINVAL;
-	pmic_arb->wr_base_phys = res->start;
 
 	return 0;
 }
@@ -1123,22 +1110,6 @@ static int pmic_arb_offset_v1(struct spmi_pmic_arb_bus *bus, u8 sid, u16 addr,
 	return 0x800 + 0x80 * pmic_arb->channel;
 }
 
-static int pmic_arb_wr_addr_map_v1(struct spmi_pmic_arb_bus *bus, u8 sid,
-				   u16 addr, struct resource *res_out)
-{
-	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
-	int rc;
-
-	rc = pmic_arb_offset_v1(bus, sid, addr, PMIC_ARB_CHANNEL_RW);
-	if (rc < 0)
-		return rc;
-
-	res_out->start = pmic_arb->wr_base_phys + rc;
-	res_out->end = res_out->start + 0x80 - 1;
-
-	return 0;
-}
-
 static u16 pmic_arb_find_apid(struct spmi_pmic_arb_bus *bus, u16 ppid)
 {
 	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
@@ -1176,7 +1147,6 @@ static u16 pmic_arb_find_apid(struct spmi_pmic_arb_bus *bus, u16 ppid)
 static int pmic_arb_get_obsrvr_chnls_v2(struct platform_device *pdev)
 {
 	struct spmi_pmic_arb *pmic_arb = platform_get_drvdata(pdev);
-	struct resource *res;
 
 	pmic_arb->rd_base = devm_platform_ioremap_resource_byname(pdev, "obsrvr");
 	if (IS_ERR(pmic_arb->rd_base))
@@ -1185,11 +1155,6 @@ static int pmic_arb_get_obsrvr_chnls_v2(struct platform_device *pdev)
 	pmic_arb->wr_base = devm_platform_ioremap_resource_byname(pdev, "chnls");
 	if (IS_ERR(pmic_arb->wr_base))
 		return PTR_ERR(pmic_arb->wr_base);
-
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "chnls");
-	if (!res)
-		return -EINVAL;
-	pmic_arb->wr_base_phys = res->start;
 
 	return 0;
 }
@@ -1219,25 +1184,10 @@ static int pmic_arb_ppid_to_apid_v2(struct spmi_pmic_arb_bus *bus, u16 ppid)
 	return apid_valid & ~PMIC_ARB_APID_VALID;
 }
 
-static void pmic_arb_dump_apid_map(struct spmi_pmic_arb_bus *bus)
-{
-	struct apid_data *apidd;
-	u16 apid, ppid;
-
-	/* Dump the mapping table for debug purposes. */
-	dev_dbg(&bus->spmic->dev, "PPID APID Write-EE IRQ-EE\n");
-	for (ppid = 0; ppid < PMIC_ARB_MAX_PPID; ppid++) {
-		apid = bus->ppid_to_apid[ppid];
-		if (apid & PMIC_ARB_APID_VALID) {
-			apid &= ~PMIC_ARB_APID_VALID;
-			apidd = &bus->apid_data[apid];
-			dev_dbg(&bus->spmic->dev, "%#03X %3u %2u %2u\n",
-				ppid, apid, apidd->write_ee, apidd->irq_ee);
-		}
-	}
-}
-
-static int pmic_arb_read_apid_map_v5(struct spmi_pmic_arb_bus *bus)
+static int _pmic_arb_read_apid_map(struct spmi_pmic_arb_bus *bus,
+				   void __iomem *ppid_base, resource_size_t map_size,
+				   unsigned long ppid_mask,
+				   u8 ppid_shift, unsigned long irq_owner_mask)
 {
 	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
 	struct apid_data *apidd;
@@ -1248,7 +1198,7 @@ static int pmic_arb_read_apid_map_v5(struct spmi_pmic_arb_bus *bus)
 
 	/*
 	 * In order to allow multiple EEs to write to a single PPID in arbiter
-	 * version 5 and 7, there is more than one APID mapped to each PPID.
+	 * version 5,7 and 8, there can be more than one APID mapped to each PPID.
 	 * The owner field for each of these mappings specifies the EE which is
 	 * allowed to write to the APID.  The owner of the last (highest) APID
 	 * which has the IRQ owner bit set for a given PPID will receive
@@ -1260,21 +1210,30 @@ static int pmic_arb_read_apid_map_v5(struct spmi_pmic_arb_bus *bus)
 	 * APID = N to N+M-1 are assigned to the secondary bus
 	 * where N = number of APIDs supported by the primary bus and
 	 *       M = number of APIDs supported by the secondary bus
+	 *
+	 * In arbiter version 8, the APID numbering space is divided between
+	 * the SPMI buses according to this mapping:
+	 * APID = 0     to N-1       --> bus 0
+	 * APID = N     to N+M-1     --> bus 1
+	 * APID = N+M   to N+M+P-1   --> bus 2
+	 * APID = N+M+P to N+M+P+Q-1 --> bus 3
+	 * where N = number of APIDs supported by bus 0
+	 *       M = number of APIDs supported by bus 1
+	 *       P = number of APIDs supported by bus 2
+	 *       Q = number of APIDs supported by bus 3
 	 */
+
 	apidd = &bus->apid_data[bus->base_apid];
 	apid_max = bus->base_apid + bus->apid_count;
 	for (i = bus->base_apid; i < apid_max; i++, apidd++) {
 		offset = pmic_arb->ver_ops->apid_map_offset(i);
-		if (offset >= pmic_arb->core_size)
+		if ((resource_size_t)offset + sizeof(regval) > map_size)
 			break;
-
-		regval = readl_relaxed(pmic_arb->core + offset);
-		if (!regval) {
-			apidd->irq_ee = INVALID_EE;
+		regval = readl_relaxed(ppid_base + offset);
+		if (!regval)
 			continue;
-		}
-		ppid = (regval >> 8) & PMIC_ARB_PPID_MASK;
-		is_irq_ee = PMIC_ARB_CHAN_IS_IRQ_OWNER(regval);
+		ppid = (regval >> ppid_shift) & ppid_mask;
+		is_irq_ee = regval & irq_owner_mask;
 
 		regval = readl_relaxed(pmic_arb->ver_ops->apid_owner(bus, i));
 		apidd->write_ee = SPMI_OWNERSHIP_PERIPH2OWNER(regval);
@@ -1301,9 +1260,26 @@ static int pmic_arb_read_apid_map_v5(struct spmi_pmic_arb_bus *bus)
 		bus->last_apid = i;
 	}
 
-	pmic_arb_dump_apid_map(bus);
+	/* Dump the mapping table for debug purposes. */
+	dev_dbg(&bus->spmic->dev, "PPID APID Write-EE IRQ-EE\n");
+	for (ppid = 0; ppid < PMIC_ARB_MAX_PPID; ppid++) {
+		apid = bus->ppid_to_apid[ppid];
+		if (apid & PMIC_ARB_APID_VALID) {
+			apid &= ~PMIC_ARB_APID_VALID;
+			apidd = &bus->apid_data[apid];
+			dev_dbg(&bus->spmic->dev, "%#03X %3u %2u %2u\n",
+				ppid, apid, apidd->write_ee, apidd->irq_ee);
+		}
+	}
 
 	return 0;
+}
+
+static int pmic_arb_read_apid_map_v5(struct spmi_pmic_arb_bus *bus)
+{
+	return _pmic_arb_read_apid_map(bus, bus->pmic_arb->core, bus->pmic_arb->core_size,
+				       PMIC_ARB_PPID_MASK,
+				       8, PMIC_ARB_CHAN_IS_IRQ_OWNER_MASK);
 }
 
 static int pmic_arb_ppid_to_apid_v5(struct spmi_pmic_arb_bus *bus, u16 ppid)
@@ -1330,22 +1306,6 @@ static int pmic_arb_offset_v2(struct spmi_pmic_arb_bus *bus, u8 sid, u16 addr,
 
 	apid = rc;
 	return 0x1000 * pmic_arb->ee + 0x8000 * apid;
-}
-
-static int pmic_arb_wr_addr_map_v2(struct spmi_pmic_arb_bus *bus, u8 sid,
-				   u16 addr, struct resource *res_out)
-{
-	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
-	int rc;
-
-	rc = pmic_arb_offset_v2(bus, sid, addr, PMIC_ARB_CHANNEL_RW);
-	if (rc < 0)
-		return rc;
-
-	res_out->start = pmic_arb->wr_base_phys + rc;
-	res_out->end = res_out->start + 0x1000 - 1;
-
-	return 0;
 }
 
 static int pmic_arb_init_apid_v5(struct spmi_pmic_arb_bus *bus, int index)
@@ -1418,22 +1378,6 @@ static int pmic_arb_offset_v5(struct spmi_pmic_arb_bus *bus, u8 sid, u16 addr,
 	return offset;
 }
 
-static int pmic_arb_wr_addr_map_v5(struct spmi_pmic_arb_bus *bus, u8 sid,
-				   u16 addr, struct resource *res_out)
-{
-	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
-	int rc;
-
-	rc = pmic_arb_offset_v5(bus, sid, addr, PMIC_ARB_CHANNEL_RW);
-	if (rc < 0)
-		return rc;
-
-	res_out->start = pmic_arb->wr_base_phys + rc;
-	res_out->end = res_out->start + 0x10000 - 1;
-
-	return 0;
-}
-
 static int pmic_arb_get_core_resources_v7(struct platform_device *pdev,
 					  void __iomem *core)
 {
@@ -1446,37 +1390,46 @@ static int pmic_arb_get_core_resources_v7(struct platform_device *pdev,
 	return pmic_arb_get_obsrvr_chnls_v2(pdev);
 }
 
+static int _pmic_arb_init_apid_v7(struct spmi_pmic_arb_bus *bus, int index,
+				  int max_buses, unsigned long periph_mask)
+{
+	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
+	int i;
+
+	if (index < 0 || index >= max_buses) {
+		dev_err(&bus->spmic->dev, "Unsupported bus index %d detected\n",
+			index);
+		return -EINVAL;
+	}
+
+	bus->base_apid = 0;
+	bus->apid_count = 0;
+	for (i = 0; i <= index; i++) {
+		bus->base_apid += bus->apid_count;
+		bus->apid_count = readl_relaxed(pmic_arb->core +
+						PMIC_ARB_FEATURES + i * 4) &
+						periph_mask;
+	}
+
+	if (bus->apid_count == 0) {
+		dev_err(&bus->spmic->dev, "Bus %d not implemented\n", index);
+		return -EINVAL;
+	} else if (bus->base_apid + bus->apid_count > pmic_arb->max_periphs) {
+		dev_err(&bus->spmic->dev, "Unsupported max APID %d detected\n",
+			bus->base_apid + bus->apid_count);
+		return -EINVAL;
+	}
+
+	return pmic_arb_init_apid_min_max(bus);
+}
+
 /*
  * Arbiter v7 supports 2 buses. Each bus will get a different apid count, read
  * from different registers.
  */
 static int pmic_arb_init_apid_v7(struct spmi_pmic_arb_bus *bus, int index)
 {
-	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
-	int ret;
-
-	if (index == 0) {
-		bus->base_apid = 0;
-		bus->apid_count = readl_relaxed(pmic_arb->core + PMIC_ARB_FEATURES) &
-						   PMIC_ARB_FEATURES_PERIPH_MASK;
-	} else if (index == 1) {
-		bus->base_apid = readl_relaxed(pmic_arb->core + PMIC_ARB_FEATURES) &
-						  PMIC_ARB_FEATURES_PERIPH_MASK;
-		bus->apid_count = readl_relaxed(pmic_arb->core + PMIC_ARB_FEATURES1) &
-						   PMIC_ARB_FEATURES_PERIPH_MASK;
-	} else {
-		dev_err(&bus->spmic->dev, "Unsupported buses count %d detected\n",
-			bus->id);
-		return -EINVAL;
-	}
-
-	if (bus->base_apid + bus->apid_count > pmic_arb->max_periphs) {
-		dev_err(&bus->spmic->dev, "Unsupported APID count %d detected\n",
-			bus->base_apid + bus->apid_count);
-		return -EINVAL;
-	}
-
-	ret = pmic_arb_init_apid_min_max(bus);
+	int ret = _pmic_arb_init_apid_v7(bus, index, 2, PMIC_ARB_FEATURES_PERIPH_MASK);
 	if (ret)
 		return ret;
 
@@ -1525,31 +1478,17 @@ static int pmic_arb_offset_v7(struct spmi_pmic_arb_bus *bus, u8 sid, u16 addr,
 	return offset;
 }
 
-static int pmic_arb_wr_addr_map_v7(struct spmi_pmic_arb_bus *bus, u8 sid,
-				   u16 addr, struct resource *res_out)
-{
-	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
-	int rc;
-
-	rc = pmic_arb_offset_v7(bus, sid, addr, PMIC_ARB_CHANNEL_RW);
-	if (rc < 0)
-		return rc;
-
-	res_out->start = pmic_arb->wr_base_phys + rc;
-	res_out->end = res_out->start + 0x1000 - 1;
-
-	return 0;
-}
-
 static int pmic_arb_get_core_resources_v8(struct platform_device *pdev,
 					  void __iomem *core)
 {
 	struct spmi_pmic_arb *pmic_arb = platform_get_drvdata(pdev);
+	struct resource *res;
 
-	pmic_arb->apid_map = devm_platform_ioremap_resource_byname(pdev,
-								   "chnl_map");
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "chnl_map");
+	pmic_arb->apid_map = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(pmic_arb->apid_map))
 		return PTR_ERR(pmic_arb->apid_map);
+	pmic_arb->apid_map_size = resource_size(res);
 
 	pmic_arb->core = core;
 
@@ -1570,7 +1509,7 @@ static int pmic_arb_get_bus_resources_v8(struct platform_device *pdev,
 		return -EINVAL;
 	}
 
-	bus->apid_owner = devm_of_iomap(&pdev->dev, node, index, NULL);
+	bus->apid_owner = devm_of_iomap(&pdev->dev, node, index, &bus->apid_owner_size);
 
 	return PTR_ERR_OR_ZERO(bus->apid_owner);
 }
@@ -1578,102 +1517,27 @@ static int pmic_arb_get_bus_resources_v8(struct platform_device *pdev,
 static int pmic_arb_read_apid_map_v8(struct spmi_pmic_arb_bus *bus)
 {
 	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
-	struct apid_data *apidd;
-	struct apid_data *prev_apidd;
-	u16 i, apid, ppid, apid_max;
-	bool valid, is_irq_ee;
-	u32 regval, offset;
 
-	/*
-	 * In order to allow multiple EEs to write to a single PPID in arbiter
-	 * version 8, there can be more than one APID mapped to each PPID.  The
-	 * owner field for each of these mappings specifies the EE which is
-	 * allowed to write to the APID.  The owner of the last (highest) APID
-	 * which has the IRQ owner bit set for a given PPID will receive
-	 * interrupts from the PPID.
-	 *
-	 * In arbiter version 8, the APID numbering space is divided between
-	 * the SPMI buses according to this mapping:
-	 * APID = 0     to N-1       --> bus 0
-	 * APID = N     to N+M-1     --> bus 1
-	 * APID = N+M   to N+M+P-1   --> bus 2
-	 * APID = N+M+P to N+M+P+Q-1 --> bus 3
-	 * where N = number of APIDs supported by bus 0
-	 *       M = number of APIDs supported by bus 1
-	 *       P = number of APIDs supported by bus 2
-	 *       Q = number of APIDs supported by bus 3
-	 */
-	apidd = &bus->apid_data[bus->base_apid];
-	apid_max = bus->base_apid + bus->apid_count;
-	for (i = bus->base_apid; i < apid_max; i++, apidd++) {
-		offset = pmic_arb->ver_ops->apid_map_offset(i);
-		regval = readl_relaxed(pmic_arb->apid_map + offset);
-		if (!regval) {
-			apidd->irq_ee = INVALID_EE;
-			continue;
-		}
-		ppid = regval & PMIC_ARB_V8_PPID_MASK;
-		is_irq_ee = PMIC_ARB_V8_CHAN_IS_IRQ_OWNER(regval);
+	/* chnl_map uses global APIDs. Each chnl_owner starts at its bus's base APID. */
+	if (bus->base_apid + bus->apid_count > pmic_arb->apid_map_size / sizeof(u32) ||
+	    bus->apid_count > bus->apid_owner_size / sizeof(u32))
+		return dev_err_probe(&bus->spmic->dev, -EINVAL,
+				     "bus %u APIDs %u..%u exceed the map or owner window\n",
+				     bus->id, bus->base_apid, bus->base_apid + bus->apid_count - 1);
 
-		regval = readl_relaxed(pmic_arb->ver_ops->apid_owner(bus, i));
-		apidd->write_ee = SPMI_OWNERSHIP_PERIPH2OWNER(regval);
-
-		apidd->irq_ee = is_irq_ee ? apidd->write_ee : INVALID_EE;
-
-		valid = bus->ppid_to_apid[ppid] & PMIC_ARB_APID_VALID;
-		apid = bus->ppid_to_apid[ppid] & ~PMIC_ARB_APID_VALID;
-		prev_apidd = &bus->apid_data[apid];
-
-		if (!valid || apidd->write_ee == pmic_arb->ee) {
-			/* First PPID mapping or one for this EE */
-			bus->ppid_to_apid[ppid] = i | PMIC_ARB_APID_VALID;
-		} else if (valid && is_irq_ee &&
-			   prev_apidd->write_ee == pmic_arb->ee) {
-			/*
-			 * Duplicate PPID mapping after the one for this EE;
-			 * override the irq owner
-			 */
-			prev_apidd->irq_ee = apidd->irq_ee;
-		}
-
-		apidd->ppid = ppid;
-		bus->last_apid = i;
-	}
-
-	pmic_arb_dump_apid_map(bus);
-
-	return 0;
+	return _pmic_arb_read_apid_map(bus, pmic_arb->apid_map, pmic_arb->apid_map_size,
+				       PMIC_ARB_V8_PPID_MASK, 0,
+				       PMIC_ARB_V8_CHAN_IS_IRQ_OWNER_MASK);
 }
 
+/*
+ * Arbiter v8 supports up to 4 buses. Each bus will get a different apid count, read
+ * from different registers.
+ */
 static int pmic_arb_init_apid_v8(struct spmi_pmic_arb_bus *bus, int index)
 {
-	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
-	int ret, i;
-
-	if (index < 0 || index >= PMIC_ARB_MAX_BUSES_V8) {
-		dev_err(&bus->spmic->dev, "Unsupported bus index %d detected\n",
-			index);
-		return -EINVAL;
-	}
-
-	bus->base_apid = 0;
-	bus->apid_count = 0;
-	for (i = 0; i <= index; i++) {
-		bus->base_apid += bus->apid_count;
-		bus->apid_count = readl_relaxed(pmic_arb->core + PMIC_ARB_FEATURES + i * 4) &
-						PMIC_ARB_FEATURES_V8_PERIPH_MASK;
-	}
-
-	if (bus->apid_count == 0) {
-		dev_err(&bus->spmic->dev, "Bus %d not implemented\n", index);
-		return -EINVAL;
-	} else if (bus->base_apid + bus->apid_count > pmic_arb->max_periphs) {
-		dev_err(&bus->spmic->dev, "Unsupported max APID %d detected\n",
-			bus->base_apid + bus->apid_count);
-		return -EINVAL;
-	}
-
-	ret = pmic_arb_init_apid_min_max(bus);
+	int ret = _pmic_arb_init_apid_v7(bus, index, 4,
+					 PMIC_ARB_FEATURES_V8_PERIPH_MASK);
 	if (ret)
 		return ret;
 
@@ -1720,22 +1584,6 @@ static int pmic_arb_offset_v8(struct spmi_pmic_arb_bus *bus, u8 sid, u16 addr,
 	}
 
 	return offset;
-}
-
-static int pmic_arb_wr_addr_map_v8(struct spmi_pmic_arb_bus *bus, u8 sid,
-				   u16 addr, struct resource *res_out)
-{
-	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
-	int rc;
-
-	rc = pmic_arb_offset_v8(bus, sid, addr, PMIC_ARB_CHANNEL_RW);
-	if (rc < 0)
-		return rc;
-
-	res_out->start = pmic_arb->wr_base_phys + rc;
-	res_out->end = res_out->start + 0x200 - 1;
-
-	return 0;
 }
 
 static u32 pmic_arb_fmt_cmd_v1(u8 opc, u8 sid, u16 addr, u8 bc)
@@ -1938,7 +1786,6 @@ static const struct pmic_arb_ver_ops pmic_arb_v1 = {
 	.irq_clear		= pmic_arb_irq_clear_v1,
 	.apid_map_offset	= pmic_arb_apid_map_offset_v2,
 	.apid_owner		= pmic_arb_apid_owner_v2,
-	.wr_addr_map		= pmic_arb_wr_addr_map_v1,
 };
 
 static const struct pmic_arb_ver_ops pmic_arb_v2 = {
@@ -1955,7 +1802,6 @@ static const struct pmic_arb_ver_ops pmic_arb_v2 = {
 	.irq_clear		= pmic_arb_irq_clear_v2,
 	.apid_map_offset	= pmic_arb_apid_map_offset_v2,
 	.apid_owner		= pmic_arb_apid_owner_v2,
-	.wr_addr_map		= pmic_arb_wr_addr_map_v2,
 };
 
 static const struct pmic_arb_ver_ops pmic_arb_v3 = {
@@ -1972,7 +1818,6 @@ static const struct pmic_arb_ver_ops pmic_arb_v3 = {
 	.irq_clear		= pmic_arb_irq_clear_v2,
 	.apid_map_offset	= pmic_arb_apid_map_offset_v2,
 	.apid_owner		= pmic_arb_apid_owner_v2,
-	.wr_addr_map		= pmic_arb_wr_addr_map_v2,
 };
 
 static const struct pmic_arb_ver_ops pmic_arb_v5 = {
@@ -1989,7 +1834,6 @@ static const struct pmic_arb_ver_ops pmic_arb_v5 = {
 	.irq_clear		= pmic_arb_irq_clear_v5,
 	.apid_map_offset	= pmic_arb_apid_map_offset_v5,
 	.apid_owner		= pmic_arb_apid_owner_v2,
-	.wr_addr_map		= pmic_arb_wr_addr_map_v5,
 };
 
 static const struct pmic_arb_ver_ops pmic_arb_v7 = {
@@ -2006,7 +1850,6 @@ static const struct pmic_arb_ver_ops pmic_arb_v7 = {
 	.irq_clear		= pmic_arb_irq_clear_v7,
 	.apid_map_offset	= pmic_arb_apid_map_offset_v7,
 	.apid_owner		= pmic_arb_apid_owner_v7,
-	.wr_addr_map		= pmic_arb_wr_addr_map_v7,
 };
 
 static const struct pmic_arb_ver_ops pmic_arb_v8 = {
@@ -2024,7 +1867,6 @@ static const struct pmic_arb_ver_ops pmic_arb_v8 = {
 	.irq_clear		= pmic_arb_irq_clear_v8,
 	.apid_map_offset	= pmic_arb_apid_map_offset_v8,
 	.apid_owner		= pmic_arb_apid_owner_v8,
-	.wr_addr_map		= pmic_arb_wr_addr_map_v8,
 };
 
 static const struct irq_domain_ops pmic_arb_irq_domain_ops = {
@@ -2034,185 +1876,6 @@ static const struct irq_domain_ops pmic_arb_irq_domain_ops = {
 	.translate = qpnpint_irq_domain_translate,
 };
 
-static int _spmi_pmic_arb_map_address(struct spmi_pmic_arb_bus *bus,
-				u32 spmi_address, struct resource *res_out)
-{
-	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
-	u32 sid, addr;
-
-	sid = (spmi_address >> 16) & 0x1F;
-	addr = spmi_address & 0xFFFF;
-
-	return pmic_arb->ver_ops->wr_addr_map(bus, sid, addr, res_out);
-}
-
-/**
- * spmi_pmic_arb_map_address() - returns physical addresses of registers used to
- *		write to the PMIC peripheral at spmi_address
- * @dev:		Consumer device pointer
- * @spmi_address:	SPMI address of the form: 0xSSPPPP
- *			where SS = global PMIC SID (4-bit for SPMI or 5-bit for
- *			eSPMI) and PPPP = SPMI address within the slave
- * @res_out:		Resource struct (allocated by the caller) in which
- *			physical addresses for the range are passed via start
- *			and end elements
- *
- * Returns: 0 on success or an errno on failure.
- */
-int spmi_pmic_arb_map_address(const struct device *dev, u32 spmi_address,
-			      struct resource *res_out)
-{
-	struct spmi_pmic_arb *pmic_arb;
-	struct spmi_pmic_arb_bus *bus;
-	struct device_node *bus_node;
-	struct platform_device *pdev;
-	int i;
-
-	if (!dev || !dev->of_node || !res_out) {
-		pr_err("%s: Invalid pointer\n", __func__);
-		return -EINVAL;
-	}
-
-	bus_node = of_parse_phandle(dev->of_node, "qcom,pmic-arb", 0);
-	if (!bus_node) {
-		pr_err("%s: Could not find PMIC arbiter bus node via qcom,pmic-arb property\n",
-			__func__);
-		return -ENODEV;
-	}
-
-	if (of_device_is_compatible(bus_node, "qcom,spmi-pmic-arb"))
-		pdev = of_find_device_by_node(bus_node);
-	else
-		pdev = of_find_device_by_node(bus_node->parent);
-	of_node_put(bus_node);
-	if (!pdev)
-		return -EPROBE_DEFER;
-
-	pmic_arb = platform_get_drvdata(pdev);
-	if (!pmic_arb)
-		return -EPROBE_DEFER;
-
-	for (i = 0; i < pmic_arb->buses_available; i++) {
-		bus = pmic_arb->buses[i];
-
-		if (bus->spmic->dev.of_node == bus_node)
-			return _spmi_pmic_arb_map_address(bus, spmi_address,
-							  res_out);
-	}
-
-	return -ENODEV;
-}
-EXPORT_SYMBOL(spmi_pmic_arb_map_address);
-
-#ifdef CONFIG_DEBUG_FS
-static int debug_spmi_addr_get(void *data, u64 *val)
-{
-	struct spmi_pmic_arb_bus *bus = data;
-
-	*val = bus->debug_spmi_addr;
-
-	return 0;
-}
-
-static int debug_spmi_addr_set(void *data, u64 val)
-{
-	struct spmi_pmic_arb_bus *bus = data;
-
-	bus->debug_spmi_addr = val;
-
-	return 0;
-}
-DEFINE_DEBUGFS_ATTRIBUTE(debug_spmi_addr_fops, debug_spmi_addr_get,
-			debug_spmi_addr_set, "0x%05llX\n");
-
-static int debug_soc_start_addr_get(void *data, u64 *val)
-{
-	struct spmi_pmic_arb_bus *bus = data;
-	struct resource res = {0};
-	int err;
-
-	err = _spmi_pmic_arb_map_address(bus, bus->debug_spmi_addr, &res);
-	if (err)
-		return err;
-
-	*val = res.start;
-
-	return 0;
-}
-DEFINE_DEBUGFS_ATTRIBUTE(debug_soc_start_addr_fops, debug_soc_start_addr_get,
-			 NULL, "0x%llX\n");
-
-static int debug_soc_end_addr_get(void *data, u64 *val)
-{
-	struct spmi_pmic_arb_bus *bus = data;
-	struct resource res = {0};
-	int err;
-
-	err = _spmi_pmic_arb_map_address(bus, bus->debug_spmi_addr, &res);
-	if (err)
-		return err;
-
-	*val = res.end;
-
-	return 0;
-}
-DEFINE_DEBUGFS_ATTRIBUTE(debug_soc_end_addr_fops, debug_soc_end_addr_get,
-			 NULL, "0x%llX\n");
-
-static void spmi_pmic_arb_debugfs_init(struct spmi_pmic_arb_bus *bus)
-{
-	struct dentry *dir, *file;
-	char buf[10];
-
-	scnprintf(buf, sizeof(buf), "spmi%u", bus->spmic->nr);
-
-	dir = debugfs_create_dir(buf, NULL);
-	if (IS_ERR(dir)) {
-		dev_err(&bus->spmic->dev, "Could not create %s debugfs directory, rc=%ld\n",
-			buf, PTR_ERR(dir));
-		return;
-	}
-	bus->debugfs = dir;
-
-	dir = debugfs_create_dir("address_map", bus->debugfs);
-	if (IS_ERR(dir)) {
-		dev_err(&bus->spmic->dev, "Could not create address_map debugfs directory, rc=%ld\n",
-			PTR_ERR(dir));
-		goto error;
-	}
-
-	file = debugfs_create_file_unsafe("spmi_addr", 0600, dir, bus,
-					  &debug_spmi_addr_fops);
-	if (IS_ERR(file)) {
-		dev_err(&bus->spmic->dev, "Could not create spmi_addr debugfs file, rc=%ld\n",
-			PTR_ERR(file));
-		goto error;
-	}
-
-	file = debugfs_create_file_unsafe("soc_addr_start", 0400, dir, bus,
-					  &debug_soc_start_addr_fops);
-	if (IS_ERR(file)) {
-		dev_err(&bus->spmic->dev, "Could not create soc_addr_start debugfs file, rc=%ld\n",
-			PTR_ERR(file));
-		goto error;
-	}
-
-	file = debugfs_create_file_unsafe("soc_addr_end", 0400, dir, bus,
-					  &debug_soc_end_addr_fops);
-	if (IS_ERR(file)) {
-		dev_err(&bus->spmic->dev, "Could not create soc_addr_end debugfs file, rc=%ld\n",
-			PTR_ERR(file));
-		goto error;
-	}
-
-	return;
-error:
-	debugfs_remove_recursive(bus->debugfs);
-}
-#else
-static void spmi_pmic_arb_debugfs_init(struct spmi_pmic_arb_bus *bus) { }
-#endif
-
 static int spmi_pmic_arb_bus_init(struct platform_device *pdev,
 				  struct device_node *node,
 				  struct spmi_pmic_arb *pmic_arb)
@@ -2221,11 +1884,10 @@ static int spmi_pmic_arb_bus_init(struct platform_device *pdev,
 	struct spmi_pmic_arb_bus *bus;
 	struct device *dev = &pdev->dev;
 	struct spmi_controller *ctrl;
-	struct resource res;
 	void __iomem *intr;
 	void __iomem *cnfg;
 	int index, ret;
-	int irq = 0;
+	int irq;
 
 	ctrl = devm_spmi_controller_alloc(dev, sizeof(*bus));
 	if (IS_ERR(ctrl))
@@ -2259,12 +1921,9 @@ static int spmi_pmic_arb_bus_init(struct platform_device *pdev,
 		return -EINVAL;
 	}
 
-	if (of_address_to_resource(node, index, &res))
-		return -EADDRNOTAVAIL;
-
-	cnfg = devm_ioremap(dev, res.start, resource_size(&res));
-	if (!cnfg)
-		return -EADDRNOTAVAIL;
+	cnfg = devm_of_iomap(dev, node, index, NULL);
+	if (IS_ERR(cnfg))
+		return PTR_ERR(cnfg);
 
 	index = of_property_match_string(node, "reg-names", "intr");
 	if (index < 0) {
@@ -2276,11 +1935,9 @@ static int spmi_pmic_arb_bus_init(struct platform_device *pdev,
 	if (IS_ERR(intr))
 		return PTR_ERR(intr);
 
-	if (of_find_property(node, "interrupt-names", NULL)) {
-		irq = of_irq_get_byname(node, "periph_irq");
-		if (irq <= 0)
-			return irq ?: -ENXIO;
-	}
+	irq = of_irq_get_byname(node, "periph_irq");
+	if (irq <= 0)
+		return irq ?: -ENXIO;
 
 	bus->pmic_arb = pmic_arb;
 	bus->intr = intr;
@@ -2299,21 +1956,16 @@ static int spmi_pmic_arb_bus_init(struct platform_device *pdev,
 	if (ret)
 		return ret;
 
-	if (irq > 0) {
-		dev_dbg(&pdev->dev, "adding irq domain for bus %d\n", bus_index);
+	dev_dbg(&pdev->dev, "adding irq domain for bus %d\n", bus_index);
 
-		bus->domain = irq_domain_add_tree(node,
-						  &pmic_arb_irq_domain_ops, bus);
-		if (!bus->domain) {
-			dev_err(&pdev->dev, "unable to create irq_domain\n");
-			return -ENOMEM;
-		}
-
-		irq_set_chained_handler_and_data(bus->irq,
-						 pmic_arb_chained_irq, bus);
-	} else {
-		dev_dbg(&pdev->dev, "not supporting PMIC interrupts\n");
+	bus->domain = irq_domain_create_tree(of_fwnode_handle(node), &pmic_arb_irq_domain_ops, bus);
+	if (!bus->domain) {
+		dev_err(&pdev->dev, "unable to create irq_domain\n");
+		return -ENOMEM;
 	}
+
+	irq_set_chained_handler_and_data(bus->irq,
+					 pmic_arb_chained_irq, bus);
 
 	ctrl->dev.of_node = node;
 	dev_set_name(&ctrl->dev, "spmi-%d", bus_index);
@@ -2321,8 +1973,6 @@ static int spmi_pmic_arb_bus_init(struct platform_device *pdev,
 	ret = devm_spmi_controller_add(dev, ctrl);
 	if (ret)
 		return ret;
-
-	spmi_pmic_arb_debugfs_init(bus);
 
 	pmic_arb->buses_available++;
 
@@ -2334,14 +1984,13 @@ static int spmi_pmic_arb_register_buses(struct spmi_pmic_arb *pmic_arb,
 {
 	struct device *dev = &pdev->dev;
 	struct device_node *node = dev->of_node;
-	struct device_node *child;
 	int ret;
 
 	/* legacy mode doesn't provide child node for the bus */
 	if (of_device_is_compatible(node, "qcom,spmi-pmic-arb"))
 		return spmi_pmic_arb_bus_init(pdev, node, pmic_arb);
 
-	for_each_available_child_of_node(node, child) {
+	for_each_available_child_of_node_scoped(node, child) {
 		if (of_node_name_eq(child, "spmi")) {
 			ret = spmi_pmic_arb_bus_init(pdev, child, pmic_arb);
 			if (ret)
@@ -2349,7 +1998,7 @@ static int spmi_pmic_arb_register_buses(struct spmi_pmic_arb *pmic_arb,
 		}
 	}
 
-	return ret;
+	return 0;
 }
 
 static void spmi_pmic_arb_deregister_buses(struct spmi_pmic_arb *pmic_arb)
@@ -2359,12 +2008,9 @@ static void spmi_pmic_arb_deregister_buses(struct spmi_pmic_arb *pmic_arb)
 	for (i = 0; i < pmic_arb->buses_available; i++) {
 		struct spmi_pmic_arb_bus *bus = pmic_arb->buses[i];
 
-		debugfs_remove_recursive(bus->debugfs);
-		if (bus->irq > 0) {
-			irq_set_chained_handler_and_data(bus->irq,
-							 NULL, NULL);
-			irq_domain_remove(bus->domain);
-		}
+		irq_set_chained_handler_and_data(bus->irq,
+						 NULL, NULL);
+		irq_domain_remove(bus->domain);
 	}
 }
 
@@ -2382,9 +2028,6 @@ static int spmi_pmic_arb_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "core");
-	if (!res)
-		return -EINVAL;
-
 	core = devm_ioremap(dev, res->start, resource_size(res));
 	if (!core)
 		return -ENOMEM;
@@ -2455,6 +2098,7 @@ static void spmi_pmic_arb_remove(struct platform_device *pdev)
 static const struct of_device_id spmi_pmic_arb_match_table[] = {
 	{ .compatible = "qcom,spmi-pmic-arb", },
 	{ .compatible = "qcom,x1e80100-spmi-pmic-arb", },
+	{ .compatible = "qcom,glymur-spmi-pmic-arb", },
 	{ .compatible = "qcom,canoe-spmi-pmic-arb", },
 	{},
 };
@@ -2462,11 +2106,10 @@ MODULE_DEVICE_TABLE(of, spmi_pmic_arb_match_table);
 
 static struct platform_driver spmi_pmic_arb_driver = {
 	.probe		= spmi_pmic_arb_probe,
-	.remove_new	= spmi_pmic_arb_remove,
+	.remove		= spmi_pmic_arb_remove,
 	.driver		= {
 		.name	= "spmi_pmic_arb",
 		.of_match_table = spmi_pmic_arb_match_table,
-		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 };
 module_platform_driver(spmi_pmic_arb_driver);

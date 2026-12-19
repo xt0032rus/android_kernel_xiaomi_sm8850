@@ -880,4 +880,3 @@
 #define QMP_USB43DP_USB3_PHY					0
 
 #endif /* _DT_BINDINGS_PHY_QCOM_3NM_QMP_COMBO_USB_H */
-

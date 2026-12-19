@@ -13,8 +13,6 @@
  *	- Non-secure access to the SMMU
  *	- Context fault reporting
  *	- Extended Stream ID (16 bit)
- *
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) "arm-smmu: " fmt
@@ -24,8 +22,6 @@
 #include <linux/bitfield.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
-#include <linux/dma-mapping-fast.h>
-#include <linux/dma-map-ops.h>
 #include <linux/err.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
@@ -38,23 +34,12 @@
 #include <linux/pm_runtime.h>
 #include <linux/ratelimit.h>
 #include <linux/slab.h>
-#include <soc/qcom/secure_buffer.h>
-#include <linux/irq.h>
-#include <linux/wait.h>
+#include <linux/string_choices.h>
 
 #include <linux/fsl/mc.h>
 
 #include "arm-smmu.h"
-
-#include "drivers/iommu/dma-iommu.h"
-#include "../../iommu-logger.h"
-#include "../../qcom-dma-iommu-generic.h"
-#include "../../qcom-io-pgtable-alloc.h"
-#include <linux/qcom-iommu-util.h>
-#include <linux/suspend.h>
-
-#define CREATE_TRACE_POINTS
-#include "arm-smmu-trace.h"
+#include "../../dma-iommu.h"
 
 /*
  * Apparently, some Qualcomm arm64 platforms which appear to expose their SMMU
@@ -67,6 +52,52 @@
 
 #define MSI_IOVA_BASE			0x8000000
 #define MSI_IOVA_LENGTH			0x100000
+
+#ifdef CONFIG_OF_SIMPLEFB_EARLYCON
+#define MYRON_SPLASH_BASE	0xfc800000UL
+#define MYRON_SPLASH_BYTES	0xbf0400UL
+#define MYRON_SPLASH_POOL	0x02b00000UL
+#define MYRON_SPLASH_LEN	ALIGN(MYRON_SPLASH_BYTES, SZ_4K)
+#define MYRON_DISPLAY_CB	2
+#define MYRON_DISPLAY_SLOT	2
+
+struct myron_splash_domain {
+	struct arm_smmu_domain domain;
+	struct device_node *master;
+};
+
+static bool myron_splash_map;
+module_param(myron_splash_map, bool, 0400);
+MODULE_PARM_DESC(myron_splash_map, "Map the myron diagnostic scanout read-only across SMMU reset");
+
+/* The boot table and a new display DMA domain both start out empty. */
+static int myron_map_scanout(struct io_pgtable_ops *ops)
+{
+	unsigned long addr = MYRON_SPLASH_BASE;
+	const unsigned long end = addr + MYRON_SPLASH_LEN;
+
+	while (addr < end) {
+		size_t mapped = 0;
+		int ret;
+
+		ret = ops->map_pages(ops, addr, addr, SZ_4K, (end - addr) / SZ_4K,
+				     IOMMU_READ | IOMMU_NOEXEC, GFP_KERNEL, &mapped);
+		if (ret)
+			return ret;
+		if (!mapped || mapped > end - addr || !IS_ALIGNED(mapped, SZ_4K))
+			return -EIO;
+		addr += mapped;
+	}
+	/* Check our own tables, including both guard pages, without issuing ATS. */
+	for (addr = MYRON_SPLASH_BASE; addr < end; addr += SZ_4K)
+		if (ops->iova_to_phys(ops, addr) != addr)
+			return -EIO;
+	if (ops->iova_to_phys(ops, MYRON_SPLASH_BASE - SZ_4K) ||
+	    ops->iova_to_phys(ops, end))
+		return -EIO;
+	return 0;
+}
+#endif
 
 static int force_stage;
 module_param(force_stage, int, S_IRUGO);
@@ -84,43 +115,6 @@ MODULE_PARM_DESC(disable_bypass,
 
 static bool using_legacy_binding, using_generic_binding;
 
-struct arm_smmu_option_prop {
-	u32 opt;
-	const char *prop;
-};
-
-struct vmid_pool_entry {
-	u32 vmid;
-	int refcount;
-	struct gen_pool *pool;
-	struct device_node *mem_node;
-	struct list_head list;
-};
-
-static LIST_HEAD(vmid_pool_list);
-static DEFINE_MUTEX(vmid_pool_lock);
-
-static struct arm_smmu_option_prop arm_smmu_options[] = {
-	{ ARM_SMMU_OPT_FATAL_ASF, "qcom,fatal-asf" },
-	{ ARM_SMMU_OPT_3LVL_TABLES, "qcom,use-3-lvl-tables" },
-	{ ARM_SMMU_OPT_NO_ASID_RETENTION, "qcom,no-asid-retention" },
-	{ ARM_SMMU_OPT_DISABLE_ATOS, "qcom,disable-atos" },
-	{ ARM_SMMU_OPT_CONTEXT_FAULT_RETRY, "qcom,context-fault-retry" },
-	{ ARM_SMMU_OPT_MULTI_MATCH_HANDOFF_SMR, "qcom,multi-match-handoff-smr" },
-	{ ARM_SMMU_OPT_IGNORE_NUMPAGENDXB, "qcom,ignore-numpagendxb" },
-	{ 0, NULL},
-};
-
-static phys_addr_t arm_smmu_iova_to_phys(struct iommu_domain *domain,
-					dma_addr_t iova);
-static phys_addr_t arm_smmu_iova_to_phys_hard(struct iommu_domain *domain,
-				struct qcom_iommu_atos_txn *txn);
-static void arm_smmu_destroy_domain_context(struct arm_smmu_domain *smmu_domain);
-
-static int arm_smmu_setup_default_domain(struct device *dev,
-				struct iommu_domain *domain);
-static void __arm_smmu_flush_iotlb_all(struct iommu_domain *domain, bool force);
-
 static inline int arm_smmu_rpm_get(struct arm_smmu_device *smmu)
 {
 	if (pm_runtime_enabled(smmu->dev))
@@ -133,7 +127,8 @@ static inline void arm_smmu_rpm_put(struct arm_smmu_device *smmu)
 {
 	if (pm_runtime_enabled(smmu->dev)) {
 		pm_runtime_mark_last_busy(smmu->dev);
-		pm_runtime_put_autosuspend(smmu->dev);
+		__pm_runtime_put_autosuspend(smmu->dev);
+
 	}
 }
 
@@ -159,165 +154,8 @@ static struct arm_smmu_domain *to_smmu_domain(struct iommu_domain *dom)
 	return container_of(dom, struct arm_smmu_domain, domain);
 }
 
-static struct arm_smmu_domain *cb_cfg_to_smmu_domain(struct arm_smmu_cfg *cfg)
-{
-	return container_of(cfg, struct arm_smmu_domain, cfg);
-}
-
-static void parse_driver_options(struct arm_smmu_device *smmu)
-{
-	int i = 0;
-
-	do {
-		if (of_property_read_bool(smmu->dev->of_node,
-						arm_smmu_options[i].prop)) {
-			smmu->options |= arm_smmu_options[i].opt;
-			dev_dbg(smmu->dev, "option %s\n",
-				arm_smmu_options[i].prop);
-		}
-	} while (arm_smmu_options[++i].opt);
-}
-
-static bool is_iommu_pt_coherent(struct arm_smmu_domain *smmu_domain)
-{
-	if (smmu_domain->force_coherent_walk)
-		return true;
-	else if (smmu_domain->smmu && smmu_domain->smmu->dev)
-		return dev_is_dma_coherent(smmu_domain->smmu->dev);
-	return false;
-}
-
-static bool arm_smmu_has_secure_vmid(struct arm_smmu_domain *smmu_domain)
-{
-	return (smmu_domain->secure_vmid != VMID_INVAL);
-}
-
-#ifdef CONFIG_ARM_SMMU_SELFTEST
-
-static int selftest;
-module_param_named(selftest, selftest, int, 0644);
-static int irq_count;
-
-struct arm_smmu_cf_selftest_data {
-	struct arm_smmu_device *smmu;
-	int cbndx;
-};
-
-static DECLARE_WAIT_QUEUE_HEAD(wait_int);
-static irqreturn_t arm_smmu_cf_selftest(int irq, void *data)
-{
-	u32 fsr;
-	struct irq_data *irq_data = irq_get_irq_data(irq);
-	struct arm_smmu_cf_selftest_data *cb_data = data;
-	struct arm_smmu_device *smmu = cb_data->smmu;
-	int idx = cb_data->cbndx;
-	unsigned long hwirq = ULONG_MAX;
-
-	fsr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSR);
-
-	irq_count++;
-	if (irq_data)
-		hwirq = irq_data->hwirq;
-	pr_info("Interrupt (irq:%d hwirq:%ld) received, fsr:0x%x\n",
-				irq, hwirq, fsr);
-
-	arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_FSR, fsr);
-
-	wake_up(&wait_int);
-	return IRQ_HANDLED;
-}
-
-static void arm_smmu_interrupt_selftest(struct arm_smmu_device *smmu)
-{
-	int cb;
-	int cb_count = 0;
-	struct arm_smmu_cf_selftest_data *cb_data;
-
-	if (!selftest)
-		return;
-
-	cb = smmu->num_s2_context_banks;
-
-	if (smmu->version < ARM_SMMU_V2)
-		return;
-
-	cb_data = kmalloc(sizeof(*cb_data), GFP_KERNEL);
-	if (!cb_data)
-		return;
-	cb_data->smmu = smmu;
-
-	for_each_clear_bit_from(cb, smmu->context_map,
-				smmu->num_context_banks) {
-		int irq;
-		int ret;
-		u32 reg;
-		u32 reg_orig;
-		int irq_cnt;
-
-		irq = smmu->irqs[cb];
-		cb_data->cbndx = cb;
-
-		ret = request_threaded_irq(irq, NULL, arm_smmu_cf_selftest,
-				IRQF_ONESHOT | IRQF_SHARED,
-				"arm-smmu-context-fault", cb_data);
-		if (ret < 0) {
-			dev_err(smmu->dev,
-				"Failed to request cntx IRQ %d (%u)\n",
-				cb, irq);
-			continue;
-		}
-
-		cb_count++;
-		irq_cnt = irq_count;
-
-		reg_orig = arm_smmu_cb_read(smmu, cb, ARM_SMMU_CB_SCTLR);
-		reg = reg_orig | ARM_SMMU_SCTLR_CFIE | ARM_SMMU_SCTLR_CFRE;
-
-		arm_smmu_cb_write(smmu, cb, ARM_SMMU_CB_SCTLR, reg);
-		dev_info(smmu->dev, "Testing cntx %d irq %d\n", cb, irq);
-
-		/* Make sure ARM_SMMU_CB_SCTLR is configured */
-		wmb();
-		arm_smmu_cb_write(smmu, cb, ARM_SMMU_CB_FSRRESTORE,
-				ARM_SMMU_CB_FSR_TF);
-
-		if (!wait_event_timeout(wait_int, (irq_count > irq_cnt),
-					msecs_to_jiffies(1000))) {
-			u32 fsr;
-
-			fsr = arm_smmu_cb_read(smmu, cb, ARM_SMMU_CB_FSR);
-			dev_info(smmu->dev, "timeout cb:%d, irq:%d, fsr:0x%x\n",
-				 cb, irq_cnt, fsr);
-
-			if (!fsr)
-				dev_err(smmu->dev, "SCTLR  = 0x%08x\n",
-					arm_smmu_cb_read(smmu, cb,
-							 ARM_SMMU_CB_SCTLR));
-		}
-
-		/* Make sure ARM_SMMU_CB_FSRRESTORE is written to */
-		wmb();
-		arm_smmu_cb_write(smmu, cb, ARM_SMMU_CB_SCTLR, reg_orig);
-		free_irq(irq, cb_data);
-	}
-
-	kfree(cb_data);
-	dev_info(smmu->dev,
-			"Interrupt selftest completed...\n");
-	dev_info(smmu->dev,
-			"Tested %d contexts, received %d interrupts\n",
-			cb_count, irq_count);
-	WARN_ON(cb_count != irq_count);
-	irq_count = 0;
-}
-#else
-static void arm_smmu_interrupt_selftest(struct arm_smmu_device *smmu)
-{
-}
-#endif
-
 static struct platform_driver arm_smmu_driver;
-static struct qcom_iommu_ops arm_smmu_ops;
+static const struct iommu_ops arm_smmu_ops;
 
 #ifdef CONFIG_ARM_SMMU_LEGACY_DT_BINDINGS
 static struct device_node *dev_get_dev_node(struct device *dev)
@@ -412,68 +250,33 @@ static int arm_smmu_register_legacy_master(struct device *dev,
 }
 #endif /* CONFIG_ARM_SMMU_LEGACY_DT_BINDINGS */
 
-static int __arm_smmu_alloc_cb(unsigned long *map, int start, int end,
-			       struct device *dev,
-			       struct arm_smmu_domain *smmu_domain)
-{
-	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(dev);
-	struct arm_smmu_master_cfg *cfg = dev_iommu_priv_get(dev);
-	struct arm_smmu_device *smmu = cfg->smmu;
-	int idx;
-	int i;
-
-	for_each_cfg_sme(cfg, fwspec, i, idx) {
-		if (smmu->s2crs[idx].pinned)
-			return smmu->s2crs[idx].cbndx;
-	}
-
-	return __arm_smmu_alloc_bitmap(map, start, end);
-}
-
 static void __arm_smmu_free_bitmap(unsigned long *map, int idx)
 {
 	clear_bit(idx, map);
 }
 
 /* Wait for any pending TLB invalidations to complete */
-static int __arm_smmu_tlb_sync(struct arm_smmu_device *smmu, int page,
+static void __arm_smmu_tlb_sync(struct arm_smmu_device *smmu, int page,
 				int sync, int status)
 {
-	unsigned int inc, delay;
+	unsigned int spin_cnt, delay;
 	u32 reg;
 
-	/*
-	 * Allowing an unbounded number of sync requests to be submitted when a
-	 * TBU is not processing sync requests can cause a TBU's command queue
-	 * to fill up. Once the queue is full, subsequent sync requests can
-	 * stall the CPU indefinitely. Avoid this by gating subsequent sync
-	 * requests after the first sync timeout on an SMMU.
-	 */
-	if (IS_ENABLED(CONFIG_IOMMU_TLBSYNC_DEBUG) &&
-	    test_bit(0, &smmu->sync_timed_out))
-		return -EINVAL;
+	if (smmu->impl && unlikely(smmu->impl->tlb_sync))
+		return smmu->impl->tlb_sync(smmu, page, sync, status);
 
 	arm_smmu_writel(smmu, page, sync, QCOM_DUMMY_VAL);
-	for (delay = 1, inc = 1; delay < TLB_LOOP_TIMEOUT; delay += inc) {
-		reg = arm_smmu_readl(smmu, page, status);
-		if (!(reg & ARM_SMMU_sTLBGSTATUS_GSACTIVE))
-			return 0;
-
-		cpu_relax();
-		udelay(inc);
-		if (inc < TLB_LOOP_INC_MAX)
-			inc *= 2;
+	for (delay = 1; delay < TLB_LOOP_TIMEOUT; delay *= 2) {
+		for (spin_cnt = TLB_SPIN_COUNT; spin_cnt > 0; spin_cnt--) {
+			reg = arm_smmu_readl(smmu, page, status);
+			if (!(reg & ARM_SMMU_sTLBGSTATUS_GSACTIVE))
+				return;
+			cpu_relax();
+		}
+		udelay(delay);
 	}
-
-	if (IS_ENABLED(CONFIG_IOMMU_TLBSYNC_DEBUG) &&
-	    test_and_set_bit_lock(0, &smmu->sync_timed_out))
-		goto out;
-
-	trace_tlbsync_timeout(smmu->dev);
-	if (smmu->impl && smmu->impl->tlb_sync_timeout)
-		smmu->impl->tlb_sync_timeout(smmu);
-out:
-	return -EINVAL;
+	dev_err_ratelimited(smmu->dev,
+			    "TLB sync timed out -- SMMU may be deadlocked\n");
 }
 
 static void arm_smmu_tlb_sync_global(struct arm_smmu_device *smmu)
@@ -481,10 +284,8 @@ static void arm_smmu_tlb_sync_global(struct arm_smmu_device *smmu)
 	unsigned long flags;
 
 	spin_lock_irqsave(&smmu->global_sync_lock, flags);
-	if (__arm_smmu_tlb_sync(smmu, ARM_SMMU_GR0, ARM_SMMU_GR0_sTLBGSYNC,
-				ARM_SMMU_GR0_sTLBGSTATUS))
-		dev_err_ratelimited(smmu->dev,
-				    "TLB global sync failed!\n");
+	__arm_smmu_tlb_sync(smmu, ARM_SMMU_GR0, ARM_SMMU_GR0_sTLBGSYNC,
+			    ARM_SMMU_GR0_sTLBGSTATUS);
 	spin_unlock_irqrestore(&smmu->global_sync_lock, flags);
 }
 
@@ -493,14 +294,10 @@ static void arm_smmu_tlb_sync_context(struct arm_smmu_domain *smmu_domain)
 	struct arm_smmu_device *smmu = smmu_domain->smmu;
 	unsigned long flags;
 
-	spin_lock_irqsave(&smmu_domain->sync_lock, flags);
-	if (__arm_smmu_tlb_sync(smmu, ARM_SMMU_CB(smmu, smmu_domain->cfg.cbndx),
-				ARM_SMMU_CB_TLBSYNC, ARM_SMMU_CB_TLBSTATUS))
-		dev_err_ratelimited(smmu->dev,
-				"TLB sync on cb%d failed for device %s\n",
-				smmu_domain->cfg.cbndx,
-				dev_name(smmu_domain->dev));
-	spin_unlock_irqrestore(&smmu_domain->sync_lock, flags);
+	spin_lock_irqsave(&smmu_domain->cb_lock, flags);
+	__arm_smmu_tlb_sync(smmu, ARM_SMMU_CB(smmu, smmu_domain->cfg.cbndx),
+			    ARM_SMMU_CB_TLBSYNC, ARM_SMMU_CB_TLBSTATUS);
+	spin_unlock_irqrestore(&smmu_domain->cb_lock, flags);
 }
 
 static void arm_smmu_tlb_inv_context_s1(void *cookie)
@@ -511,11 +308,9 @@ static void arm_smmu_tlb_inv_context_s1(void *cookie)
 	 * current CPU are visible beforehand.
 	 */
 	wmb();
-	trace_tlbi_start(smmu_domain);
 	arm_smmu_cb_write(smmu_domain->smmu, smmu_domain->cfg.cbndx,
 			  ARM_SMMU_CB_S1_TLBIASID, smmu_domain->cfg.asid);
 	arm_smmu_tlb_sync_context(smmu_domain);
-	trace_tlbi_end(smmu_domain);
 }
 
 static void arm_smmu_tlb_inv_context_s2(void *cookie)
@@ -659,159 +454,6 @@ static const struct iommu_flush_ops arm_smmu_s2_tlb_ops_v1 = {
 	.tlb_add_page	= arm_smmu_tlb_add_page_s2_v1,
 };
 
-static void print_fault_regs(struct arm_smmu_domain *smmu_domain,
-		struct arm_smmu_device *smmu, int idx)
-{
-	u32 fsr, fsynr0, fsynr1, cbfrsynra;
-	unsigned long iova;
-	struct arm_smmu_cfg *cfg = smmu->cbs[idx].cfg;
-	bool stage1 = cfg->cbar != CBAR_TYPE_S2_TRANS;
-
-	fsr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSR);
-	fsynr0 = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSYNR0);
-	fsynr1 = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSYNR1);
-	iova = arm_smmu_cb_readq(smmu, idx, ARM_SMMU_CB_FAR);
-	cbfrsynra = arm_smmu_gr1_read(smmu, ARM_SMMU_GR1_CBFRSYNRA(idx));
-
-	dev_err(smmu->dev, "Unhandled arm-smmu context fault from %s!\n",
-		dev_name(smmu_domain->dev));
-	dev_err(smmu->dev, "FAR    = 0x%016lx\n",
-		iova);
-	dev_err(smmu->dev, "PAR    = 0x%pK\n",
-		(void *) arm_smmu_cb_readq(smmu, idx, ARM_SMMU_CB_PAR));
-
-	dev_err(smmu->dev,
-		"FSR    = 0x%08x [%s%s%s%s%s%s%s%s%s%s]\n",
-		fsr,
-		(fsr & ARM_SMMU_CB_FSR_TF) ?  (fsynr0 & ARM_SMMU_CB_FSYNR0_WNR ?
-				 "TF W " : "TF R ") : "",
-		(fsr & ARM_SMMU_CB_FSR_AFF) ? "AFF " : "",
-		(fsr & ARM_SMMU_CB_FSR_PF) ? (fsynr0 & ARM_SMMU_CB_FSYNR0_WNR ?
-				"PF W " : "PF R ") : "",
-		(fsr & ARM_SMMU_CB_FSR_EF) ? "EF " : "",
-		(fsr & ARM_SMMU_CB_FSR_TLBMCF) ? "TLBMCF " : "",
-		(fsr & ARM_SMMU_CB_FSR_TLBLKF) ? "TLBLKF " : "",
-		(fsr & ARM_SMMU_CB_FSR_ASF) ? "ASF " : "",
-		(fsr & ARM_SMMU_CB_FSR_UUT) ? "UUT " : "",
-		(fsr & ARM_SMMU_CB_FSR_SS) ? "SS " : "",
-		(fsr & ARM_SMMU_CB_FSR_MULTI) ? "MULTI " : "");
-
-	dev_err(smmu->dev, "FSYNR0    = 0x%x\n", fsynr0);
-	dev_err(smmu->dev, "FSYNR1    = 0x%x\n", fsynr1);
-	dev_err(smmu->dev, "context bank#    = 0x%x\n", idx);
-
-	if (cfg->fmt == ARM_SMMU_CTX_FMT_AARCH32_S) {
-		dev_err(smmu->dev, "TTBR0  = 0x%pK\n",
-			(void *) (unsigned long)
-			arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_TTBR0));
-		dev_err(smmu->dev, "TTBR1  = 0x%pK\n",
-			(void *) (unsigned long)
-			arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_TTBR1));
-	} else {
-		dev_err(smmu->dev, "TTBR0  = 0x%pK\n",
-			(void *) arm_smmu_cb_readq(smmu, idx,
-						   ARM_SMMU_CB_TTBR0));
-		if (stage1)
-			dev_err(smmu->dev, "TTBR1  = 0x%pK\n",
-				(void *) arm_smmu_cb_readq(smmu, idx,
-							   ARM_SMMU_CB_TTBR1));
-	}
-
-	dev_err(smmu->dev, "SCTLR  = 0x%08x ACTLR  = 0x%08x\n",
-	       arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_SCTLR),
-	       arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_ACTLR));
-	dev_err(smmu->dev, "CBAR  = 0x%08x\n",
-		arm_smmu_gr1_read(smmu, ARM_SMMU_GR1_CBAR(idx)));
-	dev_err(smmu->dev, "MAIR0   = 0x%08x MAIR1   = 0x%08x\n",
-	       arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_S1_MAIR0),
-	       arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_S1_MAIR1));
-
-	dev_err(smmu->dev, "SID = 0x%x\n",
-		cbfrsynra & CBFRSYNRA_SID_MASK);
-	dev_err(smmu->dev, "Client info: BID=0x%lx, PID=0x%lx, MID=0x%lx\n",
-		FIELD_GET(ARM_SMMU_FSYNR1_BID, fsynr1),
-		FIELD_GET(ARM_SMMU_FSYNR1_PID, fsynr1),
-		FIELD_GET(ARM_SMMU_FSYNR1_MID, fsynr1));
-}
-
-/*
- * Iommu HW has generated a fault. If HW and SW states are in sync,
- * then a SW page table walk should yield 0.
- *
- * WARNING!!! This check is racy!!!!
- * For a faulting address x, the dma layer mapping may map address x
- * into the iommu page table in parallel to the fault handler running.
- * This is frequently seen due to dma-iommu's address reuse policy.
- * Thus, arm_smmu_iova_to_phys() returning nonzero is not necessarily
- * indicative of an issue.
- */
-static void arm_smmu_verify_fault(struct arm_smmu_domain *smmu_domain,
-	struct arm_smmu_device *smmu, int idx)
-{
-	u32 fsynr, cbfrsynra;
-	unsigned long iova;
-	struct iommu_domain *domain = &smmu_domain->domain;
-	phys_addr_t phys_soft;
-	phys_addr_t phys_stimu, phys_hard_priv, phys_stimu_post_tlbiall;
-	unsigned long flags = 0;
-	struct qcom_iommu_atos_txn txn = {0};
-
-	fsynr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSYNR0);
-	iova = arm_smmu_cb_readq(smmu, idx, ARM_SMMU_CB_FAR);
-	cbfrsynra = arm_smmu_gr1_read(smmu, ARM_SMMU_GR1_CBFRSYNRA(idx));
-
-	phys_soft = arm_smmu_iova_to_phys(domain, iova);
-	dev_err(smmu->dev, "soft iova-to-phys=%pa\n", &phys_soft);
-
-	/* Get the transaction type */
-	if (fsynr & ARM_SMMU_CB_FSYNR0_WNR)
-		flags |= IOMMU_TRANS_WRITE;
-	if (fsynr & ARM_SMMU_CB_FSYNR0_PNU)
-		flags |= IOMMU_TRANS_PRIV;
-	if (fsynr & ARM_SMMU_CB_FSYNR0_IND)
-		flags |= IOMMU_TRANS_INST;
-
-	txn.addr = iova;
-	txn.flags = flags;
-	txn.id = cbfrsynra & CBFRSYNRA_SID_MASK;
-
-	/* Now replicate the faulty transaction */
-	phys_stimu = arm_smmu_iova_to_phys_hard(domain, &txn);
-
-	/*
-	 * If the replicated transaction fails, it could be due to legitimate
-	 * unmapped access (translation fault) or stale TLB with insufficient
-	 * privileges (permission fault). Try ATOS operation with full access
-	 * privileges to rule out stale entry with insufficient privileges case.
-	 */
-	if (!phys_stimu) {
-		txn.flags = QCOM_IOMMU_ATOS_TRANS_DEFAULT |
-				QCOM_IOMMU_ATOS_TRANS_PRIV;
-		phys_hard_priv = arm_smmu_iova_to_phys_hard(domain, &txn);
-	}
-
-	/* Now replicate the faulty transaction post tlbiall */
-	iommu_flush_iotlb_all(domain);
-	txn.flags = flags;
-	phys_stimu_post_tlbiall = arm_smmu_iova_to_phys_hard(domain, &txn);
-
-	if (!phys_stimu && phys_hard_priv) {
-		dev_err(smmu->dev,
-			"ATOS results differed across access privileges...\n"
-			"Before: %pa After: %pa\n",
-			&phys_stimu, &phys_hard_priv);
-	}
-
-	if (phys_stimu != phys_stimu_post_tlbiall) {
-		dev_err(smmu->dev,
-			"ATOS results differed across TLBIALL...\n"
-			"Before: %pa After: %pa\n", &phys_stimu,
-						&phys_stimu_post_tlbiall);
-	}
-
-	dev_err(smmu->dev, "hard iova-to-phys (ATOS)=%pa\n",
-		phys_stimu ? &phys_stimu : &phys_stimu_post_tlbiall);
-}
 
 void arm_smmu_read_context_fault_info(struct arm_smmu_device *smmu, int idx,
 				      struct arm_smmu_context_fault_info *cfi)
@@ -825,7 +467,7 @@ void arm_smmu_read_context_fault_info(struct arm_smmu_device *smmu, int idx,
 void arm_smmu_print_context_fault_info(struct arm_smmu_device *smmu, int idx,
 				       const struct arm_smmu_context_fault_info *cfi)
 {
-	dev_dbg(smmu->dev,
+	dev_err(smmu->dev,
 		"Unhandled context fault: fsr=0x%x, iova=0x%08lx, fsynr=0x%x, cbfrsynra=0x%x, cb=%d\n",
 		cfi->fsr, cfi->iova, cfi->fsynr, cfi->cbfrsynra, idx);
 
@@ -856,188 +498,35 @@ void arm_smmu_print_context_fault_info(struct arm_smmu_device *smmu, int idx,
 		(u32)FIELD_GET(ARM_SMMU_CB_FSYNR0_PLVL, cfi->fsynr));
 }
 
-static int report_iommu_fault_helper(struct arm_smmu_domain *smmu_domain,
-	struct arm_smmu_device *smmu, int idx)
-{
-	u32 fsr, fsynr;
-	unsigned long iova;
-	int flags;
-
-	fsr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSR);
-	fsynr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSYNR0);
-	iova = arm_smmu_cb_readq(smmu, idx, ARM_SMMU_CB_FAR);
-
-	flags = fsynr & ARM_SMMU_CB_FSYNR0_WNR ?
-		IOMMU_FAULT_WRITE : IOMMU_FAULT_READ;
-	if (fsr & ARM_SMMU_CB_FSR_TF)
-		flags |= IOMMU_FAULT_TRANSLATION;
-	if (fsr & ARM_SMMU_CB_FSR_PF)
-		flags |= IOMMU_FAULT_PERMISSION;
-	if (fsr & ARM_SMMU_CB_FSR_EF)
-		flags |= IOMMU_FAULT_EXTERNAL;
-	if (fsr & ARM_SMMU_CB_FSR_SS)
-		flags |= IOMMU_FAULT_TRANSACTION_STALLED;
-
-
-	return report_iommu_fault(&smmu_domain->domain,
-				 smmu->dev, iova, flags);
-}
-
-static int arm_smmu_get_fault_ids(struct iommu_domain *domain,
-			struct qcom_iommu_fault_ids *f_ids)
-{
-	struct arm_smmu_domain *smmu_domain;
-	struct arm_smmu_device *smmu;
-	u32 fsr, fsynr1;
-	int idx, ret;
-
-	if (!domain || !f_ids)
-		return -EINVAL;
-
-	smmu_domain = to_smmu_domain(domain);
-	smmu = smmu_domain->smmu;
-	idx = smmu_domain->cfg.cbndx;
-
-	ret = arm_smmu_rpm_get(smmu);
-	if (ret < 0)
-		return ret;
-
-	fsr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSR);
-
-	if (!(fsr & ARM_SMMU_CB_FSR_FAULT)) {
-		arm_smmu_rpm_put(smmu);
-		return -EINVAL;
-	}
-
-	fsynr1 = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSYNR1);
-	arm_smmu_rpm_put(smmu);
-
-	f_ids->bid = FIELD_GET(ARM_SMMU_FSYNR1_BID, fsynr1);
-	f_ids->pid = FIELD_GET(ARM_SMMU_FSYNR1_PID, fsynr1);
-	f_ids->mid = FIELD_GET(ARM_SMMU_FSYNR1_MID, fsynr1);
-
-	return 0;
-}
-
-#ifdef CONFIG_ARM_SMMU_CONTEXT_FAULT_RETRY
-/*
- * Retry faulting address after tlb invalidate.
- * Applicable to:  Waipio
- */
-static irqreturn_t arm_smmu_context_fault_retry(struct arm_smmu_domain *smmu_domain)
-{
-	struct arm_smmu_device *smmu = smmu_domain->smmu;
-	int idx = smmu_domain->cfg.cbndx;
-	u64 iova;
-	u32 fsr;
-
-	if (!(smmu->options & ARM_SMMU_OPT_CONTEXT_FAULT_RETRY) ||
-	    (smmu_domain->fault_model.no_stall))
-		return IRQ_NONE;
-
-	iova = arm_smmu_cb_readq(smmu, idx, ARM_SMMU_CB_FAR);
-	fsr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSR);
-
-	if (iova != smmu_domain->prev_fault_address ||
-			!smmu_domain->fault_retry_counter) {
-		smmu_domain->prev_fault_address = iova;
-		smmu_domain->fault_retry_counter++;
-		arm_smmu_tlb_inv_context_s1(smmu_domain);
-		arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_FSR, fsr);
-		/*
-		 * Barrier required to ensure that the FSR is cleared
-		 * before resuming SMMU operation
-		 */
-		wmb();
-		arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_RESUME,
-					ARM_SMMU_RESUME_RESUME);
-		return IRQ_HANDLED;
-	}
-
-	return IRQ_NONE;
-}
-#else
-static irqreturn_t arm_smmu_context_fault_retry(struct arm_smmu_domain *smmu_domain)
-{
-	return IRQ_NONE;
-}
-#endif
-
 static irqreturn_t arm_smmu_context_fault(int irq, void *dev)
 {
-	u32 fsr;
+	struct arm_smmu_context_fault_info cfi;
 	struct arm_smmu_domain *smmu_domain = dev;
 	struct arm_smmu_device *smmu = smmu_domain->smmu;
-	int idx = smmu_domain->cfg.cbndx;
-	static DEFINE_RATELIMIT_STATE(_rs,
-				      DEFAULT_RATELIMIT_INTERVAL,
+	static DEFINE_RATELIMIT_STATE(rs, DEFAULT_RATELIMIT_INTERVAL,
 				      DEFAULT_RATELIMIT_BURST);
+	int idx = smmu_domain->cfg.cbndx;
 	int ret;
 
-	ret = arm_smmu_rpm_get(smmu);
-	if (ret < 0)
+	arm_smmu_read_context_fault_info(smmu, idx, &cfi);
+
+	if (!(cfi.fsr & ARM_SMMU_CB_FSR_FAULT))
 		return IRQ_NONE;
 
-	fsr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSR);
-	if (!(fsr & ARM_SMMU_CB_FSR_FAULT)) {
-		ret = IRQ_NONE;
-		goto out_power_off;
+	ret = report_iommu_fault(&smmu_domain->domain, NULL, cfi.iova,
+		cfi.fsynr & ARM_SMMU_CB_FSYNR0_WNR ? IOMMU_FAULT_WRITE : IOMMU_FAULT_READ);
+
+	if (ret == -ENOSYS && __ratelimit(&rs))
+		arm_smmu_print_context_fault_info(smmu, idx, &cfi);
+
+	arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_FSR, cfi.fsr);
+
+	if (cfi.fsr & ARM_SMMU_CB_FSR_SS) {
+		arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_RESUME,
+				  ret == -EAGAIN ? 0 : ARM_SMMU_RESUME_TERMINATE);
 	}
 
-	if ((smmu->options & ARM_SMMU_OPT_FATAL_ASF) &&
-			(fsr & ARM_SMMU_CB_FSR_ASF)) {
-		dev_err(smmu->dev,
-			"Took an address size fault.  Refusing to recover.\n");
-		BUG();
-	}
-
-	ret = arm_smmu_context_fault_retry(smmu_domain);
-	if (ret == IRQ_HANDLED)
-		goto out_power_off;
-
-	/*
-	 * If the fault helper returns -ENOSYS, then no client fault helper was
-	 * registered. In that case, print the default report.
-	 *
-	 * If the client returns -EBUSY, do not clear FSR and do not RESUME
-	 * if stalled. This is required to keep the IOMMU client stalled on
-	 * the outstanding fault. This gives the client a chance to take any
-	 * debug action and then terminate the stalled transaction.
-	 * So, the sequence in case of stall on fault should be:
-	 * 1) Do not clear FSR or write to RESUME here
-	 * 2) Client takes any debug action
-	 * 3) Client terminates the stalled transaction and resumes the IOMMU
-	 * 4) Client clears FSR. The FSR should only be cleared after 3) and
-	 *    not before so that the fault remains outstanding. This ensures
-	 *    SCTLR.HUPCF has the desired effect if subsequent transactions also
-	 *    need to be terminated.
-	 */
-	ret = report_iommu_fault_helper(smmu_domain, smmu, idx);
-	if (ret == -ENOSYS) {
-		if (__ratelimit(&_rs)) {
-			print_fault_regs(smmu_domain, smmu, idx);
-			arm_smmu_verify_fault(smmu_domain, smmu, idx);
-		}
-		BUG_ON(!smmu_domain->fault_model.non_fatal);
-	}
-	if (ret != -EBUSY) {
-		arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_FSR, fsr);
-
-		/*
-		 * Barrier required to ensure that the FSR is cleared
-		 * before resuming SMMU operation
-		 */
-		wmb();
-
-		if (fsr & ARM_SMMU_CB_FSR_SS)
-			arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_RESUME,
-				  ARM_SMMU_RESUME_TERMINATE);
-	}
-
-	ret = IRQ_HANDLED;
-out_power_off:
-	arm_smmu_rpm_put(smmu);
-	return ret;
+	return IRQ_HANDLED;
 }
 
 static irqreturn_t arm_smmu_global_fault(int irq, void *dev)
@@ -1046,21 +535,14 @@ static irqreturn_t arm_smmu_global_fault(int irq, void *dev)
 	struct arm_smmu_device *smmu = dev;
 	static DEFINE_RATELIMIT_STATE(rs, DEFAULT_RATELIMIT_INTERVAL,
 				      DEFAULT_RATELIMIT_BURST);
-	int ret;
-
-	ret = arm_smmu_rpm_get(smmu);
-	if (ret < 0)
-		return IRQ_NONE;
 
 	gfsr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSR);
 	gfsynr0 = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSYNR0);
 	gfsynr1 = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSYNR1);
 	gfsynr2 = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSYNR2);
 
-	if (!gfsr) {
-		arm_smmu_rpm_put(smmu);
+	if (!gfsr)
 		return IRQ_NONE;
-	}
 
 	if (__ratelimit(&rs)) {
 		if (IS_ENABLED(CONFIG_ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT) &&
@@ -1077,7 +559,6 @@ static irqreturn_t arm_smmu_global_fault(int irq, void *dev)
 	}
 
 	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_sGFSR, gfsr);
-	arm_smmu_rpm_put(smmu);
 	return IRQ_HANDLED;
 }
 
@@ -1136,33 +617,6 @@ static void arm_smmu_init_context_bank(struct arm_smmu_domain *smmu_domain,
 			cb->mair[1] = pgtbl_cfg->arm_lpae_s1_cfg.mair >> 32;
 		}
 	}
-
-	memset(&cfg->sctlr, 0, sizeof(cfg->sctlr));
-	/*
-	 * Override cacheability, shareability, r/w allocation for
-	 * clients who are io-coherent. Otherwise set NSH to force io-coherency
-	 * to be disabled.
-	 * These settings only take effect during bypass mode, when sctlr.M = 0
-	 */
-	if (of_dma_is_coherent(smmu_domain->dev->of_node)) {
-		cfg->sctlr.wacfg = ARM_SMMU_SCTLR_WACFG_WA;
-		cfg->sctlr.racfg = ARM_SMMU_SCTLR_RACFG_RA;
-		cfg->sctlr.shcfg = ARM_SMMU_SCTLR_SHCFG_OSH;
-		cfg->sctlr.mtcfg = 1;
-		cfg->sctlr.memattr = ARM_SMMU_SCTLR_MEM_ATTR_OISH_WB_CACHE;
-	} else {
-		cfg->sctlr.shcfg = ARM_SMMU_SCTLR_SHCFG_NSH;
-	}
-
-	cfg->sctlr.cfre = !smmu_domain->fault_model.no_cfre;
-	cfg->sctlr.cfcfg = !smmu_domain->fault_model.no_stall;
-	cfg->sctlr.hupcf = smmu_domain->fault_model.hupcf;
-
-	if ((!smmu_domain->mapping_cfg.s1_bypass && !smmu_domain->delayed_s1_trans_enable) ||
-	    !stage1)
-		cfg->sctlr.m = 1;
-
-	cb->sctlr = arm_smmu_lpae_sctlr(cfg);
 }
 
 void arm_smmu_write_context_bank(struct arm_smmu_device *smmu, int idx)
@@ -1241,102 +695,23 @@ void arm_smmu_write_context_bank(struct arm_smmu_device *smmu, int idx)
 	}
 
 	/* SCTLR */
+	reg = ARM_SMMU_SCTLR_CFIE | ARM_SMMU_SCTLR_CFRE | ARM_SMMU_SCTLR_AFE |
+	      ARM_SMMU_SCTLR_TRE | ARM_SMMU_SCTLR_M;
+#ifdef CONFIG_OF_SIMPLEFB_EARLYCON
+	/* The immutable boot-only table has no IRQ owner. Fault recording stays on. */
+	if (smmu->myron_splash && cfg == &smmu->myron_splash->domain.cfg)
+		reg &= ~ARM_SMMU_SCTLR_CFIE;
+#endif
+	if (stage1)
+		reg |= ARM_SMMU_SCTLR_S1_ASIDPNE;
+	if (IS_ENABLED(CONFIG_CPU_BIG_ENDIAN))
+		reg |= ARM_SMMU_SCTLR_E;
+
 	if (smmu->impl && smmu->impl->write_sctlr)
-		smmu->impl->write_sctlr(smmu, idx, cb->sctlr);
+		smmu->impl->write_sctlr(smmu, idx, reg);
 	else
-		arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_SCTLR, cb->sctlr);
+		arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_SCTLR, reg);
 }
-
-/* This function assumes that the domain's init mutex is held */
-static int arm_smmu_get_dma_cookie(struct device *dev,
-				    struct arm_smmu_domain *smmu_domain,
-				    struct io_pgtable_ops *pgtbl_ops)
-{
-	bool fast = smmu_domain->mapping_cfg.fast;
-
-	/* DMA cookie is allocated by the IOMMU core for DMA domains. */
-	return fast ? fast_smmu_init_mapping(dev, &smmu_domain->domain, pgtbl_ops) : 0;
-}
-
-static void arm_smmu_put_dma_cookie(struct iommu_domain *domain)
-{
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-
-	/* DMA cookie is freed by the IOMMU core for DMA domains. */
-	if (smmu_domain->mapping_cfg.fast)
-		fast_smmu_put_dma_cookie(domain);
-}
-
-static void arm_smmu_log_new_table(void *cookie, void *virt, unsigned long iova, size_t granule)
-{
-	struct arm_smmu_domain *smmu_domain = cookie;
-
-	trace_iommu_pgtable_add(smmu_domain, iova, __pa(virt), granule);
-}
-
-static void arm_smmu_log_remove_table(void *cookie, void *virt, unsigned long iova, size_t granule)
-{
-	struct arm_smmu_domain *smmu_domain = cookie;
-
-	trace_iommu_pgtable_remove(smmu_domain, iova, __pa(virt), granule);
-}
-
-static void arm_smmu_tlb_add_walk_page(void *cookie, void *virt)
-{
-	struct arm_smmu_domain *smmu_domain = cookie;
-	struct page *page = virt_to_page(virt);
-	unsigned long flags;
-
-	spin_lock_irqsave(&smmu_domain->iotlb_gather_lock, flags);
-	smmu_domain->deferred_flush = true;
-	page->lru.next = smmu_domain->freelist;
-	smmu_domain->freelist = &page->lru;
-	spin_unlock_irqrestore(&smmu_domain->iotlb_gather_lock, flags);
-}
-
-static void arm_smmu_qcom_tlb_add_inv(void *cookie)
-{
-	struct arm_smmu_domain *smmu_domain = cookie;
-	unsigned long flags;
-
-	spin_lock_irqsave(&smmu_domain->iotlb_gather_lock, flags);
-	if (smmu_domain->skip_tlb_management) {
-		smmu_domain->deferred_flush = false;
-		spin_unlock_irqrestore(&smmu_domain->iotlb_gather_lock, flags);
-		return;
-	}
-	smmu_domain->deferred_flush = true;
-	spin_unlock_irqrestore(&smmu_domain->iotlb_gather_lock, flags);
-}
-
-static void arm_smmu_qcom_tlb_sync(void *cookie)
-{
-	struct arm_smmu_domain *smmu_domain = cookie;
-	unsigned long flags;
-
-	spin_lock_irqsave(&smmu_domain->iotlb_gather_lock, flags);
-	if (smmu_domain->skip_tlb_management) {
-		smmu_domain->deferred_flush = false;
-		spin_unlock_irqrestore(&smmu_domain->iotlb_gather_lock, flags);
-		return;
-	}
-	spin_unlock_irqrestore(&smmu_domain->iotlb_gather_lock, flags);
-
-	arm_smmu_rpm_get(smmu_domain->smmu);
-	__arm_smmu_flush_iotlb_all(&smmu_domain->domain, false);
-	arm_smmu_rpm_put(smmu_domain->smmu);
-}
-
-static const struct qcom_iommu_pgtable_log_ops arm_smmu_pgtable_log_ops = {
-	.log_new_table = arm_smmu_log_new_table,
-	.log_remove_table = arm_smmu_log_remove_table,
-};
-
-static const struct qcom_iommu_flush_ops arm_smmu_iotlb_ops = {
-	.tlb_add_walk_page = arm_smmu_tlb_add_walk_page,
-	.tlb_add_inv = arm_smmu_qcom_tlb_add_inv,
-	.tlb_sync = arm_smmu_qcom_tlb_sync,
-};
 
 static int arm_smmu_alloc_context_bank(struct arm_smmu_domain *smmu_domain,
 				       struct arm_smmu_device *smmu,
@@ -1345,134 +720,7 @@ static int arm_smmu_alloc_context_bank(struct arm_smmu_domain *smmu_domain,
 	if (smmu->impl && smmu->impl->alloc_context_bank)
 		return smmu->impl->alloc_context_bank(smmu_domain, smmu, dev, start);
 
-	return __arm_smmu_alloc_cb(smmu->context_map, start, smmu->num_context_banks, dev,
-				smmu_domain);
-}
-
-static irqreturn_t arm_smmu_context_fault_irq(int irq, void *dev)
-{
-	struct arm_smmu_domain *smmu_domain = dev;
-
-	/* call the handler that is requested in non-thread irq context */
-	if (smmu_domain->fault_handler_irq)
-		smmu_domain->fault_handler_irq(&smmu_domain->domain,
-				smmu_domain->handler_irq_token);
-
-	return IRQ_WAKE_THREAD;
-}
-
-static void *qcom_alloc_pages(void *cookie, size_t size, gfp_t gfp)
-{
-	unsigned long addr;
-	struct page *page = NULL;
-	struct arm_smmu_domain *domain = (void *)cookie;
-
-	if (!domain->secure_mem_pool)
-		return NULL;
-
-	addr = (unsigned long) gen_pool_alloc(domain->secure_mem_pool, size);
-	if (!addr)
-		return NULL;
-
-	page = pfn_to_page(PHYS_PFN(addr));
-	memset(page_address(page), 0, size);
-
-	return page_address(page);
-}
-
-static void qcom_free_pages(void *cookie, void *pages, size_t size)
-{
-	struct arm_smmu_domain *domain = (void *)cookie;
-	phys_addr_t phys;
-
-	if (pages == NULL)
-		return;
-
-	phys = virt_to_phys(pages);
-
-	if (domain->secure_mem_pool) {
-		memset(pages, 0, size);
-		gen_pool_free(domain->secure_mem_pool, (unsigned long) phys, size);
-	}
-}
-
-static struct gen_pool *lookup_pool_by_vmid_and_node(u32 vmid,
-						     struct device_node *mem_node)
-{
-	struct vmid_pool_entry *entry;
-
-	mutex_lock(&vmid_pool_lock);
-	list_for_each_entry(entry, &vmid_pool_list, list) {
-		if (entry->vmid == vmid && entry->mem_node == mem_node) {
-			entry->refcount++;
-			mutex_unlock(&vmid_pool_lock);
-			return entry->pool;
-		}
-	}
-	mutex_unlock(&vmid_pool_lock);
-
-	return NULL;
-}
-
-static struct vmid_pool_entry *find_vmid_pool_entry_nolock(u32 vmid,
-							   struct device_node *mem_node)
-{
-	struct vmid_pool_entry *entry;
-
-	list_for_each_entry(entry, &vmid_pool_list, list) {
-		if (entry->vmid == vmid && entry->mem_node == mem_node)
-			return entry;
-	}
-	return NULL;
-}
-
-static struct vmid_pool_entry *lookup_pool_by_vmid_only(u32 vmid)
-{
-	struct vmid_pool_entry *entry;
-
-	mutex_lock(&vmid_pool_lock);
-	list_for_each_entry(entry, &vmid_pool_list, list) {
-		if (entry->vmid == vmid) {
-			mutex_unlock(&vmid_pool_lock);
-			return entry;
-		}
-	}
-	mutex_unlock(&vmid_pool_lock);
-
-	return NULL;
-}
-
-static void gen_pool_destroy_for_vmid(u32 vmid)
-{
-	struct vmid_pool_entry *entry, *tmp;
-
-	mutex_lock(&vmid_pool_lock);
-	list_for_each_entry_safe(entry, tmp, &vmid_pool_list, list) {
-		if (entry->vmid == vmid) {
-			entry->refcount--;
-			if (entry->refcount <= 0) {
-				list_del(&entry->list);
-				if (entry->pool)
-					gen_pool_destroy(entry->pool);
-				kfree(entry);
-			}
-			mutex_unlock(&vmid_pool_lock);
-			return;
-		}
-	}
-	mutex_unlock(&vmid_pool_lock);
-}
-
-static void setup_secure_allocators(struct io_pgtable_cfg *cfg,
-				    struct arm_smmu_domain *smmu_domain)
-{
-	if (smmu_domain->secure_mem_pool) {
-		cfg->alloc = qcom_alloc_pages;
-		cfg->free  = qcom_free_pages;
-	} else {
-		cfg->alloc = NULL;
-		cfg->free  = NULL;
-	}
+	return __arm_smmu_alloc_bitmap(smmu->context_map, start, smmu->num_context_banks);
 }
 
 static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
@@ -1482,24 +730,15 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 	int irq, start, ret = 0;
 	unsigned long ias, oas;
 	struct io_pgtable_ops *pgtbl_ops;
+	struct io_pgtable_cfg pgtbl_cfg;
 	enum io_pgtable_fmt fmt;
 	struct iommu_domain *domain = &smmu_domain->domain;
 	struct arm_smmu_cfg *cfg = &smmu_domain->cfg;
-	struct qcom_io_pgtable_info *pgtbl_info = &smmu_domain->pgtbl_info;
-	struct io_pgtable_cfg *pgtbl_cfg = &pgtbl_info->cfg;
 	irqreturn_t (*context_fault)(int irq, void *dev);
 
 	mutex_lock(&smmu_domain->init_mutex);
 	if (smmu_domain->smmu)
 		goto out_unlock;
-
-	smmu_domain->dev = dev;
-	ret = arm_smmu_setup_default_domain(dev, domain);
-	if (ret) {
-		dev_err(dev, "%s: default domain setup failed\n",
-			__func__);
-		goto out_unlock;
-	}
 
 	/*
 	 * Mapping the requested stage onto what we support is surprisingly
@@ -1557,9 +796,7 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 		ias = smmu->va_size;
 		oas = smmu->ipa_size;
 		if (cfg->fmt == ARM_SMMU_CTX_FMT_AARCH64) {
-			fmt = QCOM_ARM_64_LPAE_S1;
-			if (smmu->options & ARM_SMMU_OPT_3LVL_TABLES)
-				ias = min(ias, 39UL);
+			fmt = ARM_64_LPAE_S1;
 		} else if (cfg->fmt == ARM_SMMU_CTX_FMT_AARCH32_L) {
 			fmt = ARM_32_LPAE_S1;
 			ias = min(ias, 32UL);
@@ -1598,17 +835,6 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 		goto out_unlock;
 	}
 
-	if (smmu_domain->mapping_cfg.fast) {
-		fmt = ARM_V8L_FAST;
-		ret = qcom_iommu_get_fast_iova_range(dev,
-					&pgtbl_info->iova_base,
-					&pgtbl_info->iova_end);
-		if (ret < 0)
-			goto out_unlock;
-	} else if (arm_smmu_has_secure_vmid(smmu_domain)) {
-		pgtbl_info->vmid = smmu_domain->secure_vmid;
-	}
-
 	ret = arm_smmu_alloc_context_bank(smmu_domain, smmu, dev, start);
 	if (ret < 0) {
 		goto out_unlock;
@@ -1629,49 +855,48 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 	else
 		cfg->asid = cfg->cbndx;
 
-	pgtbl_info->iommu_tlb_ops = &arm_smmu_iotlb_ops;
-	pgtbl_info->pgtable_log_ops = &arm_smmu_pgtable_log_ops;
-	pgtbl_info->cfg = (struct io_pgtable_cfg) {
+	pgtbl_cfg = (struct io_pgtable_cfg) {
 		.pgsize_bitmap	= smmu->pgsize_bitmap,
 		.ias		= ias,
 		.oas		= oas,
-		.coherent_walk	= is_iommu_pt_coherent(smmu_domain),
+		.coherent_walk	= smmu->features & ARM_SMMU_FEAT_COHERENT_WALK,
 		.tlb		= smmu_domain->flush_ops,
 		.iommu_dev	= smmu->dev,
 	};
 
-	setup_secure_allocators(&pgtbl_info->cfg, smmu_domain);
-
 	if (smmu->impl && smmu->impl->init_context) {
-		ret = smmu->impl->init_context(smmu_domain, pgtbl_cfg, dev);
+		ret = smmu->impl->init_context(smmu_domain, &pgtbl_cfg, dev);
 		if (ret)
 			goto out_clear_smmu;
 	}
 
-	if (IS_ENABLED(CONFIG_QCOM_SMMU_IRGN0_ERRATA)) {
-		if (of_property_read_bool(smmu->dev->of_node, "qcom,irgn0-errata"))
-			pgtbl_cfg->quirks |= IO_PGTABLE_QUIRK_QCOM_TCR_IRGN_NC;
-	}
-
-	if (of_property_read_bool(smmu->dev->of_node,
-				  "qcom,outer-shareable-for-iommu-cache-errata"))
-		pgtbl_cfg->quirks |= IO_PGTABLE_QUIRK_QCOM_OSH_FOR_IOMMU_CACHE;
-
 	if (smmu_domain->pgtbl_quirks)
-		pgtbl_cfg->quirks |= smmu_domain->pgtbl_quirks;
+		pgtbl_cfg.quirks |= smmu_domain->pgtbl_quirks;
 
-	pgtbl_ops = qcom_alloc_io_pgtable_ops(fmt, pgtbl_info, smmu_domain);
+	pgtbl_ops = alloc_io_pgtable_ops(fmt, &pgtbl_cfg, smmu_domain);
 	if (!pgtbl_ops) {
 		ret = -ENOMEM;
 		goto out_clear_smmu;
 	}
 
-	smmu_domain->pgtbl_fmt = fmt;
-
+#ifdef CONFIG_OF_SIMPLEFB_EARLYCON
+	/* Keep the stock reserved display IOVA occupied when its DMA domain attaches. */
+	if (smmu->myron_splash && dev->of_node == smmu->myron_splash->master &&
+	    iommu_is_dma_domain(domain)) {
+		if (fmt != ARM_64_LPAE_S1 || !(pgtbl_cfg.pgsize_bitmap & SZ_4K))
+			ret = -EOPNOTSUPP;
+		else
+			ret = myron_map_scanout(pgtbl_ops);
+		if (ret) {
+			free_io_pgtable_ops(pgtbl_ops);
+			goto out_clear_smmu;
+		}
+	}
+#endif
 	/* Update the domain's page sizes to reflect the page table format */
-	domain->pgsize_bitmap = pgtbl_cfg->pgsize_bitmap;
+	domain->pgsize_bitmap = pgtbl_cfg.pgsize_bitmap;
 
-	if (pgtbl_cfg->quirks & IO_PGTABLE_QUIRK_ARM_TTBR1) {
+	if (pgtbl_cfg.quirks & IO_PGTABLE_QUIRK_ARM_TTBR1) {
 		domain->geometry.aperture_start = ~0UL << ias;
 		domain->geometry.aperture_end = ~0UL;
 	} else {
@@ -1680,23 +905,8 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 
 	domain->geometry.force_aperture = true;
 
-	ret = arm_smmu_get_dma_cookie(dev, smmu_domain, pgtbl_ops);
-	if (ret)
-		goto out_free_io_pgtable;
-
-	/*
-	 * Matches with call to arm_smmu_rpm_put in
-	 * arm_smmu_destroy_domain_context.
-	 */
-	if (smmu_domain->mapping_cfg.atomic) {
-		smmu_domain->rpm_always_on = true;
-		arm_smmu_rpm_get(smmu);
-	}
-
 	/* Initialise the context bank with our page table cfg */
-	arm_smmu_init_context_bank(smmu_domain, pgtbl_cfg);
-	if (smmu->impl && smmu->impl->init_context_bank)
-		smmu->impl->init_context_bank(smmu_domain, dev);
+	arm_smmu_init_context_bank(smmu_domain, &pgtbl_cfg);
 	arm_smmu_write_context_bank(smmu, cfg->cbndx);
 
 	/*
@@ -1710,9 +920,15 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 	else
 		context_fault = arm_smmu_context_fault;
 
-	ret = devm_request_threaded_irq(smmu->dev, irq, arm_smmu_context_fault_irq,
-					context_fault, IRQF_ONESHOT | IRQF_SHARED,
-					"arm-smmu-context-fault", smmu_domain);
+	if (smmu->impl && smmu->impl->context_fault_needs_threaded_irq)
+		ret = devm_request_threaded_irq(smmu->dev, irq, NULL,
+						context_fault,
+						IRQF_ONESHOT | IRQF_SHARED,
+						"arm-smmu-context-fault",
+						smmu_domain);
+	else
+		ret = devm_request_irq(smmu->dev, irq, context_fault, IRQF_SHARED,
+				       "arm-smmu-context-fault", smmu_domain);
 
 	if (ret < 0) {
 		dev_err(smmu->dev, "failed to request context IRQ %d (%u)\n",
@@ -1726,8 +942,6 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 	smmu_domain->pgtbl_ops = pgtbl_ops;
 	return 0;
 
-out_free_io_pgtable:
-	qcom_free_io_pgtable_ops(smmu_domain->pgtbl_ops);
 out_clear_smmu:
 	__arm_smmu_free_bitmap(smmu->context_map, cfg->cbndx);
 	smmu_domain->smmu = NULL;
@@ -1740,8 +954,7 @@ static void arm_smmu_destroy_domain_context(struct arm_smmu_domain *smmu_domain)
 {
 	struct arm_smmu_device *smmu = smmu_domain->smmu;
 	struct arm_smmu_cfg *cfg = &smmu_domain->cfg;
-	int ret, irq, i;
-	bool pinned = false;
+	int ret, irq;
 
 	if (!smmu)
 		return;
@@ -1749,13 +962,6 @@ static void arm_smmu_destroy_domain_context(struct arm_smmu_domain *smmu_domain)
 	ret = arm_smmu_rpm_get(smmu);
 	if (ret < 0)
 		return;
-
-	/*
-	 * Matches with call to arm_smmu_rpm_get in
-	 * arm_smmu_init_domain_contxt.
-	 */
-	if (smmu_domain->rpm_always_on)
-		arm_smmu_rpm_put(smmu);
 
 	/*
 	 * Disable the context bank and free the page tables before freeing
@@ -1769,19 +975,8 @@ static void arm_smmu_destroy_domain_context(struct arm_smmu_domain *smmu_domain)
 		devm_free_irq(smmu->dev, irq, smmu_domain);
 	}
 
-	qcom_free_io_pgtable_ops(smmu_domain->pgtbl_ops);
-
-	for (i = 0; i < smmu->num_mapping_groups; i++)
-		if ((cfg->cbndx == smmu->s2crs[i].cbndx) &&
-		    (smmu->s2crs[i].pinned)) {
-			pinned = true;
-		}
-
-	if (!pinned)
-		__arm_smmu_free_bitmap(smmu->context_map, cfg->cbndx);
-
-	if (smmu_domain->secure_mem_pool)
-		gen_pool_destroy_for_vmid(smmu_domain->secure_vmid);
+	free_io_pgtable_ops(smmu_domain->pgtbl_ops);
+	__arm_smmu_free_bitmap(smmu->context_map, cfg->cbndx);
 
 	arm_smmu_rpm_put(smmu);
 }
@@ -1789,6 +984,8 @@ static void arm_smmu_destroy_domain_context(struct arm_smmu_domain *smmu_domain)
 static struct iommu_domain *arm_smmu_domain_alloc_paging(struct device *dev)
 {
 	struct arm_smmu_domain *smmu_domain;
+	struct arm_smmu_master_cfg *cfg = dev_iommu_priv_get(dev);
+	struct arm_smmu_device *smmu = cfg->smmu;
 
 	/*
 	 * Allocate the domain and initialise some of its data structures.
@@ -1801,9 +998,7 @@ static struct iommu_domain *arm_smmu_domain_alloc_paging(struct device *dev)
 
 	mutex_init(&smmu_domain->init_mutex);
 	spin_lock_init(&smmu_domain->cb_lock);
-	spin_lock_init(&smmu_domain->sync_lock);
-	spin_lock_init(&smmu_domain->iotlb_gather_lock);
-	smmu_domain->secure_vmid = VMID_INVAL;
+	smmu_domain->domain.pgsize_bitmap = smmu->pgsize_bitmap;
 
 	return &smmu_domain->domain;
 }
@@ -1816,9 +1011,7 @@ static void arm_smmu_domain_free(struct iommu_domain *domain)
 	 * Free the domain resources. We assume that all devices have
 	 * already been detached.
 	 */
-	arm_smmu_put_dma_cookie(domain);
 	arm_smmu_destroy_domain_context(smmu_domain);
-	iommu_logger_unregister(NULL, domain);
 	kfree(smmu_domain);
 }
 
@@ -1845,8 +1038,7 @@ static void arm_smmu_write_s2cr(struct arm_smmu_device *smmu, int idx)
 
 	reg = FIELD_PREP(ARM_SMMU_S2CR_TYPE, s2cr->type) |
 	      FIELD_PREP(ARM_SMMU_S2CR_CBNDX, s2cr->cbndx) |
-	      FIELD_PREP(ARM_SMMU_S2CR_PRIVCFG, s2cr->privcfg) |
-	      FIELD_PREP(ARM_SMMU_S2CR_SHCFG, ARM_SMMU_S2CR_SHCFG_NSH);
+	      FIELD_PREP(ARM_SMMU_S2CR_PRIVCFG, s2cr->privcfg);
 
 	if (smmu->features & ARM_SMMU_FEAT_EXIDS && smmu->smrs &&
 	    smmu->smrs[idx].valid)
@@ -1912,7 +1104,7 @@ static int arm_smmu_find_sme(struct arm_smmu_device *smmu, u16 id, u16 mask)
 
 	/* Validating SMRs is... less so */
 	for (i = 0; i < smmu->num_mapping_groups; ++i) {
-		if (!smrs[i].used) {
+		if (!smrs[i].valid) {
 			/*
 			 * Note the first free entry we come across, which
 			 * we'll claim in the end if nothing else matches.
@@ -1945,40 +1137,14 @@ static int arm_smmu_find_sme(struct arm_smmu_device *smmu, u16 id, u16 mask)
 
 static bool arm_smmu_free_sme(struct arm_smmu_device *smmu, int idx)
 {
-	bool pinned = smmu->s2crs[idx].pinned;
-	u8 cbndx = smmu->s2crs[idx].cbndx;
-
 	if (--smmu->s2crs[idx].count)
 		return false;
 
 	smmu->s2crs[idx] = s2cr_init_val;
-	if (pinned) {
-		smmu->s2crs[idx].pinned = true;
-		smmu->s2crs[idx].cbndx = cbndx;
-	} else if (smmu->smrs) {
+	if (smmu->smrs)
 		smmu->smrs[idx].valid = false;
-		smmu->smrs[idx].used = false;
-	}
 
 	return true;
-}
-
-static struct device_node *arm_smmu_get_of_node(struct device *dev)
-{
-	struct device_node *np;
-
-	if (!dev->of_node)
-		return NULL;
-
-	np = of_parse_phandle(dev->of_node, "qcom,iommu-group", 0);
-	return np ? np : dev->of_node;
-}
-
-static bool dev_defer_smr_configuration(struct device *dev)
-{
-	struct device_node *np = arm_smmu_get_of_node(dev);
-
-	return of_property_read_bool(np, "qcom,iommu-defer-smr-config");
 }
 
 static int arm_smmu_master_alloc_smes(struct device *dev)
@@ -1987,7 +1153,6 @@ static int arm_smmu_master_alloc_smes(struct device *dev)
 	struct arm_smmu_master_cfg *cfg = dev_iommu_priv_get(dev);
 	struct arm_smmu_device *smmu = cfg->smmu;
 	struct arm_smmu_smr *smrs = smmu->smrs;
-	bool config_smrs = !dev_defer_smr_configuration(dev);
 	int i, idx, ret;
 
 	mutex_lock(&smmu->stream_map_mutex);
@@ -2009,21 +1174,17 @@ static int arm_smmu_master_alloc_smes(struct device *dev)
 		if (smrs && smmu->s2crs[idx].count == 0) {
 			smrs[idx].id = sid;
 			smrs[idx].mask = mask;
-			smrs[idx].valid = config_smrs;
-			smrs[idx].used = true;
-		} else if (smrs && WARN_ON(smrs[idx].valid != config_smrs)) {
-			ret = -EINVAL;
-			goto out_err;
+			smrs[idx].valid = true;
 		}
 		smmu->s2crs[idx].count++;
 		cfg->smendx[i] = (s16)idx;
 	}
-	mutex_unlock(&smmu->stream_map_mutex);
 
 	/* It worked! Now, poke the actual hardware */
 	for_each_cfg_sme(cfg, fwspec, i, idx)
 		arm_smmu_write_sme(smmu, idx);
 
+	mutex_unlock(&smmu->stream_map_mutex);
 	return 0;
 
 out_err:
@@ -2050,28 +1211,15 @@ static void arm_smmu_master_free_smes(struct arm_smmu_master_cfg *cfg,
 	mutex_unlock(&smmu->stream_map_mutex);
 }
 
-static int arm_smmu_master_install_s2crs(struct arm_smmu_master_cfg *cfg,
+static void arm_smmu_master_install_s2crs(struct arm_smmu_master_cfg *cfg,
 					  enum arm_smmu_s2cr_type type,
 					  u8 cbndx, struct iommu_fwspec *fwspec)
 {
 	struct arm_smmu_device *smmu = cfg->smmu;
 	struct arm_smmu_s2cr *s2cr = smmu->s2crs;
-	int i, idx, ret = 0;
-
-	mutex_lock(&smmu->stream_map_mutex);
+	int i, idx;
 
 	for_each_cfg_sme(cfg, fwspec, i, idx) {
-		if (s2cr[idx].pinned) {
-			if (cbndx != s2cr[idx].cbndx) {
-				dev_err(smmu->dev,
-					"asymmetric group: S2CR[%d] pinned to cbndx=%d but device attaching with cbndx=%d - fix DT qcom,iommu-group\n",
-					idx, s2cr[idx].cbndx, cbndx);
-				ret = -EINVAL;
-				break;
-			}
-			continue;
-		}
-
 		if (type == s2cr[idx].type && cbndx == s2cr[idx].cbndx)
 			continue;
 
@@ -2080,270 +1228,6 @@ static int arm_smmu_master_install_s2crs(struct arm_smmu_master_cfg *cfg,
 		s2cr[idx].cbndx = cbndx;
 		arm_smmu_write_s2cr(smmu, idx);
 	}
-
-	mutex_unlock(&smmu->stream_map_mutex);
-	return ret;
-}
-
-static bool arm_smmu_qcom_validate_secure_pool_node(struct device *dev,
-						    struct device_node *np)
-{
-	struct device_node *secure_mem_np;
-
-	secure_mem_np = of_parse_phandle(np, "secure_mem_pool", 0);
-	if (!secure_mem_np)
-		return false;
-
-	if (!of_property_read_bool(secure_mem_np, "qcom,secure-pt-reserved")) {
-		dev_err(dev, "Missing qcom,secure-pt-reserved property\n");
-		of_node_put(secure_mem_np);
-		return false;
-	}
-
-	if (of_property_read_bool(secure_mem_np, "no-map")) {
-		dev_err(dev, "The reserved region for secure PT cannot be no-map\n");
-		of_node_put(secure_mem_np);
-		return false;
-	}
-	of_node_put(secure_mem_np);
-
-	return true;
-}
-
-static int arm_smmu_qcom_get_secure_pool(struct device *dev,
-					 struct device_node *np,
-					 struct arm_smmu_domain *smmu_domain)
-{
-	struct vmid_pool_entry *entry, *existing, *conflict;
-	struct device_node *secure_mem_np;
-	struct gen_pool *secure_pool;
-	struct resource res;
-	int ret;
-
-	secure_mem_np = of_parse_phandle(np, "secure_mem_pool", 0);
-	if (!secure_mem_np)
-		return -ENXIO;
-
-	secure_pool = lookup_pool_by_vmid_and_node(smmu_domain->secure_vmid,
-						   secure_mem_np);
-	if (secure_pool) {
-		smmu_domain->secure_mem_pool = secure_pool;
-		of_node_put(secure_mem_np);
-		return 0;
-	}
-
-	conflict = lookup_pool_by_vmid_only(smmu_domain->secure_vmid);
-	if (conflict && conflict->mem_node != secure_mem_np) {
-		dev_err(dev, "Conflicting memory-region for VMID %u\n",
-				smmu_domain->secure_vmid);
-		of_node_put(secure_mem_np);
-		return -EINVAL;
-	}
-
-	ret = of_address_to_resource(secure_mem_np, 0, &res);
-	if (ret) {
-		of_node_put(secure_mem_np);
-		return ret;
-	}
-
-	if (resource_size(&res) < PAGE_SIZE * 4) {
-		dev_err(dev, "Secure memory pool too small\n");
-		of_node_put(secure_mem_np);
-		return -EINVAL;
-	}
-
-	secure_pool = gen_pool_create(PAGE_SHIFT, -1);
-	if (!secure_pool) {
-		dev_err(dev, "Secure gen pool creation failed\n");
-		of_node_put(secure_mem_np);
-		return -ENOMEM;
-	}
-
-	ret = gen_pool_add(secure_pool, (phys_addr_t)res.start, resource_size(&res), -1);
-	if (ret) {
-		dev_err(dev, "Secure gen pool add failed\n");
-		of_node_put(secure_mem_np);
-		gen_pool_destroy(secure_pool);
-		return ret;
-	}
-
-	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
-	if (!entry) {
-		gen_pool_destroy(secure_pool);
-		of_node_put(secure_mem_np);
-		return -ENOMEM;
-	}
-
-	entry->vmid = smmu_domain->secure_vmid;
-	entry->pool = secure_pool;
-	entry->mem_node = secure_mem_np;
-	entry->refcount = 1;
-	INIT_LIST_HEAD(&entry->list);
-	mutex_lock(&vmid_pool_lock);
-	existing = find_vmid_pool_entry_nolock(smmu_domain->secure_vmid, secure_mem_np);
-	if (existing) {
-		existing->refcount++;
-		smmu_domain->secure_mem_pool = existing->pool;
-		mutex_unlock(&vmid_pool_lock);
-
-		gen_pool_destroy(secure_pool);
-		of_node_put(secure_mem_np);
-		kfree(entry);
-		return 0;
-	}
-
-	list_add(&entry->list, &vmid_pool_list);
-	mutex_unlock(&vmid_pool_lock);
-	of_node_put(secure_mem_np);
-	smmu_domain->secure_mem_pool = secure_pool;
-
-	return 0;
-}
-
-static int arm_smmu_setup_default_domain(struct device *dev,
-					 struct iommu_domain *domain)
-{
-	struct device_node *np;
-	int ret;
-	const char *str;
-	u32 val;
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-
-	np = arm_smmu_get_of_node(dev);
-	if (!np)
-		return 0;
-
-	ret = of_property_read_string(np, "qcom,iommu-dma", &str);
-	if (ret)
-		str = "default";
-
-	if (!strcmp(str, "bypass")) {
-		smmu_domain->mapping_cfg.s1_bypass = 1;
-		smmu_domain->mapping_cfg.atomic = 1;
-	} else if (!strcmp(str, "fastmap")) {
-		/*
-		 * Fallback to the upstream dma-allocator if fastmap is not enabled.
-		 * "fastmap" implies "atomic" due to it not calling arm_smmu_rpm_get()
-		 * in its map/unmap functions. Its clients may or may not actually
-		 * use iommu apis from atomic context.
-		 */
-		smmu_domain->mapping_cfg.atomic = 1;
-		if (IS_ENABLED(CONFIG_IOMMU_IO_PGTABLE_FAST))
-			smmu_domain->mapping_cfg.fast = 1;
-	} else if (!strcmp(str, "atomic")) {
-		smmu_domain->mapping_cfg.atomic = 1;
-	} else if (!strcmp(str, "disabled")) {
-		/* DT properties only intended for use by default-domains */
-		return 0;
-	}
-
-	/*
-	 * default value:
-	 * Stall-on-fault
-	 * faults trigger kernel panic
-	 * return abort
-	 */
-	if (of_property_match_string(np, "qcom,iommu-faults",
-				     "stall-disable") >= 0)
-		smmu_domain->fault_model.no_stall = 1;
-
-	if (of_property_match_string(np, "qcom,iommu-faults", "no-CFRE") >= 0)
-		smmu_domain->fault_model.no_cfre = 1;
-
-	if (of_property_match_string(np, "qcom,iommu-faults", "HUPCF") >= 0)
-		smmu_domain->fault_model.hupcf = 1;
-
-	if (of_property_match_string(np, "qcom,iommu-faults", "non-fatal") >= 0)
-		smmu_domain->fault_model.non_fatal = 1;
-
-	/* Default value: disabled */
-	ret = of_property_read_u32(np, "qcom,iommu-vmid", &val);
-	if (!ret) {
-		smmu_domain->secure_vmid = val;
-		smmu_domain->secure_mem_pool = NULL;
-
-		if (arm_smmu_qcom_validate_secure_pool_node(dev, np)) {
-			ret = arm_smmu_qcom_get_secure_pool(dev, np, smmu_domain);
-			if (ret) {
-				dev_err(dev, "Failed setting up secure memory pool\n");
-				return ret;
-			}
-		}
-	}
-
-	/* Default value: disabled */
-	ret = of_property_read_string(np, "qcom,iommu-pagetable", &str);
-	if (ret)
-		str = "disabled";
-	if (!strcmp(str, "coherent"))
-		smmu_domain->force_coherent_walk = true;
-	else if (!strcmp(str, "LLC"))
-		smmu_domain->pgtbl_quirks = IO_PGTABLE_QUIRK_ARM_OUTER_WBWA;
-	else if (!strcmp(str, "LLC_NWA"))
-		smmu_domain->pgtbl_quirks = IO_PGTABLE_QUIRK_QCOM_USE_LLC_NWA;
-
-	/* Default value: disabled */
-	if (of_property_read_bool(np, "qcom,iommu-earlymap"))
-		smmu_domain->delayed_s1_trans_enable = true;
-
-	return 0;
-}
-
-struct lookup_iommu_group_data {
-	struct device_node *np;
-	struct iommu_group *group;
-};
-
-/* This isn't a "fast lookup" since its N^2, but probably good enough */
-static int __bus_lookup_iommu_group(struct device *dev, void *priv)
-{
-	struct lookup_iommu_group_data *data = priv;
-	struct device_node *np;
-	struct iommu_group *group;
-
-	group = iommu_group_get(dev);
-	if (!group)
-		return 0;
-
-	np = of_parse_phandle(dev->of_node, "qcom,iommu-group", 0);
-	if (np != data->np) {
-		iommu_group_put(group);
-		return 0;
-	}
-
-	data->group = group;
-	return 1;
-}
-
-static struct iommu_group *of_get_device_group(struct device *dev)
-{
-	struct lookup_iommu_group_data data = {
-		.np = NULL,
-		.group = NULL,
-	};
-	struct iommu_group *group;
-	int ret;
-
-	data.np = of_parse_phandle(dev->of_node, "qcom,iommu-group", 0);
-	if (!data.np)
-		return NULL;
-
-	ret = bus_for_each_dev(&platform_bus_type, NULL, &data,
-				__bus_lookup_iommu_group);
-	if (ret > 0)
-		return data.group;
-
-#ifdef CONFIG_PCI
-	ret = bus_for_each_dev(&pci_bus_type, NULL, &data,
-				__bus_lookup_iommu_group);
-	if (ret > 0)
-		return data.group;
-#endif
-
-	group = generic_device_group(dev);
-	if (IS_ERR(group))
-		return NULL;
-	return group;
 }
 
 static int arm_smmu_attach_dev(struct iommu_domain *domain, struct device *dev)
@@ -2386,30 +1270,20 @@ static int arm_smmu_attach_dev(struct iommu_domain *domain, struct device *dev)
 	}
 
 	/* Looks ok, so add the device to the domain */
-	ret = arm_smmu_master_install_s2crs(cfg, S2CR_TYPE_TRANS,
-					    smmu_domain->cfg.cbndx, fwspec);
-	if (ret)
-		goto rpm_put;
-	if (iommu_logger_register(domain, dev, smmu_domain->pgtbl_ops))
-		dev_err(dev, "Registering iommu debug info failed, continuing.\n");
+	arm_smmu_master_install_s2crs(cfg, S2CR_TYPE_TRANS,
+				      smmu_domain->cfg.cbndx, fwspec);
+#ifdef CONFIG_OF_SIMPLEFB_EARLYCON
+	if (smmu->myron_splash && dev->of_node == smmu->myron_splash->master &&
+	    iommu_is_dma_domain(domain)) {
+		u32 r = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(MYRON_DISPLAY_SLOT));
 
-	arm_smmu_rpm_use_autosuspend(smmu);
+		dev_info(dev, "MYRON display DMA attach: requested CB=%u, S2CR readback=%#x\n",
+			 smmu_domain->cfg.cbndx, r);
+	}
+#endif
 rpm_put:
 	arm_smmu_rpm_put(smmu);
-
 	return ret;
-}
-
-static gfp_t arm_smmu_domain_gfp_flags(struct arm_smmu_domain *smmu_domain)
-{
-	/*
-	 * The dma layer always uses GFP_ATOMIC, which isn't indicative of
-	 * the actual client needs.
-	 */
-	if (smmu_domain->mapping_cfg.atomic)
-		return GFP_ATOMIC;
-
-	return GFP_KERNEL;
 }
 
 static int arm_smmu_attach_dev_type(struct device *dev,
@@ -2428,11 +1302,9 @@ static int arm_smmu_attach_dev_type(struct device *dev,
 	if (ret < 0)
 		return ret;
 
-	ret = arm_smmu_master_install_s2crs(cfg, type, 0, fwspec);
-	if (!ret)
-		arm_smmu_rpm_use_autosuspend(smmu);
+	arm_smmu_master_install_s2crs(cfg, type, 0, fwspec);
 	arm_smmu_rpm_put(smmu);
-	return ret;
+	return 0;
 }
 
 static int arm_smmu_attach_dev_identity(struct iommu_domain *domain,
@@ -2471,40 +1343,32 @@ static int arm_smmu_map_pages(struct iommu_domain *domain, unsigned long iova,
 {
 	struct io_pgtable_ops *ops = to_smmu_domain(domain)->pgtbl_ops;
 	struct arm_smmu_device *smmu = to_smmu_domain(domain)->smmu;
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
 	int ret;
 
 	if (!ops)
 		return -ENODEV;
 
-	ret = arm_smmu_rpm_get(smmu);
-	if (ret < 0)
-		return ret;
-
-	gfp = arm_smmu_domain_gfp_flags(smmu_domain);
+	arm_smmu_rpm_get(smmu);
 	ret = ops->map_pages(ops, iova, paddr, pgsize, pgcount, prot, gfp, mapped);
-
 	arm_smmu_rpm_put(smmu);
-	if (!ret)
-		trace_map_pages(smmu_domain, iova, pgsize, pgcount);
 
 	return ret;
 }
 
 static size_t arm_smmu_unmap_pages(struct iommu_domain *domain, unsigned long iova,
 				   size_t pgsize, size_t pgcount,
-				   struct iommu_iotlb_gather *gather)
+				   struct iommu_iotlb_gather *iotlb_gather)
 {
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-	struct io_pgtable_ops *ops = smmu_domain->pgtbl_ops;
+	struct io_pgtable_ops *ops = to_smmu_domain(domain)->pgtbl_ops;
+	struct arm_smmu_device *smmu = to_smmu_domain(domain)->smmu;
 	size_t ret;
 
 	if (!ops)
 		return 0;
 
-	ret = ops->unmap_pages(ops, iova, pgsize, pgcount, gather);
-	if (ret)
-		trace_unmap_pages(smmu_domain, iova, pgsize, pgcount);
+	arm_smmu_rpm_get(smmu);
+	ret = ops->unmap_pages(ops, iova, pgsize, pgcount, iotlb_gather);
+	arm_smmu_rpm_put(smmu);
 
 	return ret;
 }
@@ -2513,59 +1377,12 @@ static void arm_smmu_flush_iotlb_all(struct iommu_domain *domain)
 {
 	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
 	struct arm_smmu_device *smmu = smmu_domain->smmu;
-	unsigned long flags;
-
-	spin_lock_irqsave(&smmu_domain->iotlb_gather_lock, flags);
-	if (smmu_domain->skip_tlb_management) {
-		smmu_domain->deferred_flush = false;
-		spin_unlock_irqrestore(&smmu_domain->iotlb_gather_lock, flags);
-		return;
-	}
-	spin_unlock_irqrestore(&smmu_domain->iotlb_gather_lock, flags);
 
 	if (smmu_domain->flush_ops) {
 		arm_smmu_rpm_get(smmu);
-		__arm_smmu_flush_iotlb_all(domain, true);
+		smmu_domain->flush_ops->tlb_flush_all(smmu_domain);
 		arm_smmu_rpm_put(smmu);
 	}
-}
-
-/*
- * Caller must call arm_smmu_rpm_get().
- */
-static void __arm_smmu_flush_iotlb_all(struct iommu_domain *domain, bool force)
-{
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-	struct page *page;
-	unsigned long flags;
-
-	spin_lock_irqsave(&smmu_domain->iotlb_gather_lock, flags);
-	/*
-	 * iommu_flush_iotlb_all currently has 2 users which do not set
-	 * deferred_flush through qcom_iommu_pgtable_ops->tlb_add_inv
-	 * 1) GPU - old implementation uses upstream io-pgtable-arm.c
-	 * 2) fastmap
-	 * once these users have gone away, force parameter can be removed.
-	 *
-	 * Also return, If skip_tlb_management is set.
-	 */
-	if (smmu_domain->skip_tlb_management || (!force && !smmu_domain->deferred_flush)) {
-		spin_unlock_irqrestore(&smmu_domain->iotlb_gather_lock, flags);
-		return;
-	}
-
-	smmu_domain->flush_ops->tlb_flush_all(smmu_domain);
-
-	smmu_domain->deferred_flush = false;
-
-	while (smmu_domain->freelist) {
-		page = container_of(smmu_domain->freelist, struct page, lru);
-		smmu_domain->freelist = smmu_domain->freelist->next;
-		qcom_io_pgtable_free_page(page);
-	}
-	smmu_domain->freelist = NULL;
-
-	spin_unlock_irqrestore(&smmu_domain->iotlb_gather_lock, flags);
 }
 
 static void arm_smmu_iotlb_sync(struct iommu_domain *domain,
@@ -2577,23 +1394,33 @@ static void arm_smmu_iotlb_sync(struct iommu_domain *domain,
 	if (!smmu)
 		return;
 
-	arm_smmu_flush_iotlb_all(domain);
+	arm_smmu_rpm_get(smmu);
+	if (smmu->version == ARM_SMMU_V2 ||
+	    smmu_domain->stage == ARM_SMMU_DOMAIN_S1)
+		arm_smmu_tlb_sync_context(smmu_domain);
+	else
+		arm_smmu_tlb_sync_global(smmu);
+	arm_smmu_rpm_put(smmu);
 }
 
-static phys_addr_t __arm_smmu_iova_to_phys_hard(struct iommu_domain *domain,
+static phys_addr_t arm_smmu_iova_to_phys_hard(struct iommu_domain *domain,
 					      dma_addr_t iova)
 {
 	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
 	struct arm_smmu_device *smmu = smmu_domain->smmu;
 	struct arm_smmu_cfg *cfg = &smmu_domain->cfg;
-	struct io_pgtable_ops *ops = smmu_domain->pgtbl_ops;
+	struct io_pgtable_ops *ops= smmu_domain->pgtbl_ops;
 	struct device *dev = smmu->dev;
 	void __iomem *reg;
 	u32 tmp;
 	u64 phys;
 	unsigned long va, flags;
-	int idx = cfg->cbndx;
+	int ret, idx = cfg->cbndx;
 	phys_addr_t addr = 0;
+
+	ret = arm_smmu_rpm_get(smmu);
+	if (ret < 0)
+		return 0;
 
 	spin_lock_irqsave(&smmu_domain->cb_lock, flags);
 	va = iova & ~0xfffUL;
@@ -2609,6 +1436,7 @@ static phys_addr_t __arm_smmu_iova_to_phys_hard(struct iommu_domain *domain,
 		dev_err(dev,
 			"iova to phys timed out on %pad. Falling back to software table walk.\n",
 			&iova);
+		arm_smmu_rpm_put(smmu);
 		return ops->iova_to_phys(ops, iova);
 	}
 
@@ -2622,6 +1450,7 @@ static phys_addr_t __arm_smmu_iova_to_phys_hard(struct iommu_domain *domain,
 
 	addr = (phys & GENMASK_ULL(39, 12)) | (iova & 0xfff);
 out:
+	arm_smmu_rpm_put(smmu);
 
 	return addr;
 }
@@ -2631,58 +1460,15 @@ static phys_addr_t arm_smmu_iova_to_phys(struct iommu_domain *domain,
 {
 	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
 	struct io_pgtable_ops *ops = smmu_domain->pgtbl_ops;
-	struct arm_smmu_device *smmu = smmu_domain->smmu;
-	phys_addr_t phys;
 
 	if (!ops)
 		return 0;
 
 	if (smmu_domain->smmu->features & ARM_SMMU_FEAT_TRANS_OPS &&
-			smmu_domain->stage == ARM_SMMU_DOMAIN_S1) {
-		if (arm_smmu_rpm_get(smmu) < 0)
-			return 0;
-
-		phys = __arm_smmu_iova_to_phys_hard(domain, iova);
-
-		arm_smmu_rpm_put(smmu);
-
-		return phys;
-	}
+			smmu_domain->stage == ARM_SMMU_DOMAIN_S1)
+		return arm_smmu_iova_to_phys_hard(domain, iova);
 
 	return ops->iova_to_phys(ops, iova);
-}
-
-/*
- * This function can sleep, and cannot be called from atomic context. Will
- * power on register block if required. This restriction does not apply to the
- * original iova_to_phys() op.
- */
-static phys_addr_t arm_smmu_iova_to_phys_hard(struct iommu_domain *domain,
-				    struct qcom_iommu_atos_txn *txn)
-{
-	phys_addr_t ret = 0;
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-	struct arm_smmu_device *smmu = smmu_domain->smmu;
-
-	if (smmu->options & ARM_SMMU_OPT_DISABLE_ATOS)
-		return 0;
-
-	if (arm_smmu_rpm_get(smmu) < 0)
-		return 0;
-
-	if (smmu->impl && smmu->impl->iova_to_phys_hard) {
-		ret = smmu->impl->iova_to_phys_hard(smmu_domain, txn);
-		goto out;
-	}
-
-	if (smmu_domain->smmu->features & ARM_SMMU_FEAT_TRANS_OPS &&
-			smmu_domain->stage == ARM_SMMU_DOMAIN_S1)
-		ret = __arm_smmu_iova_to_phys_hard(domain, txn->addr);
-
-out:
-	arm_smmu_rpm_put(smmu);
-
-	return ret;
 }
 
 static bool arm_smmu_capable(struct device *dev, enum iommu_cap cap)
@@ -2736,17 +1522,6 @@ static struct iommu_device *arm_smmu_probe_device(struct device *dev)
 			goto out_free;
 	} else {
 		smmu = arm_smmu_get_by_fwnode(fwspec->iommu_fwnode);
-
-		/*
-		 * Defer probe if the relevant SMMU instance hasn't finished
-		 * probing yet. This is a fragile hack and we'd ideally
-		 * avoid this race in the core code. Until that's ironed
-		 * out, however, this is the most pragmatic option on the
-		 * table.
-		 */
-		if (!smmu)
-			return ERR_PTR(dev_err_probe(dev, -EPROBE_DEFER,
-						"smmu dev has not bound yet\n"));
 	}
 
 	ret = -EINVAL;
@@ -2795,7 +1570,6 @@ static struct iommu_device *arm_smmu_probe_device(struct device *dev)
 out_cfg_free:
 	kfree(cfg);
 out_free:
-	iommu_fwspec_free(dev);
 	return ERR_PTR(ret);
 }
 
@@ -2806,7 +1580,6 @@ static void arm_smmu_release_device(struct device *dev)
 	int ret;
 
 	ret = arm_smmu_rpm_get(cfg->smmu);
-
 	if (ret < 0)
 		return;
 
@@ -2815,8 +1588,6 @@ static void arm_smmu_release_device(struct device *dev)
 	arm_smmu_rpm_put(cfg->smmu);
 
 	kfree(cfg);
-
-	iommu_logger_unregister(dev, NULL);
 }
 
 static void arm_smmu_probe_finalize(struct device *dev)
@@ -2840,15 +1611,9 @@ static struct iommu_group *arm_smmu_device_group(struct device *dev)
 	int i, idx;
 
 	mutex_lock(&smmu->stream_map_mutex);
-	group = of_get_device_group(dev);
-	if (group)
-		goto finish;
-
 	for_each_cfg_sme(cfg, fwspec, i, idx) {
 		if (group && smmu->s2crs[idx].group &&
 		    group != smmu->s2crs[idx].group) {
-			dev_err(dev, "ID:%x IDX:%x is already in a group!\n",
-				fwspec->ids[i], idx);
 			mutex_unlock(&smmu->stream_map_mutex);
 			return ERR_PTR(-EINVAL);
 		}
@@ -2857,27 +1622,16 @@ static struct iommu_group *arm_smmu_device_group(struct device *dev)
 	}
 
 	if (group) {
-		iommu_group_ref_get(group);
-	} else {
-		if (dev_is_pci(dev))
-			group = pci_device_group(dev);
-		else if (dev_is_fsl_mc(dev))
-			group = fsl_mc_device_group(dev);
-		else
-			group = generic_device_group(dev);
-
-		if (IS_ERR(group)) {
-			mutex_unlock(&smmu->stream_map_mutex);
-			return NULL;
-		}
-	}
-finish:
-	if (!IS_ERR(group) && smmu->impl && smmu->impl->device_group &&
-	    smmu->impl->device_group(dev, group)) {
-		iommu_group_put(group);
 		mutex_unlock(&smmu->stream_map_mutex);
-		return ERR_PTR(-EINVAL);
+		return iommu_group_ref_get(group);
 	}
+
+	if (dev_is_pci(dev))
+		group = pci_device_group(dev);
+	else if (dev_is_fsl_mc(dev))
+		group = fsl_mc_device_group(dev);
+	else
+		group = generic_device_group(dev);
 
 	/* Remember group for faster lookups */
 	if (!IS_ERR(group))
@@ -2886,21 +1640,6 @@ finish:
 
 	mutex_unlock(&smmu->stream_map_mutex);
 	return group;
-}
-
-static int arm_smmu_enable_nesting(struct iommu_domain *domain)
-{
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-	int ret = 0;
-
-	mutex_lock(&smmu_domain->init_mutex);
-	if (smmu_domain->smmu)
-		ret = -EPERM;
-	else
-		smmu_domain->stage = ARM_SMMU_DOMAIN_NESTED;
-	mutex_unlock(&smmu_domain->init_mutex);
-
-	return ret;
 }
 
 static int arm_smmu_set_pgtable_quirks(struct iommu_domain *domain,
@@ -2939,18 +1678,7 @@ static void arm_smmu_get_resv_regions(struct device *dev,
 				      struct list_head *head)
 {
 	struct iommu_resv_region *region;
-	struct device_node *np;
 	int prot = IOMMU_WRITE | IOMMU_NOEXEC | IOMMU_MMIO;
-
-	if (dev->of_node) {
-		np = of_parse_phandle(dev->of_node, "qcom,iommu-group", 0);
-		if (!np)
-			np = dev->of_node;
-
-		if (of_property_present(np, "qcom,iommu-dma-addr-pool"))
-			WARN(1, "%s: qcom,iommu-dma-addr-pool is deprecated. Switch to using iommu-addresses.",
-				dev_name(dev));
-	}
 
 	region = iommu_alloc_resv_region(MSI_IOVA_BASE, MSI_IOVA_LENGTH,
 					 prot, IOMMU_RESV_SW_MSI, GFP_KERNEL);
@@ -2965,12 +1693,7 @@ static void arm_smmu_get_resv_regions(struct device *dev,
 static int arm_smmu_def_domain_type(struct device *dev)
 {
 	struct arm_smmu_master_cfg *cfg = dev_iommu_priv_get(dev);
-	const struct arm_smmu_impl *impl;
-
-	if (!cfg)
-		return 0;
-
-	impl = cfg->smmu->impl;
+	const struct arm_smmu_impl *impl = cfg->smmu->impl;
 
 	if (using_legacy_binding)
 		return IOMMU_DOMAIN_IDENTITY;
@@ -2981,286 +1704,53 @@ static int arm_smmu_def_domain_type(struct device *dev)
 	return 0;
 }
 
-static inline void __arm_smmu_sid_switch_touch_cbar(struct arm_smmu_device *smmu,
-						    struct arm_smmu_master_cfg *cfg,
-						    struct iommu_fwspec *fwspec)
-{
-	int i, idx;
-	u8 cbndx;
-
-	/* Use for_each_cfg_sme() to look up the context bank index */
-	for_each_cfg_sme(cfg, fwspec, i, idx) {
-		cbndx = smmu->s2crs[idx].cbndx;
-		/* Touch the CBAR by calling arm_smmu_write_context_bank() */
-		arm_smmu_write_context_bank(smmu, cbndx);
-		break;
-	}
-}
-
-static int __arm_smmu_sid_switch(struct device *dev, void *data)
-{
-	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(dev);
-	struct arm_smmu_master_cfg *cfg = dev_iommu_priv_get(dev);
-	struct arm_smmu_device *smmu;
-	enum sid_switch_direction dir = (typeof(dir))data;
-	int i, idx;
-
-	if (!fwspec || !cfg)
-		return 0;
-
-	smmu = cfg->smmu;
-	arm_smmu_rpm_get(smmu);
-
-	mutex_lock(&smmu->stream_map_mutex);
-
-	/*
-	 * When activating an SMR on a VM, we need to ensure that the SMR's
-	 * corresponding CBAR has the right VMID value, which is provided by the
-	 * hypervisor. Touch the CBAR register before doing the SID-switch to do
-	 * this.
-	 */
-	if (dir == SID_ACQUIRE)
-		__arm_smmu_sid_switch_touch_cbar(smmu, cfg, fwspec);
-
-	for_each_cfg_sme(cfg, fwspec, i, idx) {
-		smmu->smrs[idx].valid = dir == SID_ACQUIRE;
-		arm_smmu_write_sme(smmu, idx);
-	}
-	mutex_unlock(&smmu->stream_map_mutex);
-
-	/* Add barrier to ensure that the SMR register writes is completed. */
-	wmb();
-	arm_smmu_rpm_put(smmu);
-
-	return 0;
-}
-
-/*
- * Some devices support operation with different levels of security. In some
- * modes, HLOS is no longer responsible for managing the S1 translations for
- * a device. Unfortunately, the device may still use the same set of SIDS, so
- * to prevent a potential stream-match conflict fault, HLOS needs to remove
- * the SIDs fromits SMRs. Enforcement of this policy is implemented through
- * virtualization of the SMR/S2CR regigisters.
- */
-static int arm_smmu_sid_switch(struct device *dev,
-			       enum sid_switch_direction dir)
-{
-	struct iommu_group *group;
-	int ret;
-
-	group = iommu_group_get(dev);
-	ret = iommu_group_for_each_dev(group, (void *)dir,
-			__arm_smmu_sid_switch);
-	iommu_group_put(group);
-
-	return ret;
-}
-
-static int arm_smmu_get_context_bank_nr(struct iommu_domain *domain)
-{
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-	int ret;
-
-	mutex_lock(&smmu_domain->init_mutex);
-	if (!smmu_domain->smmu)
-		ret = -EINVAL;
-	else
-		ret = smmu_domain->cfg.cbndx;
-	mutex_unlock(&smmu_domain->init_mutex);
-	return ret;
-}
-
-static int arm_smmu_get_asid_nr(struct iommu_domain *domain)
-{
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-	int ret;
-
-	mutex_lock(&smmu_domain->init_mutex);
-	if (!smmu_domain->smmu)
-		ret = -EINVAL;
-	else
-		ret = smmu_domain->cfg.asid;
-	mutex_unlock(&smmu_domain->init_mutex);
-	return ret;
-}
-
-static int arm_smmu_set_secure_vmid(struct iommu_domain *domain, enum vmid vmid)
-{
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-	int ret = 0;
-
-	mutex_lock(&smmu_domain->init_mutex);
-	if (smmu_domain->smmu)
-		ret = -EPERM;
-	else if (WARN(smmu_domain->secure_vmid != VMID_INVAL, "secure vmid already set"))
-		ret = -EPERM;
-	else
-		smmu_domain->secure_vmid = vmid;
-	mutex_unlock(&smmu_domain->init_mutex);
-	return ret;
-}
-
-static int arm_smmu_set_fault_model(struct iommu_domain *domain, int fault_model)
-{
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-	struct arm_smmu_fault_model *domain_model = &smmu_domain->fault_model;
-	int ret = 0;
-
-	mutex_lock(&smmu_domain->init_mutex);
-	if (smmu_domain->smmu) {
-		ret = -EPERM;
-	} else {
-		domain_model->non_fatal = FIELD_GET(QCOM_IOMMU_FAULT_MODEL_NON_FATAL, fault_model);
-		domain_model->no_cfre = FIELD_GET(QCOM_IOMMU_FAULT_MODEL_NO_CFRE, fault_model);
-		domain_model->no_stall = FIELD_GET(QCOM_IOMMU_FAULT_MODEL_NO_STALL, fault_model);
-		domain_model->hupcf = FIELD_GET(QCOM_IOMMU_FAULT_MODEL_HUPCF, fault_model);
-	}
-	mutex_unlock(&smmu_domain->init_mutex);
-	return ret;
-}
-
-static void arm_smmu_set_fault_handler_irq(struct iommu_domain *domain,
-		fault_handler_irq_t handler_irq, void *token)
-{
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-
-	smmu_domain->fault_handler_irq = handler_irq;
-	smmu_domain->handler_irq_token = token;
-}
-
-static int arm_smmu_enable_s1_translation(struct iommu_domain *domain)
-{
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-	struct arm_smmu_cfg *cfg = &smmu_domain->cfg;
-	struct arm_smmu_device *smmu = smmu_domain->smmu;
-	int idx;
-	struct arm_smmu_cb *cb;
-	int ret;
-
-	mutex_lock(&smmu_domain->init_mutex);
-	if (!smmu_domain->smmu) {
-		ret = -EPERM;
-		goto out;
-	} else if (!smmu_domain->delayed_s1_trans_enable) {
-		ret = 0;
-		goto out;
-	}
-
-	ret = arm_smmu_rpm_get(smmu);
-	if (ret < 0)
-		goto out;
-
-	idx = cfg->cbndx;
-	cfg->sctlr.m = 1;
-	cb = &smmu->cbs[idx];
-	cb->sctlr = arm_smmu_lpae_sctlr(cfg);
-
-	arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_SCTLR, cb->sctlr);
-	arm_smmu_rpm_put(smmu);
-	smmu_domain->delayed_s1_trans_enable = false;
-out:
-	mutex_unlock(&smmu_domain->init_mutex);
-	return ret;
-}
-
-static int arm_smmu_get_mappings_configuration(struct iommu_domain *domain)
-{
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-	int ret = 0;
-
-	mutex_lock(&smmu_domain->init_mutex);
-	if (!smmu_domain->smmu) {
-		ret = -EPERM;
-	} else {
-		ret |= smmu_domain->mapping_cfg.s1_bypass ? QCOM_IOMMU_MAPPING_CONF_S1_BYPASS : 0;
-		ret |= smmu_domain->mapping_cfg.atomic ? QCOM_IOMMU_MAPPING_CONF_ATOMIC : 0;
-		ret |= smmu_domain->mapping_cfg.fast ? QCOM_IOMMU_MAPPING_CONF_FAST : 0;
-	}
-	mutex_unlock(&smmu_domain->init_mutex);
-	return ret;
-}
-
-static void  arm_smmu_skip_tlb_management(struct iommu_domain *domain,
-					bool skip)
-{
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-	unsigned long flags;
-
-	spin_lock_irqsave(&smmu_domain->iotlb_gather_lock, flags);
-	smmu_domain->skip_tlb_management = skip;
-	spin_unlock_irqrestore(&smmu_domain->iotlb_gather_lock, flags);
-}
-
-static struct qcom_iommu_ops arm_smmu_ops = {
-	.iova_to_phys_hard		= arm_smmu_iova_to_phys_hard,
-	.sid_switch			= arm_smmu_sid_switch,
-	.get_fault_ids			= arm_smmu_get_fault_ids,
-	.get_context_bank_nr		= arm_smmu_get_context_bank_nr,
-	.get_asid_nr			= arm_smmu_get_asid_nr,
-	.set_secure_vmid		= arm_smmu_set_secure_vmid,
-	.set_fault_model		= arm_smmu_set_fault_model,
-	.set_fault_handler_irq		= arm_smmu_set_fault_handler_irq,
-	.enable_s1_translation		= arm_smmu_enable_s1_translation,
-	.get_mappings_configuration	= arm_smmu_get_mappings_configuration,
-	.skip_tlb_management		= arm_smmu_skip_tlb_management,
-
-	.domain_ops = {
+static const struct iommu_ops arm_smmu_ops = {
+	.identity_domain	= &arm_smmu_identity_domain,
+	.blocked_domain		= &arm_smmu_blocked_domain,
+	.capable		= arm_smmu_capable,
+	.domain_alloc_paging	= arm_smmu_domain_alloc_paging,
+	.probe_device		= arm_smmu_probe_device,
+	.release_device		= arm_smmu_release_device,
+	.probe_finalize		= arm_smmu_probe_finalize,
+	.device_group		= arm_smmu_device_group,
+	.of_xlate		= arm_smmu_of_xlate,
+	.get_resv_regions	= arm_smmu_get_resv_regions,
+	.def_domain_type	= arm_smmu_def_domain_type,
+	.owner			= THIS_MODULE,
+	.default_domain_ops = &(const struct iommu_domain_ops) {
 		.attach_dev		= arm_smmu_attach_dev,
 		.map_pages		= arm_smmu_map_pages,
 		.unmap_pages		= arm_smmu_unmap_pages,
 		.flush_iotlb_all	= arm_smmu_flush_iotlb_all,
 		.iotlb_sync		= arm_smmu_iotlb_sync,
 		.iova_to_phys		= arm_smmu_iova_to_phys,
-		.enable_nesting		= arm_smmu_enable_nesting,
 		.set_pgtable_quirks	= arm_smmu_set_pgtable_quirks,
 		.free			= arm_smmu_domain_free,
-	},
-
-	.iommu_ops = {
-		.identity_domain	= &arm_smmu_identity_domain,
-		.blocked_domain		= &arm_smmu_blocked_domain,
-		.capable		= arm_smmu_capable,
-		.domain_alloc_paging		= arm_smmu_domain_alloc_paging,
-		.probe_device		= arm_smmu_probe_device,
-		.release_device		= arm_smmu_release_device,
-		.probe_finalize		= arm_smmu_probe_finalize,
-		.device_group		= arm_smmu_device_group,
-		.of_xlate		= arm_smmu_of_xlate,
-		.get_resv_regions	= arm_smmu_get_resv_regions,
-		.def_domain_type	= arm_smmu_def_domain_type,
-		.pgsize_bitmap		= -1UL, /* Restricted during device attach */
-		.owner			= THIS_MODULE,
-		.default_domain_ops	= &arm_smmu_ops.domain_ops,
-	},
+	}
 };
 
 static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 {
+	int i;
 	u32 reg;
-	struct device *dev = smmu->dev;
 
 	/* clear global FSR */
 	reg = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSR);
 	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_sGFSR, reg);
-	if (!of_property_read_bool(dev->of_node,
-					"qcom,reset-stream-mapping-groups")) {
-		int i = 0;
+
 	/*
 	 * Reset stream mapping groups: Initial values mark all SMRn as
 	 * invalid and all S2CRn as bypass unless overridden.
 	 */
-		mutex_lock(&smmu->stream_map_mutex);
-		for (i = 0; i < smmu->num_mapping_groups; ++i)
-			arm_smmu_write_sme(smmu, i);
-		mutex_unlock(&smmu->stream_map_mutex);
+	for (i = 0; i < smmu->num_mapping_groups; ++i)
+		arm_smmu_write_sme(smmu, i);
 
 	/* Make sure all context banks are disabled and clear CB_FSR  */
-		for (i = 0; i < smmu->num_context_banks; ++i) {
-			arm_smmu_write_context_bank(smmu, i);
-			arm_smmu_cb_write(smmu, i, ARM_SMMU_CB_FSR, ARM_SMMU_CB_FSR_FAULT);
-		}
+	for (i = 0; i < smmu->num_context_banks; ++i) {
+		arm_smmu_write_context_bank(smmu, i);
+		arm_smmu_cb_write(smmu, i, ARM_SMMU_CB_FSR, ARM_SMMU_CB_FSR_FAULT);
 	}
+
 	/* Invalidate the TLB, just in case */
 	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_TLBIALLH, QCOM_DUMMY_VAL);
 	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_TLBIALLNSNH, QCOM_DUMMY_VAL);
@@ -3293,10 +1783,6 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 	if (smmu->features & ARM_SMMU_FEAT_EXIDS)
 		reg |= ARM_SMMU_sCR0_EXIDENABLE;
 
-	/* Force bypass transaction to be Non-Shareable & not io-coherent */
-	reg &= ~ARM_SMMU_sCR0_SHCFG;
-	reg |= FIELD_PREP(ARM_SMMU_sCR0_SHCFG, ARM_SMMU_sCR0_SHCFG_NSH);
-
 	if (smmu->impl && smmu->impl->reset)
 		smmu->impl->reset(smmu);
 
@@ -3322,116 +1808,6 @@ static int arm_smmu_id_size_to_bits(int size)
 	default:
 		return 48;
 	}
-}
-
-static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
-{
-	u32 i, smr, s2cr;
-	u32 index;
-	struct arm_smmu_smr	smrs;
-	struct arm_smmu_smr	*handoff_smrs;
-	int num_handoff_smrs;
-	const __be32 *cell;
-	int count = 0;
-
-	cell = of_get_property(smmu->dev->of_node, "qcom,handoff-smrs", NULL);
-	if (!cell)
-		return 0;
-
-	num_handoff_smrs = of_property_count_elems_of_size(smmu->dev->of_node,
-					"qcom,handoff-smrs", sizeof(u32) * 2);
-	if (num_handoff_smrs < 0)
-		return 0;
-
-	handoff_smrs = kcalloc(num_handoff_smrs, sizeof(*handoff_smrs),
-			       GFP_KERNEL);
-	if (!handoff_smrs)
-		return -ENOMEM;
-
-	for (i = 0; i < num_handoff_smrs; i++) {
-		handoff_smrs[i].id = of_read_number(cell++, 1);
-		handoff_smrs[i].mask = of_read_number(cell++, 1);
-		handoff_smrs[i].valid = true;
-		handoff_smrs[i].used = true;
-	}
-
-
-	for (i = 0; i < smmu->num_mapping_groups; ++i) {
-
-		smr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_SMR(i));
-
-		smrs.pinned = false;
-		if (smmu->features & ARM_SMMU_FEAT_EXIDS) {
-			s2cr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(i));
-			smrs.valid = FIELD_GET(ARM_SMMU_S2CR_EXIDVALID, s2cr);
-			if (!smrs.valid)
-				continue;
-
-			smrs.used = true;
-			smrs.id = FIELD_GET(ARM_SMMU_SMR_ID, smr);
-			smrs.mask = FIELD_GET(ARM_SMMU_SMR_MASK, smr);
-
-		} else {
-			smrs.valid = FIELD_GET(ARM_SMMU_SMR_VALID, smr);
-			if (!smrs.valid)
-				continue;
-
-			smrs.used = true;
-			smrs.id = FIELD_GET(ARM_SMMU_SMR_ID, smr);
-			/*
-			 * The SMR mask covers bits 30:16 when extended stream
-			 * matching is not enabled.
-			 */
-			smrs.mask = FIELD_GET(ARM_SMMU_SMR_MASK,
-					      smr & ~ARM_SMMU_SMR_VALID);
-		}
-
-		for (index = 0; index < num_handoff_smrs; index++) {
-
-			if (!handoff_smrs[index].valid)
-				continue;
-
-			/* smrs is subset of handoff_smrs */
-			if ((handoff_smrs[index].mask & smrs.mask) == smrs.mask &&
-			    !((handoff_smrs[index].id ^ smrs.id) & ~handoff_smrs[index].mask)) {
-
-				dev_dbg(smmu->dev,
-					"handoff-smrs match idx %d, id, 0x%x, mask 0x%x\n",
-					i, smrs.id, smrs.mask);
-
-				s2cr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(i));
-
-				smmu->smrs[i] = smrs;
-
-				smmu->s2crs[i].group = NULL;
-				smmu->s2crs[i].count = 0;
-				smmu->s2crs[i].type = FIELD_GET(ARM_SMMU_S2CR_TYPE, s2cr);
-				smmu->s2crs[i].privcfg = FIELD_GET(ARM_SMMU_S2CR_PRIVCFG, s2cr);
-				smmu->s2crs[i].cbndx = FIELD_GET(ARM_SMMU_S2CR_CBNDX, s2cr);
-
-				smmu->s2crs[i].pinned = true;
-				bitmap_set(smmu->context_map, smmu->s2crs[i].cbndx, 1);
-				count++;
-
-				if (!(smmu->options & ARM_SMMU_OPT_MULTI_MATCH_HANDOFF_SMR)) {
-					handoff_smrs[index].valid = false;
-					handoff_smrs[index].used = false;
-				}
-				break;
-
-			} else {
-				dev_dbg(smmu->dev,
-					"handoff-smrs no match idx %d, id, 0x%x, mask 0x%x\n",
-					i, smrs.id, smrs.mask);
-			}
-		}
-	}
-	dev_notice(smmu->dev,
-			"\tpreserved %d qcom,handoff-smrs boot mapping%s\n",
-			count, count == 1 ? "" : "s");
-	kfree(handoff_smrs);
-
-	return 0;
 }
 
 static int arm_smmu_device_cfg_probe(struct arm_smmu_device *smmu)
@@ -3551,10 +1927,7 @@ static int arm_smmu_device_cfg_probe(struct arm_smmu_device *smmu)
 			"SMMU address space size (0x%x) differs from mapped region size (0x%x)!\n",
 			2 * size << smmu->pgshift, smmu->numpage);
 	/* Now properly encode NUMPAGE to subsequently derive SMMU_CB_BASE */
-	if (!(smmu->options & ARM_SMMU_OPT_IGNORE_NUMPAGENDXB))
-		smmu->numpage = size;
-	else
-		smmu->numpage = (smmu->numpage / 2) >> smmu->pgshift;
+	smmu->numpage = size;
 
 	smmu->num_s2_context_banks = FIELD_GET(ARM_SMMU_ID1_NUMS2CB, id);
 	smmu->num_context_banks = FIELD_GET(ARM_SMMU_ID1_NUMCB, id);
@@ -3622,10 +1995,6 @@ static int arm_smmu_device_cfg_probe(struct arm_smmu_device *smmu)
 	if (smmu->features & ARM_SMMU_FEAT_FMT_AARCH64_64K)
 		smmu->pgsize_bitmap |= SZ_64K | SZ_512M;
 
-	if (arm_smmu_ops.iommu_ops.pgsize_bitmap == -1UL)
-		arm_smmu_ops.iommu_ops.pgsize_bitmap = smmu->pgsize_bitmap;
-	else
-		arm_smmu_ops.iommu_ops.pgsize_bitmap |= smmu->pgsize_bitmap;
 	dev_notice(smmu->dev, "\tSupported page sizes: 0x%08lx\n",
 		   smmu->pgsize_bitmap);
 
@@ -3654,13 +2023,11 @@ ARM_SMMU_MATCH_DATA(smmu_generic_v2, ARM_SMMU_V2, GENERIC_SMMU);
 ARM_SMMU_MATCH_DATA(arm_mmu401, ARM_SMMU_V1_64K, GENERIC_SMMU);
 ARM_SMMU_MATCH_DATA(arm_mmu500, ARM_SMMU_V2, ARM_MMU500);
 ARM_SMMU_MATCH_DATA(cavium_smmuv2, ARM_SMMU_V2, CAVIUM_SMMUV2);
-ARM_SMMU_MATCH_DATA(qcom_smmuv500, ARM_SMMU_V2, QCOM_SMMUV500);
 ARM_SMMU_MATCH_DATA(qcom_smmuv2, ARM_SMMU_V2, QCOM_SMMUV2);
 
 static const struct of_device_id arm_smmu_of_match[] = {
 	{ .compatible = "arm,smmu-v1", .data = &smmu_generic_v1 },
 	{ .compatible = "arm,smmu-v2", .data = &smmu_generic_v2 },
-	{ .compatible = "qcom,qsmmu-v500", .data = &qcom_smmuv500 },
 	{ .compatible = "arm,mmu-400", .data = &smmu_generic_v1 },
 	{ .compatible = "arm,mmu-401", .data = &arm_mmu401 },
 	{ .compatible = "arm,mmu-500", .data = &arm_mmu500 },
@@ -3771,8 +2138,6 @@ static int arm_smmu_device_dt_probe(struct arm_smmu_device *smmu,
 	if (of_dma_is_coherent(dev->of_node))
 		smmu->features |= ARM_SMMU_FEAT_COHERENT_WALK;
 
-	parse_driver_options(smmu);
-
 	return 0;
 }
 
@@ -3810,7 +2175,6 @@ static void arm_smmu_rmr_install_bypass_smr(struct arm_smmu_device *smmu)
 				smmu->smrs[idx].id = rmr->sids[i];
 				smmu->smrs[idx].mask = 0;
 				smmu->smrs[idx].valid = true;
-				smmu->smrs[idx].used = true;
 			}
 			smmu->s2crs[idx].count++;
 			smmu->s2crs[idx].type = S2CR_TYPE_BYPASS;
@@ -3821,22 +2185,296 @@ static void arm_smmu_rmr_install_bypass_smr(struct arm_smmu_device *smmu)
 	}
 
 	dev_notice(smmu->dev, "\tpreserved %d boot mapping%s\n", cnt,
-		   cnt == 1 ? "" : "s");
+		   str_plural(cnt));
 	iort_put_rmr_sids(dev_fwnode(smmu->dev), &rmr_list);
 }
+
+#ifdef CONFIG_OF_SIMPLEFB_EARLYCON
+static bool myron_screen_pause;
+module_param(myron_screen_pause, bool, 0400);
+MODULE_PARM_DESC(myron_screen_pause,
+		 "Pause once before the myron APSS SMMU boot handoff");
+
+/* Only inspect routes dedicated to the two non-secure display stream IDs. */
+static int myron_display_slot(struct arm_smmu_device *smmu, u16 sid)
+{
+	int slot = -ENOENT;
+	unsigned int i;
+
+	for (i = 0; i < smmu->num_mapping_groups; i++) {
+		const struct arm_smmu_smr *smr = &smmu->smrs[i];
+
+		if (!smr->valid || ((smr->id ^ sid) & ~smr->mask))
+			continue;
+		if (slot != -ENOENT)
+			return -EEXIST;
+		if (smr->mask & ~0x2)
+			slot = -ERANGE;
+		else if (i >= 128)
+			slot = -EOPNOTSUPP;
+		else
+			slot = i;
+	}
+	return slot;
+}
+
+static void myron_log_display_slot(struct arm_smmu_device *smmu, const char *sid,
+				   int slot, u32 scr0)
+{
+	static const char * const types[] = { "TRANS", "BYPASS", "FAULT", "UNKNOWN" };
+	char bank[16] = "";
+	u32 route, type;
+	bool exids;
+
+	if (slot < 0) {
+		const char *why = "no match";
+
+		if (slot == -EEXIST)
+			why = "multiple matches";
+		else if (slot == -ERANGE)
+			why = "wider mask";
+		else if (slot == -EOPNOTSUPP)
+			why = "outside safe register range";
+		dev_info(smmu->dev, "MYRON display SID %s UNKNOWN (%s, %u usable slots)\n",
+			 sid, why, smmu->num_mapping_groups);
+		return;
+	}
+
+	route = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(slot));
+	exids = (smmu->features & ARM_SMMU_FEAT_EXIDS) &&
+		(scr0 & ARM_SMMU_sCR0_EXIDENABLE);
+	if (exids && !(route & ARM_SMMU_S2CR_EXIDVALID)) {
+		dev_info(smmu->dev, "MYRON display SID %s UNKNOWN (slot %d no longer valid)\n",
+			 sid, slot);
+		return;
+	}
+
+	type = FIELD_GET(ARM_SMMU_S2CR_TYPE, route);
+	if (type == S2CR_TYPE_TRANS)
+		scnprintf(bank, sizeof(bank), " CB=%u", (u32)FIELD_GET(ARM_SMMU_S2CR_CBNDX, route));
+	dev_info(smmu->dev, "MYRON display SID %s slot=%d S2CR=%s%s raw=%#x CLIENTPD=%u\n",
+		 sid, slot, types[type], bank, route, !!(scr0 & ARM_SMMU_sCR0_CLIENTPD));
+}
+
+static void myron_log_display_routes(struct arm_smmu_device *smmu)
+{
+	struct device_node *np = smmu->dev->of_node;
+	u32 handoff[2], scr0 = 0;
+	int slot800, slot802;
+
+	if (!smmu->smrs || of_property_count_u32_elems(np, "qcom,handoff-smrs") != 2 ||
+	    of_property_read_u32_array(np, "qcom,handoff-smrs", handoff, ARRAY_SIZE(handoff)) ||
+	    handoff[0] != 0x800 || handoff[1] != 2) {
+		dev_info(smmu->dev, "MYRON display SID 800/802 UNKNOWN (no matching handoff)\n");
+		return;
+	}
+
+	slot800 = myron_display_slot(smmu, 0x800);
+	slot802 = myron_display_slot(smmu, 0x802);
+	if (slot800 >= 0 || slot802 >= 0)
+		scr0 = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sCR0);
+	if (slot800 == slot802) {
+		myron_log_display_slot(smmu, "800/802", slot800, scr0);
+	} else {
+		myron_log_display_slot(smmu, "800", slot800, scr0);
+		myron_log_display_slot(smmu, "802", slot802, scr0);
+	}
+}
+
+/* Match the diagnostic DT and the original display client's IOVA reservation. */
+static struct device_node *myron_scanout_master(struct arm_smmu_device *smmu)
+{
+	struct device_node *fb __free(device_node) =
+		of_get_compatible_child(of_chosen, "simple-framebuffer");
+	struct device_node *display __free(device_node) = of_parse_phandle(fb, "display", 0);
+	struct device_node *pool __free(device_node) =
+		of_find_node_by_path("/reserved-memory/splash_region");
+	struct device_node *master __free(device_node) =
+		of_find_node_by_path("/soc/qcom,smmu_sde_unsec_cb");
+	struct device_node *partition __free(device_node) =
+		of_parse_phandle(master, "memory-region", 0);
+	struct resource res;
+	u32 spec[3], handoff[2], maps[15], connector, width, height, stride;
+	const char *format, *label;
+
+	if ((!of_machine_is_compatible("qcom,canoe") && !of_machine_is_compatible("qcom,canoep")) ||
+	    !of_device_is_available(display) || !of_device_is_compatible(display, "qcom,sde-kms") ||
+	    of_address_to_resource(display, 0, &res) || res.start != 0x9800000 ||
+	    !of_device_is_available(fb) || !pool || !of_device_is_available(master) ||
+	    !of_device_is_compatible(master, "qcom,smmu_sde_unsec") ||
+	    of_address_to_resource(fb, 0, &res) || res.start != MYRON_SPLASH_BASE ||
+	    resource_size(&res) != MYRON_SPLASH_BYTES ||
+	    of_property_read_u32(fb, "width", &width) || width != 1200 ||
+	    of_property_read_u32(fb, "height", &height) || height != 2608 ||
+	    of_property_read_u32(fb, "stride", &stride) || stride != 4800 ||
+	    of_property_read_string(fb, "format", &format) || strcmp(format, "x8r8g8b8"))
+		return NULL;
+	if (!of_property_present(pool, "no-map") || of_property_present(pool, "reusable") ||
+	    of_property_read_string(pool, "label", &label) || strcmp(label, "cont_splash_region") ||
+	    of_address_to_resource(pool, 0, &res) || res.start != MYRON_SPLASH_BASE ||
+	    resource_size(&res) != MYRON_SPLASH_POOL)
+		return NULL;
+	if (!of_property_present(master, "qcom,iommu-earlymap") ||
+	    of_property_read_u32_index(display, "connectors", 1, &connector) ||
+	    connector != master->phandle ||
+	    of_property_count_u32_elems(smmu->dev->of_node, "qcom,handoff-smrs") != 2 ||
+	    of_property_read_u32_array(smmu->dev->of_node, "qcom,handoff-smrs", handoff, 2) ||
+	    handoff[0] != 0x800 || handoff[1] != 2 ||
+	    of_property_count_u32_elems(master, "iommus") != 3 ||
+	    of_property_read_u32_array(master, "iommus", spec, 3) ||
+	    spec[0] != smmu->dev->of_node->phandle || spec[1] != 0x800 || spec[2] != 2 ||
+	    !partition || of_property_present(partition, "reg") ||
+	    of_property_count_u32_elems(partition, "iommu-addresses") != ARRAY_SIZE(maps) ||
+	    of_property_read_u32_array(partition, "iommu-addresses", maps, ARRAY_SIZE(maps)))
+		return NULL;
+	/* This stock board uses two address and two size cells in each tuple. */
+	if (maps[5] != master->phandle || maps[6] || maps[7] != MYRON_SPLASH_BASE ||
+	    maps[8] || maps[9] != MYRON_SPLASH_POOL)
+		return NULL;
+	return of_node_get(master);
+}
+
+static int myron_prepare_splash(struct arm_smmu_device *smmu)
+{
+	struct device_node *master __free(device_node) = myron_scanout_master(smmu);
+	struct myron_splash_domain *splash;
+	struct io_pgtable_cfg cfg = {
+		.pgsize_bitmap = SZ_4K,
+		.ias = smmu->va_size,
+		.oas = smmu->ipa_size,
+		.coherent_walk = smmu->features & ARM_SMMU_FEAT_COHERENT_WALK,
+		.iommu_dev = smmu->dev,
+	};
+	struct arm_smmu_domain *d;
+	u32 scr0, route;
+	unsigned int i;
+	int ret;
+
+	if (!master)
+		return dev_err_probe(smmu->dev, -ENODEV, "MYRON display: board or splash DT mismatch\n");
+	if (!smmu->smrs || smmu->num_mapping_groups != 116 ||
+	    smmu->num_context_banks <= MYRON_DISPLAY_CB ||
+	    smmu->num_s2_context_banks > MYRON_DISPLAY_CB ||
+	    !(smmu->features & ARM_SMMU_FEAT_TRANS_S1) ||
+	    !(smmu->features & ARM_SMMU_FEAT_FMT_AARCH64_4K))
+		return dev_err_probe(smmu->dev, -ENODEV, "MYRON display: unsupported SMMU layout\n");
+	if (myron_display_slot(smmu, 0x800) != MYRON_DISPLAY_SLOT ||
+	    myron_display_slot(smmu, 0x802) != MYRON_DISPLAY_SLOT)
+		return dev_err_probe(smmu->dev, -ENODEV, "MYRON display: stream slot changed\n");
+	scr0 = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sCR0);
+	/* Only adopt the exact pre-reset stream encoding seen on the handset. */
+	if (scr0 & (ARM_SMMU_sCR0_CLIENTPD | ARM_SMMU_sCR0_EXIDENABLE) ||
+	    arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(MYRON_DISPLAY_SLOT)) != MYRON_DISPLAY_CB)
+		return dev_err_probe(smmu->dev, -ENODEV, "MYRON display: firmware route changed\n");
+	for (i = 0; i < smmu->num_mapping_groups; ++i) {
+		if (!smmu->smrs[i].valid || i == MYRON_DISPLAY_SLOT)
+			continue;
+		route = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(i));
+		if (FIELD_GET(ARM_SMMU_S2CR_TYPE, route) == S2CR_TYPE_TRANS &&
+		    FIELD_GET(ARM_SMMU_S2CR_CBNDX, route) == MYRON_DISPLAY_CB)
+			return dev_err_probe(smmu->dev, -EBUSY, "MYRON display: CB2 shared by firmware\n");
+	}
+	if (test_bit(MYRON_DISPLAY_CB, smmu->context_map))
+		return dev_err_probe(smmu->dev, -EBUSY, "MYRON display: CB2 already allocated\n");
+
+	splash = devm_kzalloc(smmu->dev, sizeof(*splash), GFP_KERNEL);
+	if (!splash)
+		return -ENOMEM;
+	d = &splash->domain;
+	d->smmu = smmu;
+	d->stage = ARM_SMMU_DOMAIN_S1;
+	d->cfg.fmt = ARM_SMMU_CTX_FMT_AARCH64;
+	d->cfg.cbar = CBAR_TYPE_S1_TRANS_S2_BYPASS;
+	d->cfg.cbndx = MYRON_DISPLAY_CB;
+	d->cfg.asid = MYRON_DISPLAY_CB;
+	spin_lock_init(&d->cb_lock);
+	/* This table is immutable while live. Teardown drains the context first. */
+	d->pgtbl_ops = alloc_io_pgtable_ops(ARM_64_LPAE_S1, &cfg, NULL);
+	if (!d->pgtbl_ops)
+		return -ENOMEM;
+	ret = myron_map_scanout(d->pgtbl_ops);
+	if (ret) {
+		free_io_pgtable_ops(d->pgtbl_ops);
+		return dev_err_probe(smmu->dev, ret, "MYRON display: scanout table verification failed\n");
+	}
+	splash->master = of_node_get(master);
+	smmu->myron_splash = splash;
+	set_bit(MYRON_DISPLAY_CB, smmu->context_map);
+	smmu->s2crs[MYRON_DISPLAY_SLOT].type = S2CR_TYPE_TRANS;
+	smmu->s2crs[MYRON_DISPLAY_SLOT].privcfg = S2CR_PRIVCFG_DEFAULT;
+	smmu->s2crs[MYRON_DISPLAY_SLOT].cbndx = MYRON_DISPLAY_CB;
+	/* Stage only: the existing reset writes the new bank under CLIENTPD. */
+	arm_smmu_init_context_bank(d, &cfg);
+	dev_info(smmu->dev, "MYRON display: CB2 scanout table ready, 3057 pages RO/XN\n");
+	return 0;
+}
+
+/* Called with controller clocks enabled, before freeing any table memory. */
+static void myron_release_splash(struct arm_smmu_device *smmu)
+{
+	struct myron_splash_domain *splash = smmu->myron_splash;
+	struct arm_smmu_s2cr *s2cr;
+
+	if (!splash)
+		return;
+	s2cr = &smmu->s2crs[MYRON_DISPLAY_SLOT];
+	if (s2cr->type == S2CR_TYPE_TRANS && s2cr->cbndx == MYRON_DISPLAY_CB) {
+		s2cr->type = S2CR_TYPE_FAULT;
+		arm_smmu_write_s2cr(smmu, MYRON_DISPLAY_SLOT);
+	}
+	smmu->cbs[MYRON_DISPLAY_CB].cfg = NULL;
+	arm_smmu_write_context_bank(smmu, MYRON_DISPLAY_CB);
+	arm_smmu_tlb_inv_context_s1(&splash->domain);
+	free_io_pgtable_ops(splash->domain.pgtbl_ops);
+	clear_bit(MYRON_DISPLAY_CB, smmu->context_map);
+	of_node_put(splash->master);
+	smmu->myron_splash = NULL;
+}
+
+static int arm_smmu_myron_screen_pause(struct arm_smmu_device *smmu)
+{
+	static atomic_t used = ATOMIC_INIT(0);
+	struct device_node *fb;
+	bool active;
+
+	if ((!myron_screen_pause && !myron_splash_map) || smmu->ioaddr != 0x15000000 ||
+	    !of_device_is_compatible(smmu->dev->of_node, "qcom,kaanapali-smmu-500"))
+		return false;
+
+	fb = of_get_compatible_child(of_chosen, "simple-framebuffer");
+	active = of_device_is_available(fb);
+	of_node_put(fb);
+	if (!active)
+		return myron_splash_map ? -ENODEV : 0;
+	if (!myron_splash_map && atomic_cmpxchg(&used, 0, 1))
+		return 0;
+
+	myron_log_display_routes(smmu);
+	if (myron_splash_map) {
+		int ret = myron_prepare_splash(smmu);
+
+		if (ret)
+			return ret;
+	}
+	return myron_screen_pause;
+}
+#else
+static void myron_release_splash(struct arm_smmu_device *smmu) {}
+
+static int arm_smmu_myron_screen_pause(struct arm_smmu_device *smmu)
+{
+	return false;
+}
+#endif
 
 static int arm_smmu_device_probe(struct platform_device *pdev)
 {
 	struct resource *res;
 	struct arm_smmu_device *smmu;
 	struct device *dev = &pdev->dev;
-	int num_irqs, i, err;
+	int num_irqs, i, err, screen_pause;
 	u32 global_irqs, pmu_irqs;
 	irqreturn_t (*global_fault)(int irq, void *dev);
-
-	/* We depend on this device for fastmap */
-	if (!qcom_dma_iommu_is_ready())
-		return -EPROBE_DEFER;
 
 	smmu = devm_kzalloc(dev, sizeof(*smmu), GFP_KERNEL);
 	if (!smmu) {
@@ -3884,37 +2522,32 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 	for (i = 0; i < smmu->num_context_irqs; i++) {
 		int irq = platform_get_irq(pdev, global_irqs + pmu_irqs + i);
 
-		if (irq < 0) {
-			dev_err(dev, "failed to get irq index %d, error: %d\n",
-				global_irqs + pmu_irqs + i, irq);
+		if (irq < 0)
 			return irq;
-		}
 		smmu->irqs[i] = irq;
 	}
 
-	smmu->pwr = arm_smmu_init_power_resources(dev);
-	if (IS_ERR(smmu->pwr))
-		return PTR_ERR(smmu->pwr);
+	err = devm_clk_bulk_get_all(dev, &smmu->clks);
+	if (err < 0) {
+		dev_err(dev, "failed to get clocks %d\n", err);
+		return err;
+	}
+	smmu->num_clks = err;
 
-	/*
-	 * We can't use arm_smmu_rpm_get() because pm-runtime isn't
-	 * enabled yet.
-	 */
-	err = arm_smmu_power_on(smmu->pwr);
+	err = clk_bulk_prepare_enable(smmu->num_clks, smmu->clks);
 	if (err)
 		return err;
 
 	err = arm_smmu_device_cfg_probe(smmu);
 	if (err)
-		goto out_power_off;
+		return err;
 
 	if (smmu->version == ARM_SMMU_V2) {
 		if (smmu->num_context_banks > smmu->num_context_irqs) {
 			dev_err(dev,
 			      "found only %d context irq(s) but %d required\n",
 			      smmu->num_context_irqs, smmu->num_context_banks);
-			err = -ENODEV;
-			goto out_power_off;
+			return -ENODEV;
 		}
 
 		/* Ignore superfluous interrupts */
@@ -3940,63 +2573,65 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 					i, irq);
 	}
 
-	/* QCOM Additions */
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	if (!res) {
-		err = -ENXIO;
-		dev_err(dev, "Failed to get mem resource\n");
-		goto out_power_off;
-	}
-	smmu->phys_addr = res->start;
-	err = arm_smmu_handoff_cbs(smmu);
-	if (err)
-		goto out_power_off;
-
 	platform_set_drvdata(pdev, smmu);
+
+	/* The RMR setup already changes sCR0. Pause before either step. */
+	screen_pause = arm_smmu_myron_screen_pause(smmu);
+	if (screen_pause < 0) {
+		dev_err(dev, "MYRON display: handoff stopped (%d), before reset\n", screen_pause);
+		clk_bulk_disable_unprepare(smmu->num_clks, smmu->clks);
+		return screen_pause;
+	}
+	if (screen_pause) {
+		dev_info(dev, "MYRON SMMU: before reset, pausing 90 seconds\n");
+		msleep(90000);
+	}
 
 	/* Check for RMRs and install bypass SMRs if any */
 	arm_smmu_rmr_install_bypass_smr(smmu);
 
 	arm_smmu_device_reset(smmu);
+	if (screen_pause)
+		dev_info(dev, "MYRON SMMU: reset returned\n");
+#ifdef CONFIG_OF_SIMPLEFB_EARLYCON
+	if (smmu->myron_splash) {
+		u32 route = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(MYRON_DISPLAY_SLOT));
+		u32 sctlr = arm_smmu_cb_read(smmu, MYRON_DISPLAY_CB, ARM_SMMU_CB_SCTLR);
+
+		dev_info(dev, "MYRON display: post-reset S2CR=%#x CB2.M=%u\n",
+			 route, !!(sctlr & ARM_SMMU_SCTLR_M));
+	}
+#endif
 	arm_smmu_test_smr_masks(smmu);
-	arm_smmu_interrupt_selftest(smmu);
 
 	err = iommu_device_sysfs_add(&smmu->iommu, smmu->dev, NULL,
 				     "smmu.%pa", &smmu->ioaddr);
 	if (err) {
-		dev_err(dev, "Failed to register iommu in sysfs\n");
-		goto out_power_off;
+		myron_release_splash(smmu);
+		return dev_err_probe(dev, err, "Failed to register iommu in sysfs\n");
 	}
 
-	err = register_qcom_iommu_ops(&arm_smmu_ops);
-	if (err)
-		goto remove_iommu_sysfs_node;
-
-	err = iommu_device_register(&smmu->iommu, &arm_smmu_ops.iommu_ops,
+	err = iommu_device_register(&smmu->iommu, &arm_smmu_ops,
 				    using_legacy_binding ? NULL : dev);
-
 	if (err) {
-		dev_err(dev, "Failed to register iommu\n");
-		goto remove_iommu_sysfs_node;
+		iommu_device_sysfs_remove(&smmu->iommu);
+		myron_release_splash(smmu);
+		return dev_err_probe(dev, err, "Failed to register iommu\n");
 	}
+
 	/*
 	 * We want to avoid touching dev->power.lock in fastpaths unless
 	 * it's really going to do something useful - pm_runtime_enabled()
 	 * can serve as an ideal proxy for that decision. So, conditionally
 	 * enable pm_runtime.
 	 */
-	if (smmu->pwr->num_gdscs || dev->pm_domain) {
+	if (dev->pm_domain) {
 		pm_runtime_set_active(dev);
 		pm_runtime_enable(dev);
+		arm_smmu_rpm_use_autosuspend(smmu);
 	}
 
 	return 0;
-
-remove_iommu_sysfs_node:
-	iommu_device_sysfs_remove(&smmu->iommu);
-out_power_off:
-	arm_smmu_power_off(smmu, smmu->pwr);
-	return err;
 }
 
 static void arm_smmu_device_shutdown(struct platform_device *pdev)
@@ -4006,20 +2641,16 @@ static void arm_smmu_device_shutdown(struct platform_device *pdev)
 	if (!bitmap_empty(smmu->context_map, ARM_SMMU_MAX_CBS))
 		dev_notice(&pdev->dev, "disabling translation\n");
 
-	if (smmu->impl && smmu->impl->device_remove)
-		smmu->impl->device_remove(smmu);
-
 	arm_smmu_rpm_get(smmu);
 	/* Turn the thing off */
 	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_sCR0, ARM_SMMU_sCR0_CLIENTPD);
+	myron_release_splash(smmu);
 	arm_smmu_rpm_put(smmu);
 
-	if (pm_runtime_enabled(smmu->dev)) {
+	if (pm_runtime_enabled(smmu->dev))
 		pm_runtime_force_suspend(smmu->dev);
-	} else {
+	else
 		clk_bulk_disable(smmu->num_clks, smmu->clks);
-		arm_smmu_power_off(smmu, smmu->pwr);
-	}
 
 	clk_bulk_unprepare(smmu->num_clks, smmu->clks);
 }
@@ -4039,9 +2670,11 @@ static int __maybe_unused arm_smmu_runtime_resume(struct device *dev)
 	struct arm_smmu_device *smmu = dev_get_drvdata(dev);
 	int ret;
 
-	ret = arm_smmu_power_on(smmu->pwr);
+	ret = clk_bulk_enable(smmu->num_clks, smmu->clks);
 	if (ret)
 		return ret;
+
+	arm_smmu_device_reset(smmu);
 
 	return 0;
 }
@@ -4050,7 +2683,7 @@ static int __maybe_unused arm_smmu_runtime_suspend(struct device *dev)
 {
 	struct arm_smmu_device *smmu = dev_get_drvdata(dev);
 
-	arm_smmu_power_off(smmu, smmu->pwr);
+	clk_bulk_disable(smmu->num_clks, smmu->clks);
 
 	return 0;
 }
@@ -4068,120 +2701,10 @@ static int __maybe_unused arm_smmu_pm_resume(struct device *dev)
 		return 0;
 
 	ret = arm_smmu_runtime_resume(dev);
-	if (ret) {
+	if (ret)
 		clk_bulk_unprepare(smmu->num_clks, smmu->clks);
-		return ret;
-	}
 
-	/*
-	 * QCOM HW supports register retention. So we really only need to
-	 * re-program the registers for hibernation. Don't do this during
-	 * runtime_resume to avoid latency.
-	 */
-	arm_smmu_device_reset(smmu);
 	return ret;
-}
-
-static int arm_smmu_pm_prepare(struct device *dev)
-{
-	if (!of_device_is_compatible(dev->of_node, "qcom,adreno-smmu"))
-		return 0;
-
-	/*
-	 * In case of GFX smmu, race between rpm_suspend and system suspend could
-	 * cause a deadlock where cx vote is never put down causing timeout. So,
-	 * abort system suspend here if dev->power.usage_count is 1 as this indicates
-	 * rpm_suspend is in progress and prepare is the one incrementing this counter.
-	 * Now rpm_suspend can continue and put down cx vote. System suspend will resume
-	 * later and complete.
-	 */
-	if (pm_runtime_suspended(dev))
-		return 0;
-
-	return (atomic_read(&dev->power.usage_count) == 1) ? -EINPROGRESS : 0;
-}
-static int __maybe_unused arm_smmu_pm_restore_early(struct device *dev)
-{
-	struct arm_smmu_device *smmu = dev_get_drvdata(dev);
-	struct arm_smmu_domain *smmu_domain;
-	struct io_pgtable_ops *pgtbl_ops;
-	struct io_pgtable_cfg *pgtbl_cfg;
-	struct arm_smmu_cb *cb;
-	int idx, ret;
-
-	/*
-	 * Restore the page tables for secure vmids as they are lost
-	 * after hibernation in secure code context.
-	 */
-	for (idx = 0; idx < smmu->num_context_banks; idx++) {
-		cb = &smmu->cbs[idx];
-		if (!cb->cfg)
-			continue;
-		smmu_domain = cb_cfg_to_smmu_domain(cb->cfg);
-		if (!arm_smmu_has_secure_vmid(smmu_domain))
-			continue;
-		pgtbl_cfg = &smmu_domain->pgtbl_info.cfg;
-		pgtbl_ops = qcom_alloc_io_pgtable_ops(smmu_domain->pgtbl_fmt,
-					&smmu_domain->pgtbl_info, smmu_domain);
-		if (!pgtbl_ops) {
-			dev_err(smmu->dev,
-			"failed to allocate page tables	during pm restore for cxt %d %s\n",
-				idx, dev_name(dev));
-			return -ENOMEM;
-		}
-		smmu_domain->pgtbl_ops = pgtbl_ops;
-		arm_smmu_init_context_bank(smmu_domain, pgtbl_cfg);
-	}
-	/*
-	 * Power on transiently to reprogram SMMU registers cleared during
-	 * hibernation, then power off to restore the pre-hibernation state.
-	 * arm_smmu_device_reset() reprograms all context banks and global
-	 * registers that are cleared when secure memory is reclaimed.
-	 */
-	ret = arm_smmu_runtime_resume(dev);
-	if (ret) {
-		dev_err(dev, "Failed to resume\n");
-		return ret;
-	}
-
-	arm_smmu_device_reset(smmu);
-	arm_smmu_runtime_suspend(dev);
-
-	return 0;
-}
-
-static int __maybe_unused arm_smmu_pm_freeze_late(struct device *dev)
-{
-	struct arm_smmu_device *smmu = dev_get_drvdata(dev);
-	struct arm_smmu_domain *smmu_domain;
-	struct arm_smmu_cb *cb;
-	int idx, ret;
-
-	/*
-	 * Power on the SMMU to access registers for freeing secure page
-	 * tables. arm_smmu_rpm_get() properly handles any concurrent
-	 * runtime PM state transitions, avoiding clock enable failures.
-	 * arm_smmu_rpm_put() at the end will power off the device
-	 * before hibernation completes.
-	 */
-	ret = arm_smmu_rpm_get(smmu);
-	if (ret) {
-		dev_err(smmu->dev, "Couldn't power on the smmu during pm freeze: %d\n", ret);
-		return ret;
-	}
-
-	for (idx = 0; idx < smmu->num_context_banks; idx++) {
-		cb = &smmu->cbs[idx];
-		if (cb && cb->cfg) {
-			smmu_domain = cb_cfg_to_smmu_domain(cb->cfg);
-			if (smmu_domain &&
-				arm_smmu_has_secure_vmid(smmu_domain)) {
-				qcom_free_io_pgtable_ops(smmu_domain->pgtbl_ops);
-			}
-		}
-	}
-	arm_smmu_rpm_put(smmu);
-	return 0;
 }
 
 static int __maybe_unused arm_smmu_pm_suspend(struct device *dev)
@@ -4202,14 +2725,9 @@ clk_unprepare:
 }
 
 static const struct dev_pm_ops arm_smmu_pm_ops = {
+	SET_SYSTEM_SLEEP_PM_OPS(arm_smmu_pm_suspend, arm_smmu_pm_resume)
 	SET_RUNTIME_PM_OPS(arm_smmu_runtime_suspend,
 			   arm_smmu_runtime_resume, NULL)
-	.prepare = arm_smmu_pm_prepare,
-	.suspend  = arm_smmu_pm_suspend,
-	.resume   = arm_smmu_pm_resume,
-	.thaw_early = arm_smmu_pm_restore_early,
-	.freeze_late = arm_smmu_pm_freeze_late,
-	.restore_early = arm_smmu_pm_restore_early,
 };
 
 static struct platform_driver arm_smmu_driver = {
@@ -4220,35 +2738,30 @@ static struct platform_driver arm_smmu_driver = {
 		.suppress_bind_attrs    = true,
 	},
 	.probe	= arm_smmu_device_probe,
-	.remove_new = arm_smmu_device_remove,
+	.remove = arm_smmu_device_remove,
 	.shutdown = arm_smmu_device_shutdown,
 };
 
 static int __init arm_smmu_init(void)
 {
 	int ret;
-	ktime_t cur;
 
-	cur = ktime_get();
-	ret = platform_driver_register(&qsmmuv500_tbu_driver);
+	ret = platform_driver_register(&arm_smmu_driver);
 	if (ret)
 		return ret;
 
-	ret = platform_driver_register(&arm_smmu_driver);
-	if (ret) {
-		platform_driver_unregister(&qsmmuv500_tbu_driver);
-		return ret;
-	}
+	ret = arm_smmu_impl_module_init();
+	if (ret)
+		platform_driver_unregister(&arm_smmu_driver);
 
-	trace_smmu_init(ktime_us_delta(ktime_get(), cur));
 	return ret;
 }
-subsys_initcall(arm_smmu_init);
+module_init(arm_smmu_init);
 
 static void __exit arm_smmu_exit(void)
 {
+	arm_smmu_impl_module_exit();
 	platform_driver_unregister(&arm_smmu_driver);
-	platform_driver_unregister(&qsmmuv500_tbu_driver);
 }
 module_exit(arm_smmu_exit);
 

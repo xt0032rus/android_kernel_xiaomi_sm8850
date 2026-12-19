@@ -145,21 +145,34 @@ static int ufs_qcom_phy_parse_bsp_tuning(struct platform_device *pdev,
 {
 	struct device *dev = &pdev->dev;
 	struct device_node *np = dev->of_node;
-	int n;
+	const struct resource *res;
+	struct phy_tuning_entry *entries;
+	u32 offset;
+	int count, i, ret;
 
-	n = of_property_count_elems_of_size(np,
-			"qcom,ufs-phy-bsp-tuning", sizeof(u32));
-	if (n <= 0 || n % 3)
+	if (!of_property_present(np, "qcom,ufs-phy-bsp-tuning"))
+		return 0;
+	count = of_property_count_u32_elems(np, "qcom,ufs-phy-bsp-tuning");
+	if (count <= 0 || count % 3)
 		return -EINVAL;
-
-	common_cfg->tuning.entries = devm_kzalloc(dev, n, GFP_KERNEL);
-	if (!common_cfg->tuning.entries)
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "phy_mem");
+	if (!res || resource_size(res) < sizeof(u32))
+		return -EINVAL;
+	entries = devm_kcalloc(dev, count / 3, sizeof(*entries), GFP_KERNEL);
+	if (!entries)
 		return -ENOMEM;
-
-	common_cfg->tuning.count = n / 3;
-	of_property_read_u32_array(np, "qcom,ufs-phy-bsp-tuning",
-		(u32 *)common_cfg->tuning.entries, n);
-
+	static_assert(sizeof(*entries) == 3 * sizeof(u32));
+	ret = of_property_read_u32_array(np, "qcom,ufs-phy-bsp-tuning",
+					 (u32 *)entries, count);
+	if (ret)
+		return ret;
+	for (i = 0; i < count / 3; i++) {
+		offset = entries[i].reg_offset;
+		if (!IS_ALIGNED(offset, sizeof(u32)) || offset > resource_size(res) - sizeof(u32))
+			return -EINVAL;
+	}
+	common_cfg->tuning.entries = entries;
+	common_cfg->tuning.count = count / 3;
 	return 0;
 }
 
@@ -168,60 +181,43 @@ struct phy *ufs_qcom_phy_generic_probe(struct platform_device *pdev,
 				const struct phy_ops *ufs_qcom_phy_gen_ops,
 				struct ufs_qcom_phy_specific_ops *phy_spec_ops)
 {
-	int err;
 	struct device *dev = &pdev->dev;
-	struct phy *generic_phy = NULL;
-	struct phy_provider *phy_provider;
+	struct phy *generic_phy;
+	struct phy_provider *provider;
+	int err;
 
 	err = ufs_qcom_phy_base_init(pdev, common_cfg);
-	if (err) {
-		dev_err(dev, "%s: phy base init failed %d\n", __func__, err);
-		goto out;
-	}
-
-	generic_phy = devm_phy_create(dev, NULL, ufs_qcom_phy_gen_ops);
-	if (IS_ERR(generic_phy)) {
-		err =  PTR_ERR(generic_phy);
-		dev_err(dev, "%s: failed to create phy %d\n", __func__, err);
-		generic_phy = NULL;
-		goto out;
-	}
-
-	phy_provider = devm_of_phy_provider_register(dev, of_phy_simple_xlate);
-	if (IS_ERR(phy_provider)) {
-		err = PTR_ERR(phy_provider);
-		dev_err(dev, "%s: failed to register phy %d\n", __func__, err);
-		goto out;
-	}
-
+	if (err)
+		return ERR_PTR(err);
+	common_cfg->dev = dev;
+	common_cfg->phy_spec_ops = phy_spec_ops;
+	INIT_LIST_HEAD(&common_cfg->regs_list_head);
 	if (of_property_read_u32(dev->of_node, "lanes-per-direction",
 				 &common_cfg->lanes_per_direction))
-		common_cfg->lanes_per_direction =
-			UFS_PHY_DEFAULT_LANES_PER_DIRECTION;
-
+		common_cfg->lanes_per_direction = UFS_PHY_DEFAULT_LANES_PER_DIRECTION;
+	if (!common_cfg->lanes_per_direction || common_cfg->lanes_per_direction > 2)
+		return ERR_PTR(-EINVAL);
 	err = ufs_qcom_phy_parse_bsp_tuning(pdev, common_cfg);
 	if (err)
-		dev_dbg(dev, "%s: parse failed %d\n", __func__, err);
-
-	/*
-	 * UFS PHY power management is managed by its parent (UFS host
-	 * controller) hence set the no runtime PM callbacks flag
-	 * on UFS PHY device to avoid any accidental attempt to call the
-	 * PM callbacks for PHY device.
-	 */
+		return ERR_PTR(err);
+	err = ufs_qcom_phy_init_clks(common_cfg);
+	if (err)
+		return ERR_PTR(err);
+	err = ufs_qcom_phy_init_vregulators(common_cfg);
+	if (err)
+		return ERR_PTR(err);
+	generic_phy = devm_phy_create(dev, NULL, ufs_qcom_phy_gen_ops);
+	if (IS_ERR(generic_phy))
+		return generic_phy;
 	pm_runtime_no_callbacks(&generic_phy->dev);
-
-	common_cfg->phy_spec_ops = phy_spec_ops;
-	common_cfg->dev = dev;
-
-	/*
-	 * Init PHY register domain list. We use it to manage the memory space which be used
-	 * to save UFS PHY register value.
-	 */
-	INIT_LIST_HEAD(&common_cfg->regs_list_head);
-
-out:
-	return generic_phy;
+	phy_set_drvdata(generic_phy, common_cfg);
+	if (!common_cfg->vdd_phy_gdsc.reg) {
+		err = devm_pm_runtime_enable(dev);
+		if (err)
+			return ERR_PTR(err);
+	}
+	provider = devm_of_phy_provider_register(dev, of_phy_simple_xlate);
+	return IS_ERR(provider) ? ERR_CAST(provider) : generic_phy;
 }
 EXPORT_SYMBOL(ufs_qcom_phy_generic_probe);
 
@@ -232,7 +228,7 @@ int ufs_qcom_phy_get_reset(struct ufs_qcom_phy *phy_common)
 	if (phy_common->ufs_reset)
 		return 0;
 
-	reset = devm_reset_control_get_exclusive_by_index(phy_common->dev, 0);
+	reset = of_reset_control_get_exclusive_by_index(phy_common->dev->of_node, 0);
 	if (IS_ERR(reset))
 		return PTR_ERR(reset);
 
@@ -241,114 +237,42 @@ int ufs_qcom_phy_get_reset(struct ufs_qcom_phy *phy_common)
 }
 EXPORT_SYMBOL(ufs_qcom_phy_get_reset);
 
-static int __ufs_qcom_phy_clk_get(struct device *dev,
-			 const char *name, struct clk **clk_out, bool err_print)
+int ufs_qcom_phy_init_clks(struct ufs_qcom_phy *phy)
 {
-	struct clk *clk;
-	int err = 0;
+	struct device *dev = phy->dev;
+	const struct {
+		const char *id;
+		struct clk **clk;
+	} optional[] = {
+		{ "tx_iface_clk", &phy->tx_iface_clk },
+		{ "rx_iface_clk", &phy->rx_iface_clk },
+		{ "ref_clk_parent", &phy->ref_clk_parent },
+		{ "ref_clk_pad_en", &phy->ref_clk_pad_en },
+		{ "ref_clk", &phy->ref_clk },
+		{ "ref_aux_clk", &phy->ref_aux_clk },
+		{ "qref_clk", &phy->qref_clk },
+		{ "rx_sym0_mux_clk", &phy->rx_sym0_mux_clk },
+		{ "rx_sym1_mux_clk", &phy->rx_sym1_mux_clk },
+		{ "tx_sym0_mux_clk", &phy->tx_sym0_mux_clk },
+		{ "rx_sym0_phy_clk", &phy->rx_sym0_phy_clk },
+		{ "rx_sym1_phy_clk", &phy->rx_sym1_phy_clk },
+		{ "tx_sym0_phy_clk", &phy->tx_sym0_phy_clk },
+	};
+	unsigned int i;
 
-	clk = devm_clk_get(dev, name);
-	if (IS_ERR(clk)) {
-		err = PTR_ERR(clk);
-		if (err_print)
-			dev_err(dev, "failed get %s, %d\n", name, err);
-	} else {
-		*clk_out = clk;
+	phy->ref_clk_src = devm_clk_get(dev, "ref_clk_src");
+	if (IS_ERR(phy->ref_clk_src))
+		return PTR_ERR(phy->ref_clk_src);
+
+	for (i = 0; i < ARRAY_SIZE(optional); i++) {
+		struct clk *clk = devm_clk_get_optional(dev, optional[i].id);
+
+		if (IS_ERR(clk))
+			return PTR_ERR(clk);
+		*optional[i].clk = clk;
 	}
 
-	return err;
-}
-
-static int ufs_qcom_phy_clk_get(struct device *dev,
-			 const char *name, struct clk **clk_out)
-{
-	return __ufs_qcom_phy_clk_get(dev, name, clk_out, true);
-}
-
-int ufs_qcom_phy_init_clks(struct ufs_qcom_phy *phy_common)
-{
-	int err;
-
-	if (of_device_is_compatible(phy_common->dev->of_node,
-				"qcom,msm8996-ufs-phy-qmp-14nm"))
-		goto skip_txrx_clk;
-	/*
-	 * tx_iface_clk does not exist in newer version of ufs-phy HW,
-	 * so don't return error if it is not found
-	 */
-	__ufs_qcom_phy_clk_get(phy_common->dev, "tx_iface_clk",
-				   &phy_common->tx_iface_clk, false);
-
-	/*
-	 * rx_iface_clk does not exist in newer version of ufs-phy HW,
-	 * so don't return error if it is not found
-	 */
-	__ufs_qcom_phy_clk_get(phy_common->dev, "rx_iface_clk",
-				   &phy_common->rx_iface_clk, false);
-
-skip_txrx_clk:
-	err = ufs_qcom_phy_clk_get(phy_common->dev, "ref_clk_src",
-				   &phy_common->ref_clk_src);
-	if (err)
-		goto out;
-
-	/*
-	 * "ref_clk_parent" is optional hence don't abort init if it's not
-	 * found.
-	 */
-	__ufs_qcom_phy_clk_get(phy_common->dev, "ref_clk_parent",
-				   &phy_common->ref_clk_parent, false);
-
-	/*
-	 * "ref_clk_pad_en" is only required in case where UFS_PHY and
-	 * UFS_REF_CLK_BSM both needs to be enabled for REF clock supply
-	 * to card. Hence don't abort init if it's not found.
-	 */
-	__ufs_qcom_phy_clk_get(phy_common->dev, "ref_clk_pad_en",
-				&phy_common->ref_clk_pad_en, false);
-	/*
-	 * Some platforms may not have the ON/OFF control for reference clock,
-	 * hence this clock may be optional.
-	 */
-	__ufs_qcom_phy_clk_get(phy_common->dev, "ref_clk",
-				   &phy_common->ref_clk, false);
-
-	/*
-	 * "ref_aux_clk" is optional and only supported by certain
-	 * phy versions, don't abort init if it's not found.
-	 */
-	 __ufs_qcom_phy_clk_get(phy_common->dev, "ref_aux_clk",
-				   &phy_common->ref_aux_clk, false);
-
-	 /*
-	  * "qref_clk_signal" is optional. It is needed for certain platforms.
-	  * No need to abort if it's not present.
-	  */
-	 __ufs_qcom_phy_clk_get(phy_common->dev, "qref_clk",
-				   &phy_common->qref_clk, false);
-
-	 __ufs_qcom_phy_clk_get(phy_common->dev, "rx_sym0_mux_clk",
-				   &phy_common->rx_sym0_mux_clk, false);
-	 __ufs_qcom_phy_clk_get(phy_common->dev, "rx_sym1_mux_clk",
-				   &phy_common->rx_sym1_mux_clk, false);
-	 __ufs_qcom_phy_clk_get(phy_common->dev, "tx_sym0_mux_clk",
-				   &phy_common->tx_sym0_mux_clk, false);
-	 __ufs_qcom_phy_clk_get(phy_common->dev, "rx_sym0_phy_clk",
-				   &phy_common->rx_sym0_phy_clk, false);
-	 __ufs_qcom_phy_clk_get(phy_common->dev, "rx_sym1_phy_clk",
-				   &phy_common->rx_sym1_phy_clk, false);
-	 __ufs_qcom_phy_clk_get(phy_common->dev, "tx_sym0_phy_clk",
-				   &phy_common->tx_sym0_phy_clk, false);
-	if (!phy_common->rx_sym0_mux_clk ||
-		!phy_common->rx_sym1_mux_clk ||
-		!phy_common->tx_sym0_mux_clk ||
-		!phy_common->ref_clk_src ||
-		!phy_common->rx_sym0_phy_clk ||
-		!phy_common->rx_sym1_phy_clk ||
-		!phy_common->tx_sym0_phy_clk)
-		dev_err(phy_common->dev, "%s: null clock\n", __func__);
-out:
-	return err;
+	return 0;
 }
 EXPORT_SYMBOL(ufs_qcom_phy_init_clks);
 
@@ -362,7 +286,7 @@ static int ufs_qcom_phy_init_vreg(struct device *dev,
 
 	if (dev->of_node) {
 		snprintf(prop_name, MAX_PROP_NAME, "%s-supply", name);
-		if (!of_parse_phandle(dev->of_node, prop_name, 0)) {
+		if (!of_property_present(dev->of_node, prop_name)) {
 			dev_dbg(dev, "No vreg data found for %s\n", prop_name);
 			return -ENODATA;
 		}
@@ -442,17 +366,27 @@ int ufs_qcom_phy_init_vregulators(struct ufs_qcom_phy *phy_common)
 	if (err)
 		goto out;
 
-	ufs_qcom_phy_init_vreg(phy_common->dev, &phy_common->vddp_ref_clk,
+	err = ufs_qcom_phy_init_vreg(phy_common->dev, &phy_common->vddp_ref_clk,
 				     "vddp-ref-clk");
+	if (err && err != -ENODATA)
+		return err;
 
-	ufs_qcom_phy_init_vreg(phy_common->dev, &phy_common->vdd_phy_gdsc,
+	err = ufs_qcom_phy_init_vreg(phy_common->dev, &phy_common->vdd_phy_gdsc,
 			       "vdd-phy-gdsc");
+	if (err && err != -ENODATA)
+		return err;
 
-	ufs_qcom_phy_init_vreg(phy_common->dev, &phy_common->vdda_qref,
+	err = ufs_qcom_phy_init_vreg(phy_common->dev, &phy_common->vdda_qref,
 			       "vdda-qref");
+	if (err && err != -ENODATA)
+		return err;
 
-	ufs_qcom_phy_init_vreg(phy_common->dev, &phy_common->vdda_refgen,
+	err = ufs_qcom_phy_init_vreg(phy_common->dev, &phy_common->vdda_refgen,
 			       "vdda-refgen");
+	if (err && err != -ENODATA)
+		return err;
+
+	return 0;
 
 out:
 	return err;
@@ -499,7 +433,7 @@ static int ufs_qcom_phy_enable_vreg(struct device *dev,
 {
 	int ret = 0;
 
-	if (!vreg || vreg->enabled)
+	if (!vreg || !vreg->reg || vreg->enabled)
 		goto out;
 
 	ret = ufs_qcom_phy_cfg_vreg(dev, vreg, true);
@@ -511,6 +445,7 @@ static int ufs_qcom_phy_enable_vreg(struct device *dev,
 
 	ret = regulator_enable(vreg->reg);
 	if (ret) {
+		ufs_qcom_phy_cfg_vreg(dev, vreg, false);
 		dev_err(dev, "%s: enable failed, err=%d\n",
 				__func__, ret);
 		goto out;
@@ -769,77 +704,58 @@ void ufs_qcom_phy_save_controller_version(struct phy *generic_phy,
 }
 EXPORT_SYMBOL(ufs_qcom_phy_save_controller_version);
 
-void ufs_qcom_phy_set_src_clk_h8_enter(struct phy *generic_phy)
+/* Move the three lanes together. Keep the old parents on a failed switch. */
+int ufs_qcom_phy_set_symbol_clks(struct phy *generic_phy, bool use_phy)
 {
-	struct ufs_qcom_phy *ufs_qcom_phy = get_ufs_qcom_phy(generic_phy);
-	struct device *dev = ufs_qcom_phy->dev;
-	int err;
+	struct ufs_qcom_phy *phy = get_ufs_qcom_phy(generic_phy);
+	struct clk *mux[] = {
+		phy->rx_sym0_mux_clk, phy->rx_sym1_mux_clk, phy->tx_sym0_mux_clk,
+	};
+	struct clk *source[] = {
+		phy->rx_sym0_phy_clk, phy->rx_sym1_phy_clk, phy->tx_sym0_phy_clk,
+	};
+	struct clk *old[ARRAY_SIZE(mux)];
+	int i, ret;
 
-	if (!ufs_qcom_phy->rx_sym0_mux_clk || !ufs_qcom_phy->rx_sym1_mux_clk ||
-		!ufs_qcom_phy->tx_sym0_mux_clk || !ufs_qcom_phy->ref_clk_src)
-		return;
+	for (i = 0; i < ARRAY_SIZE(mux); i++) {
+		if (!use_phy)
+			source[i] = phy->ref_clk_src;
+		if (!mux[i] || !source[i])
+			return -ENODEV;
+		old[i] = clk_get_parent(mux[i]);
+		if (!old[i])
+			return -ENODEV;
+	}
+	for (i = 0; i < ARRAY_SIZE(mux); i++) {
+		ret = clk_set_parent(mux[i], source[i]);
+		if (ret)
+			goto restore;
+	}
+	return 0;
 
-	/*
-	 * Before entering hibernate, select xo as source of symbol
-	 * clocks according to the UFS Host Controller Hardware
-	 * Programming Guide's "Hibernate enter with power collapse".
-	 */
-	err = clk_set_parent(ufs_qcom_phy->rx_sym0_mux_clk,
-			     ufs_qcom_phy->ref_clk_src);
-	if (err)
-		dev_err_ratelimited(dev, "%s: fail rx_sym0_mux_clk %d\n",
-			__func__, err);
+restore:
+	while (i-- > 0)
+		if (clk_set_parent(mux[i], old[i]))
+			dev_err(phy->dev, "failed to restore UFS lane %d clock parent\n", i);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(ufs_qcom_phy_set_symbol_clks);
 
-	err = clk_set_parent(ufs_qcom_phy->rx_sym1_mux_clk,
-			     ufs_qcom_phy->ref_clk_src);
-	if (err)
-		dev_err_ratelimited(dev, "%s: fail rx_sym1_mux_clk %d\n",
-			__func__, err);
+void ufs_qcom_phy_set_src_clk_h8_enter(struct phy *phy)
+{
+	int ret = ufs_qcom_phy_set_symbol_clks(phy, false);
 
-	err = clk_set_parent(ufs_qcom_phy->tx_sym0_mux_clk,
-			     ufs_qcom_phy->ref_clk_src);
-	if (err)
-		dev_err_ratelimited(dev, "%s: fail tx_sym0_mux_clk %d\n",
-			__func__, err);
+	if (ret && ret != -ENODEV)
+		dev_err_ratelimited(&phy->dev, "failed to park UFS symbol clocks: %d\n", ret);
 }
 EXPORT_SYMBOL(ufs_qcom_phy_set_src_clk_h8_enter);
 
-void ufs_qcom_phy_set_src_clk_h8_exit(struct phy *generic_phy)
+void ufs_qcom_phy_set_src_clk_h8_exit(struct phy *phy)
 {
-	struct ufs_qcom_phy *ufs_qcom_phy = get_ufs_qcom_phy(generic_phy);
-	struct device *dev = ufs_qcom_phy->dev;
-	int err;
+	int ret = ufs_qcom_phy_set_symbol_clks(phy, true);
 
-	if (!ufs_qcom_phy->rx_sym0_mux_clk ||
-		!ufs_qcom_phy->rx_sym1_mux_clk ||
-		!ufs_qcom_phy->tx_sym0_mux_clk ||
-		!ufs_qcom_phy->rx_sym0_phy_clk ||
-		!ufs_qcom_phy->rx_sym1_phy_clk ||
-		!ufs_qcom_phy->tx_sym0_phy_clk)
-		return;
-
-	/*
-	 * Refer to the UFS Host Controller Hardware Programming Guide's
-	 * section "Hibernate exit from power collapse". Select phy clocks
-	 * as source of the PHY symbol clocks.
-	 */
-	err = clk_set_parent(ufs_qcom_phy->rx_sym0_mux_clk,
-			     ufs_qcom_phy->rx_sym0_phy_clk);
-	if (err)
-		dev_err_ratelimited(dev, "%s: fail rx_sym0_mux_clk %d\n",
-			__func__, err);
-
-	err = clk_set_parent(ufs_qcom_phy->rx_sym1_mux_clk,
-			     ufs_qcom_phy->rx_sym1_phy_clk);
-	if (err)
-		dev_err_ratelimited(dev, "%s: fail rx_sym1_mux_clk %d\n",
-			__func__, err);
-
-	err = clk_set_parent(ufs_qcom_phy->tx_sym0_mux_clk,
-			     ufs_qcom_phy->tx_sym0_phy_clk);
-	if (err)
-		dev_err_ratelimited(dev, "%s: fail tx_sym0_mux_clk %d\n",
-			__func__, err);
+	if (ret && ret != -ENODEV)
+		dev_err_ratelimited(&phy->dev, "failed to restore UFS symbol clocks: %d\n", ret);
 }
 EXPORT_SYMBOL(ufs_qcom_phy_set_src_clk_h8_exit);
 
@@ -854,114 +770,84 @@ static int ufs_qcom_phy_is_pcs_ready(struct ufs_qcom_phy *ufs_qcom_phy)
 	return ufs_qcom_phy->phy_spec_ops->is_physical_coding_sublayer_ready(ufs_qcom_phy);
 }
 
+static void ufs_qcom_phy_put_domain(struct ufs_qcom_phy *phy)
+{
+	if (phy->vdd_phy_gdsc.reg)
+		ufs_qcom_phy_disable_vreg(phy->dev, &phy->vdd_phy_gdsc);
+	else
+		pm_runtime_put_sync(phy->dev);
+}
+
 int ufs_qcom_phy_power_on(struct phy *generic_phy)
 {
-	struct ufs_qcom_phy *phy_common = get_ufs_qcom_phy(generic_phy);
-	struct device *dev = phy_common->dev;
+	struct ufs_qcom_phy *phy = get_ufs_qcom_phy(generic_phy);
+	struct device *dev = phy->dev;
 	int err;
 
-	if (phy_common->vdd_phy_gdsc.reg) {
-		err = ufs_qcom_phy_enable_vreg(dev, &phy_common->vdd_phy_gdsc);
-		if (err) {
-			dev_err(dev, "%s enable phy_gdsc failed, err=%d\n",
-				__func__, err);
-			goto out;
-		}
-	}
+	if (phy->vdd_phy_gdsc.reg)
+		err = ufs_qcom_phy_enable_vreg(dev, &phy->vdd_phy_gdsc);
+	else
+		err = pm_runtime_resume_and_get(dev);
+	if (err < 0)
+		return err;
 
-	if (phy_common->vdda_qref.reg) {
-		err = ufs_qcom_phy_enable_vreg(dev, &phy_common->vdda_qref);
-		if (err) {
-			dev_err(dev, "%s enable vdda_qref failed, err=%d\n",
-				__func__, err);
-			goto out;
-		}
-	}
+	err = ufs_qcom_phy_enable_vreg(dev, &phy->vdda_qref);
+	if (err)
+		goto put_domain;
+	err = ufs_qcom_phy_enable_vreg(dev, &phy->vdda_refgen);
+	if (err)
+		goto disable_qref;
+	err = ufs_qcom_phy_enable_vreg(dev, &phy->vdda_phy);
+	if (err)
+		goto disable_refgen;
+	phy->phy_spec_ops->power_control(phy, true);
 
-	if (phy_common->vdda_refgen.reg) {
-		err = ufs_qcom_phy_enable_vreg(dev, &phy_common->vdda_refgen);
-		if (err) {
-			dev_err(dev, "%s enable vdda_refgen failed, err=%d\n",
-				__func__, err);
-			goto out;
-		}
-	}
+	/* The PLL supply powers the reference clock LDOs. */
+	err = ufs_qcom_phy_enable_vreg(dev, &phy->vdda_pll);
+	if (err)
+		goto power_down;
+	err = ufs_qcom_phy_enable_iface_clk(phy);
+	if (err)
+		goto disable_pll;
+	err = ufs_qcom_phy_enable_ref_clk(phy);
+	if (err)
+		goto disable_iface;
+	err = ufs_qcom_phy_enable_vreg(dev, &phy->vddp_ref_clk);
+	if (!err)
+		return 0;
 
-	err = ufs_qcom_phy_enable_vreg(dev, &phy_common->vdda_phy);
-	if (err) {
-		dev_err(dev, "%s enable vdda_phy failed, err=%d\n",
-			__func__, err);
-		goto out;
-	}
-
-	phy_common->phy_spec_ops->power_control(phy_common, true);
-
-	/* vdda_pll also enables ref clock LDOs so enable it first */
-	err = ufs_qcom_phy_enable_vreg(dev, &phy_common->vdda_pll);
-	if (err) {
-		dev_err(dev, "%s enable vdda_pll failed, err=%d\n",
-			__func__, err);
-		goto out_disable_phy;
-	}
-
-	err = ufs_qcom_phy_enable_iface_clk(phy_common);
-	if (err) {
-		dev_err(dev, "%s enable phy iface clock failed, err=%d\n",
-			__func__, err);
-		goto out_disable_pll;
-	}
-
-	err = ufs_qcom_phy_enable_ref_clk(phy_common);
-	if (err) {
-		dev_err(dev, "%s enable phy ref clock failed, err=%d\n",
-			__func__, err);
-		goto out_disable_iface_clk;
-	}
-
-	/* enable device PHY ref_clk pad rail */
-	if (phy_common->vddp_ref_clk.reg) {
-		err = ufs_qcom_phy_enable_vreg(dev,
-					       &phy_common->vddp_ref_clk);
-		if (err) {
-			dev_err(dev, "%s enable vddp_ref_clk failed, err=%d\n",
-				__func__, err);
-			goto out_disable_ref_clk;
-		}
-	}
-
-	goto out;
-
-out_disable_ref_clk:
-	ufs_qcom_phy_disable_ref_clk(phy_common);
-out_disable_iface_clk:
-	ufs_qcom_phy_disable_iface_clk(phy_common);
-out_disable_pll:
-	ufs_qcom_phy_disable_vreg(dev, &phy_common->vdda_pll);
-out_disable_phy:
-	ufs_qcom_phy_disable_vreg(dev, &phy_common->vdda_phy);
-out:
+	ufs_qcom_phy_disable_ref_clk(phy);
+disable_iface:
+	ufs_qcom_phy_disable_iface_clk(phy);
+disable_pll:
+	ufs_qcom_phy_disable_vreg(dev, &phy->vdda_pll);
+power_down:
+	phy->phy_spec_ops->power_control(phy, false);
+	ufs_qcom_phy_disable_vreg(dev, &phy->vdda_phy);
+disable_refgen:
+	ufs_qcom_phy_disable_vreg(dev, &phy->vdda_refgen);
+disable_qref:
+	ufs_qcom_phy_disable_vreg(dev, &phy->vdda_qref);
+put_domain:
+	ufs_qcom_phy_put_domain(phy);
 	return err;
 }
 EXPORT_SYMBOL(ufs_qcom_phy_power_on);
 
 int ufs_qcom_phy_power_off(struct phy *generic_phy)
 {
-	struct ufs_qcom_phy *phy_common = get_ufs_qcom_phy(generic_phy);
+	struct ufs_qcom_phy *phy = get_ufs_qcom_phy(generic_phy);
+	struct device *dev = phy->dev;
 
-	phy_common->phy_spec_ops->power_control(phy_common, false);
-
-	if (phy_common->vddp_ref_clk.reg)
-		ufs_qcom_phy_disable_vreg(phy_common->dev,
-					  &phy_common->vddp_ref_clk);
-	ufs_qcom_phy_disable_ref_clk(phy_common);
-	ufs_qcom_phy_disable_iface_clk(phy_common);
-
-	ufs_qcom_phy_disable_vreg(phy_common->dev, &phy_common->vdda_pll);
-	ufs_qcom_phy_disable_vreg(phy_common->dev, &phy_common->vdda_phy);
-	if (phy_common->vdda_qref.reg)
-		ufs_qcom_phy_disable_vreg(phy_common->dev, &phy_common->vdda_qref);
-	if (phy_common->vdda_refgen.reg)
-		ufs_qcom_phy_disable_vreg(phy_common->dev, &phy_common->vdda_refgen);
+	phy->phy_spec_ops->power_control(phy, false);
+	ufs_qcom_phy_disable_vreg(dev, &phy->vddp_ref_clk);
+	ufs_qcom_phy_disable_ref_clk(phy);
+	ufs_qcom_phy_disable_iface_clk(phy);
+	ufs_qcom_phy_disable_vreg(dev, &phy->vdda_pll);
+	ufs_qcom_phy_disable_vreg(dev, &phy->vdda_phy);
+	ufs_qcom_phy_disable_vreg(dev, &phy->vdda_refgen);
+	ufs_qcom_phy_disable_vreg(dev, &phy->vdda_qref);
+	ufs_qcom_phy_put_domain(phy);
 	return 0;
 }
 EXPORT_SYMBOL(ufs_qcom_phy_power_off);

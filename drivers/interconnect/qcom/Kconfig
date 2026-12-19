@@ -1,135 +1,158 @@
 # SPDX-License-Identifier: GPL-2.0-only
-config INTERCONNECT_QCOM_ALOR
-	tristate "ALOR interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on OF
-	select INTERCONNECT_QCOM_BCM_VOTER
-	select INTERCONNECT_QCOM_RPMH
-	select INTERCONNECT_QCOM_QOS
+config INTERCONNECT_QCOM
+	tristate "Qualcomm Network-on-Chip interconnect drivers"
+	depends on ARCH_QCOM
 	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on Alor-based platforms. Interconnect driver provides interfaces
-	  for setting bandwidth between two endpoints (path). It also used to
-	  configure NOC QoS settings (Quality of Service).
+	  Support for Qualcomm's Network-on-Chip interconnect hardware.
 
 config INTERCONNECT_QCOM_BCM_VOTER
 	tristate
 
 config INTERCONNECT_QCOM_CANOE
-	tristate "CANOE interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on OF
-	select INTERCONNECT_QCOM_BCM_VOTER
+	tristate "Qualcomm Canoe (SM8850) interconnect driver"
+	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
 	select INTERCONNECT_QCOM_RPMH
-	select INTERCONNECT_QCOM_QOS
+	select INTERCONNECT_QCOM_BCM_VOTER
 	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on Canoe-based platforms. Interconnect driver provides interfaces
-	  for setting bandwidth between two endpoints (path). It also used to
-	  configure NOC QoS settings (Quality of Service).
+	  Support HLOS bandwidth voting and QoS for the Canoe Network-on-Chip
+	  using the global endpoint IDs in the vendor device trees.
+	  The APSS requests bandwidth through the RPMh bus clock manager.
+	  Enable this for UFS storage on Canoe-based phones.
 
 config INTERCONNECT_QCOM_GLYMUR
-	tristate "Qualcomm GLYMUR interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on OF
-	select INTERCONNECT_QCOM_BCM_VOTER
-	select INTERCONNECT_QCOM_RPMH
-	select INTERCONNECT_QCOM_QOS
-	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on glymur-based platforms. Interconnect driver provides interfaces
-	  for setting bandwidth between two endpoints (path). It also used to
-	  configure NOC QoS settings (Quality of Service).
+       tristate "Qualcomm GLYMUR interconnect driver"
+       depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
+       select INTERCONNECT_QCOM_RPMH
+       select INTERCONNECT_QCOM_BCM_VOTER
+       help
+         This is a driver for the Qualcomm Network-on-Chip on glymur-based
+         platforms.
 
-config INTERCONNECT_QCOM_LAHAINA
-	tristate "LAHAINA interconnect driver"
+config INTERCONNECT_QCOM_MSM8909
+	tristate "Qualcomm MSM8909 interconnect driver"
 	depends on INTERCONNECT_QCOM
-	depends on OF
-	select INTERCONNECT_QCOM_BCM_VOTER
+	depends on QCOM_SMD_RPM
+	select INTERCONNECT_QCOM_SMD_RPM
+	help
+	  This is a driver for the Qualcomm Network-on-Chip on msm8909-based
+	  platforms.
+
+config INTERCONNECT_QCOM_MSM8916
+	tristate "Qualcomm MSM8916 interconnect driver"
+	depends on INTERCONNECT_QCOM
+	depends on QCOM_SMD_RPM
+	select INTERCONNECT_QCOM_SMD_RPM
+	help
+	  This is a driver for the Qualcomm Network-on-Chip on msm8916-based
+	  platforms.
+
+config INTERCONNECT_QCOM_MSM8937
+	tristate "Qualcomm MSM8937 interconnect driver"
+	depends on INTERCONNECT_QCOM
+	depends on QCOM_SMD_RPM
+	select INTERCONNECT_QCOM_SMD_RPM
+	help
+	  This is a driver for the Qualcomm Network-on-Chip on msm8937-based
+	  platforms.
+
+config INTERCONNECT_QCOM_MSM8939
+	tristate "Qualcomm MSM8939 interconnect driver"
+	depends on INTERCONNECT_QCOM
+	depends on QCOM_SMD_RPM
+	select INTERCONNECT_QCOM_SMD_RPM
+	help
+	  This is a driver for the Qualcomm Network-on-Chip on msm8939-based
+	  platforms.
+
+config INTERCONNECT_QCOM_MSM8953
+	tristate "Qualcomm MSM8953 interconnect driver"
+	depends on INTERCONNECT_QCOM
+	depends on QCOM_SMD_RPM
+	select INTERCONNECT_QCOM_SMD_RPM
+	help
+	  This is a driver for the Qualcomm Network-on-Chip on msm8953-based
+	  platforms.
+
+config INTERCONNECT_QCOM_MSM8974
+	tristate "Qualcomm MSM8974 interconnect driver"
+	depends on INTERCONNECT_QCOM
+	depends on QCOM_SMD_RPM
+	select INTERCONNECT_QCOM_SMD_RPM
+	help
+	 This is a driver for the Qualcomm Network-on-Chip on msm8974-based
+	 platforms.
+
+config INTERCONNECT_QCOM_MSM8976
+	tristate "Qualcomm MSM8976 interconnect driver"
+	depends on INTERCONNECT_QCOM
+	depends on QCOM_SMD_RPM
+	select INTERCONNECT_QCOM_SMD_RPM
+	help
+	  This is a driver for the Qualcomm Network-on-Chip on msm8976-based
+	  platforms.
+
+config INTERCONNECT_QCOM_MSM8996
+	tristate "Qualcomm MSM8996 interconnect driver"
+	depends on INTERCONNECT_QCOM
+	depends on QCOM_SMD_RPM
+	select INTERCONNECT_QCOM_SMD_RPM
+	help
+	  This is a driver for the Qualcomm Network-on-Chip on msm8996-based
+	  platforms.
+
+config INTERCONNECT_QCOM_OSM_L3
+	tristate "Qualcomm OSM L3 interconnect driver"
+	depends on INTERCONNECT_QCOM || COMPILE_TEST
+	help
+	  Say y here to support the Operating State Manager (OSM) interconnect
+	  driver which controls the scaling of L3 caches on Qualcomm SoCs.
+
+config INTERCONNECT_QCOM_QCM2290
+	tristate "Qualcomm QCM2290 interconnect driver"
+	depends on INTERCONNECT_QCOM
+	depends on QCOM_SMD_RPM
+	select INTERCONNECT_QCOM_SMD_RPM
+	help
+	  This is a driver for the Qualcomm Network-on-Chip on qcm2290-based
+	  platforms.
+
+config INTERCONNECT_QCOM_QCS404
+	tristate "Qualcomm QCS404 interconnect driver"
+	depends on INTERCONNECT_QCOM
+	depends on QCOM_SMD_RPM
+	select INTERCONNECT_QCOM_SMD_RPM
+	help
+	  This is a driver for the Qualcomm Network-on-Chip on qcs404-based
+	  platforms.
+
+config INTERCONNECT_QCOM_QCS615
+	tristate "Qualcomm QCS615 interconnect driver"
+	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
 	select INTERCONNECT_QCOM_RPMH
-	select INTERCONNECT_QCOM_QOS
+	select INTERCONNECT_QCOM_BCM_VOTER
+	help
+	  This is a driver for the Qualcomm Network-on-Chip on qcs615-based
+	  platforms.
+
+config INTERCONNECT_QCOM_QCS8300
+	tristate "Qualcomm QCS8300 interconnect driver"
+	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
+	select INTERCONNECT_QCOM_RPMH
+	select INTERCONNECT_QCOM_BCM_VOTER
 	help
 	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on lahaina-based platforms. The interconnect provider collects and
-	  aggregates the consumer bandwidth requests to satisfy constraints
+	  on QCS8300-based platforms. The interconnect provider collects and
+	  aggreagates the cosumer bandwidth requests to satisfy constraints
 	  placed on Network-on-Chip performance states.
 
-config INTERCONNECT_QCOM_SERAPH
-	tristate "SERAPH interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on OF
-	select INTERCONNECT_QCOM_BCM_VOTER
+config INTERCONNECT_QCOM_QDU1000
+	tristate "Qualcomm QDU1000/QRU1000 interconnect driver"
+	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
 	select INTERCONNECT_QCOM_RPMH
-	select INTERCONNECT_QCOM_QOS
-	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on Seraph-based platforms. Interconnect driver provides interfaces
-	  for setting bandwidth between two endpoints (path). It also used to
-	  configure NOC QoS settings (Quality of Service).
-
-config INTERCONNECT_QCOM_CHORA
-	tristate "CHORA interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on OF
 	select INTERCONNECT_QCOM_BCM_VOTER
-	select INTERCONNECT_QCOM_RPMH
-	select INTERCONNECT_QCOM_QOS
 	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on Chora-based platforms. Interconnect driver provides interfaces
-	  for setting bandwidth between two endpoints (path). It also used to
-	  configure NOC QoS settings (Quality of Service).
-
-config INTERCONNECT_QCOM_X1P42100
-	tristate "X1P42100 interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on OF
-	select INTERCONNECT_QCOM_BCM_VOTER
-	select INTERCONNECT_QCOM_RPMH
-	select INTERCONNECT_QCOM_QOS
-	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on X1P42100-based platforms. Interconnect driver provides interfaces
-	  for setting bandwidth between two endpoints (path). It also used to
-	  configure NOC QoS settings (Quality of Service).
-
-config INTERCONNECT_QCOM_X1E80100
-	tristate "X1E80100 interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on OF
-	select INTERCONNECT_QCOM_BCM_VOTER
-	select INTERCONNECT_QCOM_RPMH
-	select INTERCONNECT_QCOM_QOS
-	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on X1E80100-based platforms. Interconnect driver provides interfaces
-	  for setting bandwidth between two endpoints (path). It also used to
-	  configure NOC QoS settings (Quality of Service).
-
-config INTERCONNECT_QCOM_MALABAR
-	tristate "MALABAR interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on MSM_RPM_SMD
-	select INTERCONNECT_QCOM_RPM
-	select INTERCONNECT_QCOM_QOS_RPM
-	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on malabar-based platforms. The interconnect provider collects and
-	  aggregates the consumer bandwidth requests to satisfy constraints
-	  placed on Network-on-Chip performance states.
-
-config INTERCONNECT_QCOM_PIKACHU
-	tristate "PIKACHU interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on OF
-	select INTERCONNECT_QCOM_BCM_VOTER
-	select INTERCONNECT_QCOM_RPMH
-	select INTERCONNECT_QCOM_QOS
-	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on Pikachu-based platforms. Interconnect driver provides interfaces
-	  for setting bandwidth between two endpoints (path). It also used to
-	  configure NOC QoS settings (Quality of Service).
+	  This is a driver for the Qualcomm Network-on-Chip on QDU1000-based
+	  and QRU1000-based platforms.
 
 config INTERCONNECT_QCOM_RPMH_POSSIBLE
 	tristate
@@ -145,28 +168,6 @@ config INTERCONNECT_QCOM_RPMH_POSSIBLE
 config INTERCONNECT_QCOM_RPMH
 	tristate
 
-config INTERCONNECT_QCOM_RPM
-	tristate
-
-config INTERCONNECT_QCOM_QOS_RPM
-	tristate
-	help
-	  This option enables Quality of Service (QoS) support for RPM-based
-	  interconnect drivers. It provides the necessary infrastructure for
-	  configuring QoS settings on Network-on-Chip (NoC) for RPM platforms.
-
-config INTERCONNECT_QCOM_SHIKRA
-	tristate "SHIKRA interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on MSM_RPM_SMD
-	select INTERCONNECT_QCOM_RPM
-	select INTERCONNECT_QCOM_QOS_RPM
-	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on shikra-based platforms. The interconnect provider collects and
-	  aggregates the consumer bandwidth requests to satisfy constraints
-	  placed on Network-on-Chip performance states.
-
 config INTERCONNECT_QCOM_SA8775P
 	tristate "Qualcomm SA8775P interconnect driver"
 	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
@@ -174,6 +175,15 @@ config INTERCONNECT_QCOM_SA8775P
 	select INTERCONNECT_QCOM_BCM_VOTER
 	help
 	  This is a driver for the Qualcomm Network-on-Chip on sa8775p-based
+	  platforms.
+
+config INTERCONNECT_QCOM_SAR2130P
+	tristate "Qualcomm SAR2130P interconnect driver"
+	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
+	select INTERCONNECT_QCOM_RPMH
+	select INTERCONNECT_QCOM_BCM_VOTER
+	help
+	  This is a driver for the Qualcomm Network-on-Chip on SAR2130P-based
 	  platforms.
 
 config INTERCONNECT_QCOM_SC7180
@@ -293,14 +303,20 @@ config INTERCONNECT_QCOM_SM7150
 	  This is a driver for the Qualcomm Network-on-Chip on sm7150-based
 	  platforms.
 
+config INTERCONNECT_QCOM_MILOS
+	tristate "Qualcomm Milos interconnect driver"
+	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
+	select INTERCONNECT_QCOM_RPMH
+	select INTERCONNECT_QCOM_BCM_VOTER
+	help
+	  This is a driver for the Qualcomm Network-on-Chip on Milos-based
+	  platforms.
+
 config INTERCONNECT_QCOM_SM8150
 	tristate "Qualcomm SM8150 interconnect driver"
 	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
-	depends on INTERCONNECT_QCOM
-	depends on QCOM_RPMH && QCOM_COMMAND_DB && OF
 	select INTERCONNECT_QCOM_RPMH
 	select INTERCONNECT_QCOM_BCM_VOTER
-	select INTERCONNECT_QCOM_QOS
 	help
 	  This is a driver for the Qualcomm Network-on-Chip on sm8150-based
 	  platforms.
@@ -332,128 +348,41 @@ config INTERCONNECT_QCOM_SM8450
 	  This is a driver for the Qualcomm Network-on-Chip on SM8450-based
 	  platforms.
 
-config INTERCONNECT_QCOM_SUN
-	tristate "SUN interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on OF
-	select INTERCONNECT_QCOM_BCM_VOTER
+config INTERCONNECT_QCOM_SM8550
+	tristate "Qualcomm SM8550 interconnect driver"
+	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
 	select INTERCONNECT_QCOM_RPMH
-	select INTERCONNECT_QCOM_QOS
+	select INTERCONNECT_QCOM_BCM_VOTER
 	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on Sun-based platforms. Interconnect driver provides interfaces
-	  for setting bandwidth between two endpoints (path). It also used to
-	  configure NOC QoS settings (Quality of Service).
+	  This is a driver for the Qualcomm Network-on-Chip on SM8550-based
+	  platforms.
 
-config INTERCONNECT_QCOM_VIENNA
-        tristate "VIENNA interconnect driver"
-        depends on INTERCONNECT_QCOM
-        depends on OF
-        select INTERCONNECT_QCOM_BCM_VOTER
-        select INTERCONNECT_QCOM_RPMH
-        select INTERCONNECT_QCOM_QOS
-        help
-          This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-          on Vienna-based platforms. Interconnect driver provides interfaces
-          for setting bandwidth between two endpoints (path). It also used to
-          configure NOC QoS settings (Quality of Service).
-
-config INTERCONNECT_QCOM_PINEAPPLE
-        tristate "PINEAPPLE interconnect driver"
-        depends on INTERCONNECT_QCOM
-        depends on OF
-        select INTERCONNECT_QCOM_BCM_VOTER
-        select INTERCONNECT_QCOM_RPMH
-        select INTERCONNECT_QCOM_QOS
-        help
-          This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-          on Pineapple-based platforms. Interconnect driver provides interfaces
-          for setting bandwidth between two endpoints (path). It also used to
-          configure NOC QoS settings (Quality of Service).
-
-config INTERCONNECT_QCOM_YUPIK
-	tristate "YUPIK interconnect driver"
-	depends on INTERCONNECT_QCOM
-        depends on OF
-        select INTERCONNECT_QCOM_BCM_VOTER
-        select INTERCONNECT_QCOM_RPMH
-        select INTERCONNECT_QCOM_QOS
+config INTERCONNECT_QCOM_SM8650
+	tristate "Qualcomm SM8650 interconnect driver"
+	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
+	select INTERCONNECT_QCOM_RPMH
+	select INTERCONNECT_QCOM_BCM_VOTER
 	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on yupik-based platforms. The interconnect provider collects and
-	  aggreagates the cosumer bandwidth requests to satisfy constraints
-	  placed on Network-on-Chip performance states.
+	  This is a driver for the Qualcomm Network-on-Chip on SM8650-based
+	  platforms.
 
-config INTERCONNECT_QCOM_BENGAL
-	tristate "BENGAL interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on MSM_RPM_SMD
-	select INTERCONNECT_QCOM_RPM
-	select INTERCONNECT_QCOM_QOS_RPM
+config INTERCONNECT_QCOM_SM8750
+	tristate "Qualcomm SM8750 interconnect driver"
+	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
+	select INTERCONNECT_QCOM_RPMH
+	select INTERCONNECT_QCOM_BCM_VOTER
 	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on bengal-based platforms. The interconnect provider collects and
-	  aggreagates the cosumer bandwidth requests to satisfy constraints
-	  placed on Network-on-Chip performance states.
+	  This is a driver for the Qualcomm Network-on-Chip on SM8750-based
+	  platforms.
 
-config INTERCONNECT_QCOM_SCUBA
-	tristate "SCUBA interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on MSM_RPM_SMD
-	select INTERCONNECT_QCOM_RPM
-	select INTERCONNECT_QCOM_QOS_RPM
+config INTERCONNECT_QCOM_X1E80100
+	tristate "Qualcomm X1E80100 interconnect driver"
+	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
+	select INTERCONNECT_QCOM_RPMH
+	select INTERCONNECT_QCOM_BCM_VOTER
 	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on scuba-based platforms. The interconnect provider collects and
-	  aggreagates the cosumer bandwidth requests to satisfy constraints
-	  placed on Network-on-Chip performance states.
+	  This is a driver for the Qualcomm Network-on-Chip on X1E80100-based
+	  platforms.
 
-config INTERCONNECT_QCOM_MONACO
-	tristate "MONACO interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on MSM_RPM_SMD
-	select INTERCONNECT_QCOM_RPM
-	select INTERCONNECT_QCOM_QOS_RPM
-	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on monaco-based platforms. The interconnect provider collects and
-	  aggreagates the consumer bandwidth requests to satisfy constraints
-	  placed on Network-on-Chip performance states.
-
-config INTERCONNECT_QCOM_QOS
+config INTERCONNECT_QCOM_SMD_RPM
 	tristate
-
-config INTERCONNECT_QCOM_DEBUG
-	tristate "QCOM-specific interconnect debug features"
-	depends on INTERCONNECT_QCOM
-	help
-	  This driver provides debug features specific to
-	  Qualcomm Technologies, Inc. interconnect drivers. These features
-	  include optionally printing all enabled interconnect votes when
-	  entering suspend.
-
-config INTERCONNECT_QCOM_RAVELIN
-	tristate "RAVELIN interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on QCOM_RPMH && QCOM_COMMAND_DB && OF
-	select INTERCONNECT_QCOM_BCM_VOTER
-	select INTERCONNECT_QCOM_RPMH
-	select INTERCONNECT_QCOM_QOS
-	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on Ravelin-based platforms. Interconnect driver provides interfaces
-	  for setting bandwidth between two endpoints (path). It also used to
-	  configure NOC QoS settings (Quality of Service).
-
-config INTERCONNECT_QCOM_WAIPIO
-	tristate "WAIPIO interconnect driver"
-	depends on INTERCONNECT_QCOM
-	depends on QCOM_RPMH && QCOM_COMMAND_DB && OF
-	select INTERCONNECT_QCOM_BCM_VOTER
-	select INTERCONNECT_QCOM_RPMH
-	select INTERCONNECT_QCOM_QOS
-	help
-	  This is a driver for the Qualcomm Technologies, Inc. Network-on-Chip
-	  on Waipio-based platforms. Interconnect driver provides interfaces
-	  for setting bandwidth between two endpoints (path). It also used to
-	  configure NOC QoS settings (Quality of Service).

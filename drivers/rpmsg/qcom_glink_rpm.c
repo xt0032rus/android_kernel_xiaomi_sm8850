@@ -19,7 +19,7 @@
 #include <linux/workqueue.h>
 #include <linux/mailbox_client.h>
 
-#include "drivers/rpmsg/rpmsg_internal.h"
+#include "rpmsg_internal.h"
 #include "qcom_glink_native.h"
 
 #define RPM_TOC_SIZE		256
@@ -352,16 +352,13 @@ static int glink_rpm_probe(struct platform_device *pdev)
 		return PTR_ERR(glink);
 	}
 
-	qcom_glink_native_set_rx_wakeup(glink, false);
 	rpm->glink = glink;
 
 	platform_set_drvdata(pdev, rpm);
 
 	enable_irq(rpm->irq);
 
-	ret = qcom_glink_native_start(glink);
-
-	return ret;
+	return 0;
 }
 
 static void glink_rpm_remove(struct platform_device *pdev)
@@ -384,11 +381,10 @@ MODULE_DEVICE_TABLE(of, glink_rpm_of_match);
 
 static struct platform_driver glink_rpm_driver = {
 	.probe = glink_rpm_probe,
-	.remove_new = glink_rpm_remove,
+	.remove = glink_rpm_remove,
 	.driver = {
 		.name = "qcom_glink_rpm",
 		.of_match_table = glink_rpm_of_match,
-		.pm = &glink_native_pm_ops,
 	},
 };
 

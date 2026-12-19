@@ -3,6 +3,8 @@
  * Copyright (c) 2024-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
+#include <ufs/unipro.h>
+
 #include "phy-qcom-ufs-qmp-v4-canoe.h"
 
 #define UFS_PHY_NAME "ufs_phy_qmp_v4_canoe"
@@ -22,12 +24,12 @@ static void ufs_qcom_phy_bsp_tuning(struct ufs_qcom_phy *ufs_qcom_phy)
 	entries = ufs_qcom_phy->tuning.entries;
 	for (i = 0; i < ufs_qcom_phy->tuning.count; i++) {
 		/* device_id == 0 means apply the setting for all vendors */
-		if (!entries[i].device_id ||
-			entries[i].device_id == ufs_qcom_phy->device_id)
-			writel_relaxed(entries[i].tuning_val,
-				ufs_qcom_phy->mmio + entries[i].reg_offset);
-			dev_dbg(dev, "ufs phy tuning: offset=0x%x, val=0x%x\n",
-				entries[i].reg_offset, entries[i].tuning_val);
+		if (entries[i].device_id && entries[i].device_id != ufs_qcom_phy->device_id)
+			continue;
+		writel_relaxed(entries[i].tuning_val,
+			       ufs_qcom_phy->mmio + entries[i].reg_offset);
+		dev_dbg(dev, "ufs phy tuning: offset=0x%x, val=0x%x\n",
+			entries[i].reg_offset, entries[i].tuning_val);
 	}
 }
 
@@ -35,25 +37,18 @@ static int ufs_qcom_phy_qmp_v4_phy_calibrate(struct phy *generic_phy)
 {
 	struct ufs_qcom_phy *ufs_qcom_phy = get_ufs_qcom_phy(generic_phy);
 	struct device *dev = ufs_qcom_phy->dev;
-	bool is_rate_B;
-	int submode;
+	bool is_rate_B = ufs_qcom_phy->mode == PHY_MODE_UFS_HS_B;
+	int submode = ufs_qcom_phy->submode;
 	int err;
+
+	if (submode != UFS_HS_G4 && submode != UFS_HS_G5)
+		return -EOPNOTSUPP;
 
 	err = reset_control_assert(ufs_qcom_phy->ufs_reset);
 	if (err) {
 		dev_err(dev, "Failed to assert UFS PHY reset %d\n", err);
 		goto out;
 	}
-
-	/* For UFS PHY's submode, 2 = G5, 1 = G4, 0 = non-G4/G5 */
-	submode = ufs_qcom_phy->submode;
-	if (submode != UFS_QCOM_PHY_SUBMODE_G4 &&
-		submode != UFS_QCOM_PHY_SUBMODE_G5) {
-		dev_err(dev, "%s: unsupported submode.\n", __func__);
-		return -EOPNOTSUPP;
-	}
-
-	is_rate_B = (ufs_qcom_phy->mode == PHY_MODE_UFS_HS_B) ? true : false;
 
 	writel_relaxed(0x01, ufs_qcom_phy->mmio + UFS_PHY_SW_RESET);
 	/* Ensure PHY is in reset before writing PHY calibration data */
@@ -68,7 +63,7 @@ static int ufs_qcom_phy_qmp_v4_phy_calibrate(struct phy *generic_phy)
 	/* Same PHY HSG5 settings are used for HSG4 */
 	ufs_qcom_phy_write_tbl(ufs_qcom_phy, phy_cal_table_rate_A_g5,
 			       ARRAY_SIZE(phy_cal_table_rate_A_g5));
-	if (submode == UFS_QCOM_PHY_SUBMODE_G4)
+	if (submode == UFS_HS_G4)
 		ufs_qcom_phy_write_tbl(ufs_qcom_phy, phy_cal_table_rate_A_g4,
 				       ARRAY_SIZE(phy_cal_table_rate_A_g4));
 	if (ufs_qcom_phy->lanes_per_direction == 2)
@@ -105,34 +100,19 @@ static int ufs_qcom_phy_qmp_v4_init(struct phy *generic_phy)
 {
 	struct ufs_qcom_phy_qmp_v4 *phy = phy_get_drvdata(generic_phy);
 	struct ufs_qcom_phy *phy_common = &phy->common_cfg;
-	int err;
 
-	err = ufs_qcom_phy_init_clks(phy_common);
-	if (err) {
-		dev_err(phy_common->dev, "%s: ufs_qcom_phy_init_clks() failed %d\n",
-			__func__, err);
-		goto out;
-	}
-
-	err = ufs_qcom_phy_init_vregulators(phy_common);
-	if (err) {
-		dev_err(phy_common->dev, "%s: ufs_qcom_phy_init_vregulators() failed %d\n",
-			__func__, err);
-		goto out;
-	}
-
-	/* Optional */
-	ufs_qcom_phy_get_reset(phy_common);
-
-	if (!phy_common->vdd_phy_gdsc.reg)
-		pm_runtime_enable(phy_common->dev);
-
-out:
-	return err;
+	/* The UFS host provides the reset controller during its own probe. */
+	if (!of_property_present(phy_common->dev->of_node, "resets"))
+		return 0;
+	return ufs_qcom_phy_get_reset(phy_common);
 }
 
 static int ufs_qcom_phy_qmp_v4_exit(struct phy *generic_phy)
 {
+	struct ufs_qcom_phy *phy = get_ufs_qcom_phy(generic_phy);
+
+	reset_control_put(phy->ufs_reset);
+	phy->ufs_reset = NULL;
 	return 0;
 }
 
@@ -142,11 +122,12 @@ int ufs_qcom_phy_qmp_v4_set_mode(struct phy *generic_phy,
 {
 	struct ufs_qcom_phy *phy_common = get_ufs_qcom_phy(generic_phy);
 
-	phy_common->mode = PHY_MODE_INVALID;
+	if (mode != PHY_MODE_UFS_HS_A && mode != PHY_MODE_UFS_HS_B)
+		return -EINVAL;
+	if (submode != UFS_HS_G4 && submode != UFS_HS_G5)
+		return -EOPNOTSUPP;
 
-	if (mode > 0)
-		phy_common->mode = mode;
-
+	phy_common->mode = mode;
 	phy_common->submode = submode;
 
 	return 0;
@@ -184,9 +165,6 @@ static
 void ufs_qcom_phy_qmp_v4_power_control(struct ufs_qcom_phy *phy,
 					 bool power_ctrl)
 {
-	struct device *dev = phy->dev;
-	int err;
-
 	if (!power_ctrl) {
 		/* apply analog power collapse */
 		writel_relaxed(0x0, phy->mmio + UFS_PHY_POWER_DOWN_CONTROL);
@@ -197,27 +175,7 @@ void ufs_qcom_phy_qmp_v4_power_control(struct ufs_qcom_phy *phy,
 		mb();
 		ufs_qcom_phy_qmp_v4_tx_pull_down_ctrl(phy, true);
 
-		/*
-		 * The Canoe's platform supports the retention of the PHY registers
-		 * when the phy power is collapsed.
-		 * Ensure the target's "gcc_ufs_phy_gdsc" DT entry has the support
-		 * by having the "qcom,retain-regs" flag. The gdsc driver would
-		 * enable the ufs phy retention support during its probe.
-		 * Turn off the PHY gdsc here as the phy retention support is
-		 * platform specific.
-		 */
-		if (phy->vdd_phy_gdsc.reg) {
-			err = ufs_qcom_phy_disable_vreg(dev, &phy->vdd_phy_gdsc);
-			if (err)
-				dev_err(dev, "%s disable phy_gdsc err = %d\n",
-				__func__, err);
-		} else {
-			pm_runtime_put_sync(dev);
-		}
 	} else {
-		if (!phy->vdd_phy_gdsc.reg)
-			pm_runtime_get_sync(dev);
-
 		ufs_qcom_phy_qmp_v4_tx_pull_down_ctrl(phy, false);
 		/* bring PHY out of analog power collapse */
 		writel_relaxed(0x1, phy->mmio + UFS_PHY_POWER_DOWN_CONTROL);
@@ -366,31 +324,16 @@ static int ufs_qcom_phy_qmp_v4_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct phy *generic_phy;
 	struct ufs_qcom_phy_qmp_v4 *phy;
-	int err = 0;
 
 	phy = devm_kzalloc(dev, sizeof(*phy), GFP_KERNEL);
-	if (!phy) {
-		err = -ENOMEM;
-		goto out;
-	}
-
+	if (!phy)
+		return -ENOMEM;
+	strscpy(phy->common_cfg.name, UFS_PHY_NAME, sizeof(phy->common_cfg.name));
 	generic_phy = ufs_qcom_phy_generic_probe(pdev, &phy->common_cfg,
 				&ufs_qcom_phy_qmp_v4_phy_ops, &phy_v4_ops);
-
-	if (!generic_phy) {
-		dev_err(dev, "%s: ufs_qcom_phy_generic_probe() failed\n",
-			__func__);
-		err = -EIO;
-		goto out;
-	}
-
-	phy_set_drvdata(generic_phy, phy);
-
-	strscpy(phy->common_cfg.name, UFS_PHY_NAME,
-		sizeof(phy->common_cfg.name));
-
-out:
-	return err;
+	if (IS_ERR(generic_phy))
+		return dev_err_probe(dev, PTR_ERR(generic_phy), "failed to register UFS PHY\n");
+	return 0;
 }
 
 static const struct of_device_id ufs_qcom_phy_qmp_v4_of_match[] = {

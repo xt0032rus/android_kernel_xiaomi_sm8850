@@ -13,17 +13,9 @@
 #include <linux/string_helpers.h>
 #include <linux/idr.h>
 #include <linux/blk-mq.h>
-#include <linux/blk-mq-virtio.h>
 #include <linux/numa.h>
 #include <linux/vmalloc.h>
 #include <uapi/linux/virtio_ring.h>
-#ifdef CONFIG_GH_VIRTIO_DEBUG
-#include <trace/events/gh_virtio_frontend.h>
-#endif
-#if IS_ENABLED(CONFIG_QTI_CRYPTO_VIRTUALIZATION)
-#include <linux/blk-crypto-profile.h>
-#include "virtio_blk_qti_crypto.h"
-#endif
 
 #define PART_BITS 4
 #define VQ_NAME_LEN 16
@@ -36,14 +28,6 @@
 #define VIRTIO_BLK_INLINE_SG_CNT	0
 #else
 #define VIRTIO_BLK_INLINE_SG_CNT	2
-#endif
-
-#if IS_ENABLED(CONFIG_QTI_CRYPTO_VIRTUALIZATION)
-/* ICE feature bits needs to be moved to uapi headers.*/
-/* support ice virtualization */
-#define VIRTIO_BLK_F_ICE        23
-/* support ice virtualization with iv (initialization vector) */
-#define VIRTIO_BLK_F_ICE_IV     22
 #endif
 
 static unsigned int num_request_queues;
@@ -101,23 +85,10 @@ struct virtio_blk {
 	unsigned int zone_sectors;
 };
 
-#if IS_ENABLED(CONFIG_QTI_CRYPTO_VIRTUALIZATION)
-struct virtio_blk_ice_info {
-	/*the key slot to use for inline crypto*/
-	u8  ice_slot;
-	u8  activate;
-	u16 reserved;
-	u32 reserved1;
-	u64 data_unit_num;
-} __packed;
-#endif
-
 struct virtblk_req {
 	/* Out header */
 	struct virtio_blk_outhdr out_hdr;
-#if IS_ENABLED(CONFIG_QTI_CRYPTO_VIRTUALIZATION)
-		struct virtio_blk_ice_info ice_info;
-#endif
+
 	/* In header */
 	union {
 		u8 status;
@@ -170,20 +141,7 @@ static int virtblk_add_req(struct virtqueue *vq, struct virtblk_req *vbr)
 	struct scatterlist out_hdr, in_hdr, *sgs[3];
 	unsigned int num_out = 0, num_in = 0;
 
-#if IS_ENABLED(CONFIG_QTI_CRYPTO_VIRTUALIZATION)
-	/* Backend (HOST) expects to receive encryption info via extended
-	 * structure when ICE negotiation is successful which will be used
-	 * by backend ufs/sdhci host controller to program the descriptors
-	 * as per spec standards to enable the encryption on read/write
-	 * of data from/to disk.
-	 */
-	size_t const hdr_size = virtio_has_feature(vq->vdev, VIRTIO_BLK_F_ICE_IV) ?
-				sizeof(vbr->out_hdr) + sizeof(vbr->ice_info) :
-				sizeof(vbr->out_hdr);
-	sg_init_one(&out_hdr, &vbr->out_hdr, hdr_size);
-#else
 	sg_init_one(&out_hdr, &vbr->out_hdr, sizeof(vbr->out_hdr));
-#endif
 	sgs[num_out++] = &out_hdr;
 
 	if (vbr->sg_table.nents) {
@@ -268,7 +226,7 @@ static int virtblk_map_data(struct blk_mq_hw_ctx *hctx, struct request *req,
 	if (unlikely(err))
 		return -ENOMEM;
 
-	return blk_rq_map_sg(hctx->queue, req, vbr->sg_table.sgl);
+	return blk_rq_map_sg(req, vbr->sg_table.sgl);
 }
 
 static void virtblk_cleanup_cmd(struct request *req)
@@ -406,9 +364,6 @@ static void virtblk_done(struct virtqueue *vq)
 
 			if (likely(!blk_should_fake_timeout(req->q)))
 				blk_mq_complete_request(req);
-#ifdef CONFIG_GH_VIRTIO_DEBUG
-			trace_virtio_block_done(vq->vdev->index, req_op(req), blk_rq_pos(req));
-#endif
 			req_done = true;
 		}
 	} while (!virtqueue_enable_cb(vq));
@@ -446,25 +401,6 @@ static blk_status_t virtblk_fail_to_queue(struct request *req, int rc)
 	}
 }
 
-#if IS_ENABLED(CONFIG_QTI_CRYPTO_VIRTUALIZATION)
-static void virtblk_get_ice_info(struct request *req)
-{
-	struct virtblk_req *vbr = blk_mq_rq_to_pdu(req);
-
-	/* whether or not the request needs inline crypto operations*/
-	if (!req || !req->crypt_keyslot) {
-		/* ice is not activated */
-		vbr->ice_info.activate = false;
-	} else {
-		vbr->ice_info.ice_slot = blk_crypto_keyslot_index(req->crypt_keyslot);
-		/* ice is activated - successful flow */
-		vbr->ice_info.activate = true;
-		/* data unit number i.e. iv value */
-		vbr->ice_info.data_unit_num = req->crypt_ctx->bc_dun[0];
-	}
-}
-#endif
-
 static blk_status_t virtblk_prep_rq(struct blk_mq_hw_ctx *hctx,
 					struct virtio_blk *vblk,
 					struct request *req,
@@ -477,10 +413,6 @@ static blk_status_t virtblk_prep_rq(struct blk_mq_hw_ctx *hctx,
 	if (unlikely(status))
 		return status;
 
-#if IS_ENABLED(CONFIG_QTI_CRYPTO_VIRTUALIZATION)
-	if (virtio_has_feature(vblk->vdev, VIRTIO_BLK_F_ICE_IV))
-		virtblk_get_ice_info(req);
-#endif
 	num = virtblk_map_data(hctx, req, vbr);
 	if (unlikely(num < 0))
 		return virtblk_fail_to_queue(req, -ENOMEM);
@@ -509,10 +441,6 @@ static blk_status_t virtio_queue_rq(struct blk_mq_hw_ctx *hctx,
 
 	spin_lock_irqsave(&vblk->vqs[qid].lock, flags);
 	err = virtblk_add_req(vblk->vqs[qid].vq, vbr);
-#ifdef CONFIG_GH_VIRTIO_DEBUG
-	trace_virtio_block_submit(vblk->vqs[qid].vq->vdev->index,
-		vbr->out_hdr.type, vbr->out_hdr.sector, vbr->out_hdr.ioprio, err);
-#endif
 	if (err) {
 		virtqueue_kick(vblk->vqs[qid].vq);
 		/* Don't stop the queue if -ENOMEM: we may have failed to
@@ -585,7 +513,7 @@ static void virtio_queue_rqs(struct rq_list *rqlist)
 		vq = this_vq;
 
 		if (virtblk_prep_rq_batch(req))
-			rq_list_add_head(&submit_list, req); /* reverse order */
+			rq_list_add_tail(&submit_list, req);
 		else
 			rq_list_add_tail(&requeue_list, req);
 	}
@@ -643,7 +571,7 @@ static int virtblk_submit_zone_report(struct virtio_blk *vblk,
 	vbr->out_hdr.type = cpu_to_virtio32(vblk->vdev, VIRTIO_BLK_T_ZONE_REPORT);
 	vbr->out_hdr.sector = cpu_to_virtio64(vblk->vdev, sector);
 
-	err = blk_rq_map_kern(q, req, report_buf, report_len, GFP_KERNEL);
+	err = blk_rq_map_kern(req, report_buf, report_len, GFP_KERNEL);
 	if (err)
 		goto out;
 
@@ -850,7 +778,7 @@ static int virtblk_read_zoned_limits(struct virtio_blk *vblk,
 			wg, v);
 		return -ENODEV;
 	}
-	lim->max_zone_append_sectors = v;
+	lim->max_hw_zone_append_sectors = v;
 	dev_dbg(&vdev->dev, "max append sectors = %u\n", v);
 
 	return 0;
@@ -889,7 +817,7 @@ static int virtblk_get_id(struct gendisk *disk, char *id_str)
 	vbr->out_hdr.type = cpu_to_virtio32(vblk->vdev, VIRTIO_BLK_T_GET_ID);
 	vbr->out_hdr.sector = 0;
 
-	err = blk_rq_map_kern(q, req, id_str, VIRTIO_BLK_ID_BYTES, GFP_KERNEL);
+	err = blk_rq_map_kern(req, id_str, VIRTIO_BLK_ID_BYTES, GFP_KERNEL);
 	if (err)
 		goto out;
 
@@ -901,9 +829,9 @@ out:
 }
 
 /* We provide getgeo only to please some old bootloader/partitioning tools */
-static int virtblk_getgeo(struct block_device *bd, struct hd_geometry *geo)
+static int virtblk_getgeo(struct gendisk *disk, struct hd_geometry *geo)
 {
-	struct virtio_blk *vblk = bd->bd_disk->private_data;
+	struct virtio_blk *vblk = disk->private_data;
 	int ret = 0;
 
 	mutex_lock(&vblk->vdev_mutex);
@@ -925,7 +853,7 @@ static int virtblk_getgeo(struct block_device *bd, struct hd_geometry *geo)
 		/* some standard values, similar to sd */
 		geo->heads = 1 << 6;
 		geo->sectors = 1 << 5;
-		geo->cylinders = get_capacity(bd->bd_disk) >> 11;
+		geo->cylinders = get_capacity(disk) >> 11;
 	}
 out:
 	mutex_unlock(&vblk->vdev_mutex);
@@ -1048,9 +976,8 @@ static int init_vq(struct virtio_blk *vblk)
 		return -EINVAL;
 	}
 
-	num_vqs = min_t(unsigned int,
-			min_not_zero(num_request_queues, nr_cpu_ids),
-			num_vqs);
+	num_vqs = blk_mq_num_possible_queues(
+			min_not_zero(num_request_queues, num_vqs));
 
 	num_poll_vqs = min_t(unsigned int, poll_queues, num_vqs - 1);
 
@@ -1099,8 +1026,13 @@ static int init_vq(struct virtio_blk *vblk)
 out:
 	kfree(vqs);
 	kfree(vqs_info);
-	if (err)
+	if (err) {
 		kfree(vblk->vqs);
+		/*
+		 * Set to NULL to prevent freeing vqs again during freezing.
+		 */
+		vblk->vqs = NULL;
+	}
 	return err;
 }
 
@@ -1177,9 +1109,7 @@ cache_type_store(struct device *dev, struct device_attribute *attr,
 		lim.features |= BLK_FEAT_WRITE_CACHE;
 	else
 		lim.features &= ~BLK_FEAT_WRITE_CACHE;
-	blk_mq_freeze_queue(disk->queue);
-	i = queue_limits_commit_update(disk->queue, &lim);
-	blk_mq_unfreeze_queue(disk->queue);
+	i = queue_limits_commit_update_frozen(disk->queue, &lim);
 	if (i)
 		return i;
 	return count;
@@ -1252,7 +1182,8 @@ static void virtblk_map_queues(struct blk_mq_tag_set *set)
 		if (i == HCTX_TYPE_POLL)
 			blk_mq_map_queues(&set->map[i]);
 		else
-			blk_mq_virtio_map_queues(&set->map[i], vblk->vdev, 0);
+			blk_mq_map_hw_queues(&set->map[i],
+					     &vblk->vdev->dev, 0);
 	}
 }
 
@@ -1553,7 +1484,6 @@ static int virtblk_probe(struct virtio_device *vdev)
 	vblk->tag_set.ops = &virtio_mq_ops;
 	vblk->tag_set.queue_depth = queue_depth;
 	vblk->tag_set.numa_node = NUMA_NO_NODE;
-	vblk->tag_set.flags = BLK_MQ_F_SHOULD_MERGE;
 	vblk->tag_set.cmd_size =
 		sizeof(struct virtblk_req) +
 		sizeof(struct scatterlist) * VIRTIO_BLK_INLINE_SG_CNT;
@@ -1594,15 +1524,6 @@ static int virtblk_probe(struct virtio_device *vdev)
 		set_disk_ro(vblk->disk, 1);
 
 	virtblk_update_capacity(vblk, false);
-#if IS_ENABLED(CONFIG_QTI_CRYPTO_VIRTUALIZATION)
-	if (virtio_has_feature(vblk->vdev, VIRTIO_BLK_F_ICE_IV)) {
-		dev_notice(&vdev->dev, "%s\n", vblk->disk->disk_name);
-		/* Initilaize supported crypto capabilities*/
-		err = virtblk_init_crypto_qti_spec(&vblk->vdev->dev);
-		if (!err)
-			virtblk_crypto_qti_crypto_register(vblk->disk->queue);
-	}
-#endif
 	virtio_device_ready(vdev);
 
 	/*
@@ -1663,16 +1584,16 @@ static void virtblk_remove(struct virtio_device *vdev)
 	put_disk(vblk->disk);
 }
 
-#ifdef CONFIG_PM_SLEEP
-static int virtblk_freeze(struct virtio_device *vdev)
+static int virtblk_freeze_priv(struct virtio_device *vdev)
 {
 	struct virtio_blk *vblk = vdev->priv;
 	struct request_queue *q = vblk->disk->queue;
+	unsigned int memflags;
 
 	/* Ensure no requests in virtqueues before deleting vqs. */
-	blk_mq_freeze_queue(q);
+	memflags = blk_mq_freeze_queue(q);
 	blk_mq_quiesce_queue_nowait(q);
-	blk_mq_unfreeze_queue(q);
+	blk_mq_unfreeze_queue(q, memflags);
 
 	/* Ensure we don't receive any more interrupts */
 	virtio_reset_device(vdev);
@@ -1682,11 +1603,17 @@ static int virtblk_freeze(struct virtio_device *vdev)
 
 	vdev->config->del_vqs(vdev);
 	kfree(vblk->vqs);
+	/*
+	 * Set to NULL to prevent freeing vqs again after a failed vqs
+	 * allocation during resume. Note that kfree() already handles NULL
+	 * pointers safely.
+	 */
+	vblk->vqs = NULL;
 
 	return 0;
 }
 
-static int virtblk_restore(struct virtio_device *vdev)
+static int virtblk_restore_priv(struct virtio_device *vdev)
 {
 	struct virtio_blk *vblk = vdev->priv;
 	int ret;
@@ -1700,7 +1627,28 @@ static int virtblk_restore(struct virtio_device *vdev)
 
 	return 0;
 }
+
+#ifdef CONFIG_PM_SLEEP
+static int virtblk_freeze(struct virtio_device *vdev)
+{
+	return virtblk_freeze_priv(vdev);
+}
+
+static int virtblk_restore(struct virtio_device *vdev)
+{
+	return virtblk_restore_priv(vdev);
+}
 #endif
+
+static int virtblk_reset_prepare(struct virtio_device *vdev)
+{
+	return virtblk_freeze_priv(vdev);
+}
+
+static int virtblk_reset_done(struct virtio_device *vdev)
+{
+	return virtblk_restore_priv(vdev);
+}
 
 static const struct virtio_device_id id_table[] = {
 	{ VIRTIO_ID_BLOCK, VIRTIO_DEV_ANY_ID },
@@ -1721,9 +1669,6 @@ static unsigned int features[] = {
 	VIRTIO_BLK_F_FLUSH, VIRTIO_BLK_F_TOPOLOGY, VIRTIO_BLK_F_CONFIG_WCE,
 	VIRTIO_BLK_F_MQ, VIRTIO_BLK_F_DISCARD, VIRTIO_BLK_F_WRITE_ZEROES,
 	VIRTIO_BLK_F_SECURE_ERASE, VIRTIO_BLK_F_ZONED,
-#if IS_ENABLED(CONFIG_QTI_CRYPTO_VIRTUALIZATION)
-	VIRTIO_BLK_F_ICE, VIRTIO_BLK_F_ICE_IV,
-#endif
 };
 
 static struct virtio_driver virtio_blk = {
@@ -1740,13 +1685,15 @@ static struct virtio_driver virtio_blk = {
 	.freeze				= virtblk_freeze,
 	.restore			= virtblk_restore,
 #endif
+	.reset_prepare			= virtblk_reset_prepare,
+	.reset_done			= virtblk_reset_done,
 };
 
 static int __init virtio_blk_init(void)
 {
 	int error;
 
-	virtblk_wq = alloc_workqueue("virtio-blk", 0, 0);
+	virtblk_wq = alloc_workqueue("virtio-blk", WQ_PERCPU, 0);
 	if (!virtblk_wq)
 		return -ENOMEM;
 

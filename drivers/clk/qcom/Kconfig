@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
-config QCOM_RPMCC
+config KRAIT_CLOCKS
 	bool
+	select KRAIT_L2_ACCESSORS
+
+config QCOM_GDSC
+	bool
+	select PM_GENERIC_DOMAINS if PM
 
 menuconfig COMMON_CLK_QCOM
 	tristate "Support for Qualcomm's clock controllers"
@@ -14,10 +19,156 @@ menuconfig COMMON_CLK_QCOM
 
 if COMMON_CLK_QCOM
 
+config CLK_GLYMUR_DISPCC
+	tristate "GLYMUR Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select CLK_GLYMUR_GCC
+	help
+	  Support for the display clock controllers on Qualcomm
+	  Technologies, Inc. GLYMUR devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config CLK_GLYMUR_GCC
+	tristate "GLYMUR Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on GLYMUR devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  I2C, USB, UFS, SDCC, etc.
+
+config CLK_GLYMUR_TCSRCC
+	tristate "GLYMUR TCSR Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the TCSR clock controller on GLYMUR devices.
+	  Say Y if you want to use peripheral devices such as USB/PCIe/EDP.
+
+config CLK_X1E80100_CAMCC
+	tristate "X1E80100 Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select CLK_X1E80100_GCC
+	help
+	  Support for the camera clock controller on X1E80100 devices.
+	  Say Y if you want to support camera devices and camera functionality.
+
+config CLK_X1E80100_DISPCC
+	tristate "X1E80100 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select CLK_X1E80100_GCC
+	help
+	  Support for the two display clock controllers on Qualcomm
+	  Technologies, Inc. X1E80100 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config CLK_X1E80100_GCC
+	tristate "X1E80100 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on Qualcomm Technologies, Inc
+	  X1E80100 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI, I2C,
+	  USB, UFS, SD/eMMC, PCIe, etc.
+
+config CLK_X1E80100_GPUCC
+	tristate "X1E80100 Graphics Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select CLK_X1E80100_GCC
+	help
+	  Support for the graphics clock controller on X1E80100 devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
+config CLK_X1E80100_TCSRCC
+	tristate "X1E80100 TCSR Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the TCSR clock controller on X1E80100 devices.
+	  Say Y if you want to use peripheral devices such as SD/UFS.
+
+config CLK_X1P42100_GPUCC
+	tristate "X1P42100 Graphics Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select CLK_X1E80100_GCC
+	help
+	  Support for the graphics clock controller on X1P42100 devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
+config CLK_QCM2290_GPUCC
+	tristate "QCM2290 Graphics Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCM_GCC_2290
+	help
+	  Support for the graphics clock controller on QCM2290 devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
+config QCOM_A53PLL
+	tristate "MSM8916 A53 PLL"
+	help
+	  Support for the A53 PLL on MSM8916 devices. It provides
+	  the CPU with frequencies above 1GHz.
+	  Say Y if you want to support higher CPU frequencies on MSM8916
+	  devices.
+
+config QCOM_A7PLL
+	tristate "A7 PLL driver for SDX55 and SDX65"
+	help
+	  Support for the A7 PLL on SDX55 and SDX65 devices. It provides the CPU with
+	  frequencies above 1GHz.
+	  Say Y if you want to support higher CPU frequencies on SDX55 and SDX65
+	  devices.
+
+config QCOM_CLK_APCS_MSM8916
+	tristate "MSM8916 APCS Clock Controller"
+	depends on QCOM_APCS_IPC || COMPILE_TEST
+	help
+	  Support for the APCS Clock Controller on msm8916 devices. The
+	  APCS is managing the mux and divider which feeds the CPUs.
+	  Say Y if you want to support CPU frequency scaling on devices
+	  such as msm8916.
+
+config QCOM_CLK_APCC_MSM8996
+	tristate "MSM8996 CPU Clock Controller"
+	select QCOM_KRYO_L2_ACCESSORS
+	select INTERCONNECT_CLK if INTERCONNECT
+	depends on ARM64
+	help
+	  Support for the CPU clock controller on msm8996 devices.
+	  Say Y if you want to support CPU clock scaling using CPUfreq
+	  drivers for dynamic power management.
+
+config QCOM_CLK_APCS_SDX55
+	tristate "SDX55 and SDX65 APCS Clock Controller"
+	depends on QCOM_APCS_IPC || COMPILE_TEST
+	depends on ARM || COMPILE_TEST
+	help
+	  Support for the APCS Clock Controller on SDX55, SDX65 platforms. The
+	  APCS is managing the mux and divider which feeds the CPUs.
+	  Say Y if you want to support CPU frequency scaling on devices
+	  such as SDX55, SDX65.
+
+config QCOM_CLK_RPM
+	tristate "RPM based Clock Controller"
+	depends on MFD_QCOM_RPM
+	help
+	  The RPM (Resource Power Manager) is a dedicated hardware engine for
+	  managing the shared SoC resources in order to keep the lowest power
+	  profile. It communicates with other hardware subsystems via shared
+	  memory and accepts clock requests, aggregates the requests and turns
+	  the clocks on/off or scales them on demand.
+	  Say Y if you want to support the clocks exposed by the RPM on
+	  platforms such as apq8064, msm8660, msm8960 etc.
+
 config QCOM_CLK_SMD_RPM
 	tristate "RPM over SMD based Clock Controller"
-	depends on MSM_RPM_SMD
-	select QCOM_RPMCC
+	depends on QCOM_SMD_RPM
 	help
 	  The RPM (Resource Power Manager) is a dedicated hardware engine for
 	  managing the shared SoC resources in order to keep the lowest power
@@ -36,207 +187,1123 @@ config QCOM_CLK_RPMH
 	 Say Y if you want to support the clocks exposed by RPMh on
 	 platforms such as SDM845.
 
-config SM_GCC_SUN
-        tristate "SUN Global Clock Controller"
-        help
-	  Support for the global clock controller on Qualcomm Technologies, Inc
-	  Sun devices.
-
-config SM_GCC_PINEAPPLE
-        tristate "Pineapple Global Clock Controller"
-        help
-          Support for the global clock controller on Qualcomm Technologies, Inc
-          Pineapple devices.
-          Say Y if you want to use peripheral devices such as UART,
-          SPI, I2C, USB, SD/UFS, PCIe etc.
-
-config SM_VIDEOCC_PINEAPPLE
-	tristate "Pineapple Video Clock Controller"
-	depends on SM_GCC_PINEAPPLE
+config APQ_GCC_8084
+	tristate "APQ8084 Global Clock Controller"
+	depends on ARM || COMPILE_TEST
+	select QCOM_GDSC
 	help
-	  Support for the video clock controller on Qualcomm Technologies, Inc.
-	  Pineapple devices.
-	  Say Y if you want to support video devices and functionality such as
-	  video encode/decode.
+	  Support for the global clock controller on apq8084 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, SATA, PCIe, etc.
 
-config SM_CAMCC_PINEAPPLE
-	tristate "Pineapple Camera Clock Controller"
-	depends on SM_GCC_PINEAPPLE
+config APQ_MMCC_8084
+	tristate "APQ8084 Multimedia Clock Controller"
+	depends on ARM || COMPILE_TEST
+	select APQ_GCC_8084
+	select QCOM_GDSC
+	help
+	  Support for the multimedia clock controller on apq8084 devices.
+	  Say Y if you want to support multimedia devices such as display,
+	  graphics, video encode/decode, camera, etc.
+
+config IPQ_APSS_PLL
+	tristate "IPQ APSS PLL"
+	help
+	  Support for APSS PLL on ipq devices. The APSS PLL is the main
+	  clock that feeds the CPUs on ipq based devices.
+	  Say Y if you want to support CPU frequency scaling on ipq based
+	  devices.
+
+config IPQ_APSS_5424
+	tristate "IPQ APSS Clock Controller"
+	select IPQ_APSS_PLL
+	default y if IPQ_GCC_5424
+	help
+	  Support for APSS Clock controller on Qualcom IPQ5424 platform.
+	  Say Y if you want to support CPU frequency scaling on ipq based
+	  devices.
+
+config IPQ_APSS_6018
+	tristate "IPQ APSS Clock Controller"
+	select IPQ_APSS_PLL
+	depends on QCOM_APCS_IPC || COMPILE_TEST
+	depends on QCOM_SMEM
+	help
+	  Support for APSS clock controller on IPQ platforms. The
+	  APSS clock controller manages the Mux and enable block that feeds the
+	  CPUs.
+	  Say Y if you want to support CPU frequency scaling on
+	  ipq based devices.
+
+config IPQ_CMN_PLL
+	tristate "IPQ CMN PLL Clock Controller"
+	help
+	  Support for CMN PLL clock controller on IPQ platform. The
+	  CMN PLL consumes the AHB/SYS clocks from GCC and supplies
+	  the output clocks to the networking hardware and GCC blocks.
+	  Say Y or M if you want to support CMN PLL clock on the IPQ
+	  based devices.
+
+config IPQ_GCC_4019
+	tristate "IPQ4019 Global Clock Controller"
+	help
+	  Support for the global clock controller on ipq4019 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, etc.
+
+config IPQ_GCC_5018
+	tristate "IPQ5018 Global Clock Controller"
+	depends on ARM || ARM64 || COMPILE_TEST
+	help
+	  Support for global clock controller on ipq5018 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, etc.
+
+config IPQ_GCC_5332
+	tristate "IPQ5332 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	help
+	  Support for the global clock controller on ipq5332 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, etc.
+
+config IPQ_GCC_5424
+	tristate "IPQ5424 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	help
+	  Support for the global clock controller on ipq5424 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, etc.
+
+config IPQ_GCC_6018
+	tristate "IPQ6018 Global Clock Controller"
+	help
+	  Support for global clock controller on ipq6018 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, etc. Select this for the root clock
+	  of ipq6018.
+
+config IPQ_GCC_806X
+	tristate "IPQ806x Global Clock Controller"
+	depends on ARM || COMPILE_TEST
+	help
+	  Support for the global clock controller on ipq806x devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, etc.
+
+config IPQ_LCC_806X
+	tristate "IPQ806x LPASS Clock Controller"
+	depends on ARM || COMPILE_TEST
+	select IPQ_GCC_806X
+	help
+	  Support for the LPASS clock controller on ipq806x devices.
+	  Say Y if you want to use audio devices such as i2s, pcm,
+	  S/PDIF, etc.
+
+config IPQ_GCC_8074
+	tristate "IPQ8074 Global Clock Controller"
+	select QCOM_GDSC
+	help
+	  Support for global clock controller on ipq8074 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, etc. Select this for the root clock
+	  of ipq8074.
+
+config IPQ_GCC_9574
+	tristate "IPQ9574 Global Clock Controller"
+	help
+	  Support for global clock controller on ipq9574 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, etc. Select this for the root clock
+	  of ipq9574.
+
+config IPQ_NSSCC_9574
+        tristate "IPQ9574 NSS Clock Controller"
+        depends on ARM64 || COMPILE_TEST
+        depends on IPQ_GCC_9574
+        help
+          Support for NSS clock controller on ipq9574 devices.
+
+config IPQ_NSSCC_QCA8K
+	tristate "QCA8K(QCA8386 or QCA8084) NSS Clock Controller"
+	depends on MDIO_BUS
+	help
+	  Support for NSS(Network SubSystem) clock controller on
+	  qca8386/qca8084 chip.
+	  Say Y or M if you want to use network features of switch or
+	  PHY device. Select this for the root clock of qca8k.
+
+config MSM_GCC_8660
+	tristate "MSM8660 Global Clock Controller"
+	depends on ARM || COMPILE_TEST
+	help
+	  Support for the global clock controller on msm8660 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, etc.
+
+config MSM_GCC_8909
+	tristate "MSM8909 Global Clock Controller"
+	depends on ARM || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on msm8909 devices.
+	  Say Y if you want to use devices such as UART, SPI, I2C, USB,
+	  SD/eMMC, display, graphics, camera etc.
+
+config MSM_GCC_8916
+	tristate "MSM8916 Global Clock Controller"
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on msm8916 devices.
+	  Say Y if you want to use devices such as UART, SPI i2c, USB,
+	  SD/eMMC, display, graphics, camera etc.
+
+config MSM_GCC_8917
+	tristate "MSM89(17/37)/QM215 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on msm8917, msm8937
+	  and qm215 devices.
+	  Say Y if you want to use devices such as UART, SPI i2c, USB,
+	  SD/eMMC, display, graphics, camera etc.
+
+config MSM_GCC_8939
+	tristate "MSM8939 Global Clock Controller"
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on msm8939 devices.
+	  Say Y if you want to use devices such as UART, SPI i2c, USB,
+	  SD/eMMC, display, graphics, camera etc.
+
+config MSM_GCC_8960
+	tristate "APQ8064/MSM8960 Global Clock Controller"
+	depends on ARM || COMPILE_TEST
+	help
+	  Support for the global clock controller on apq8064/msm8960 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, SATA, PCIe, etc.
+
+config MSM_LCC_8960
+	tristate "APQ8064/MSM8960/MDM9650 LPASS Clock Controller"
+	depends on ARM || COMPILE_TEST
+	help
+	  Support for the LPASS clock controller on apq8064/msm8960/mdm9650
+	  devices.
+	  Say Y if you want to use audio devices such as i2s, pcm,
+	  SLIMBus, etc.
+
+config MDM_GCC_9607
+	tristate "MDM9607 Global Clock Controller"
+	depends on ARM || COMPILE_TEST
+	help
+	  Support for the global clock controller on mdm9607 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  I2C, USB, SD/eMMC, etc.
+
+config MDM_GCC_9615
+	tristate "MDM9615 Global Clock Controller"
+	depends on ARM || COMPILE_TEST
+	help
+	  Support for the global clock controller on mdm9615 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, etc.
+
+config MSM_MMCC_8960
+	tristate "MSM8960 Multimedia Clock Controller"
+	depends on ARM || COMPILE_TEST
+	select MSM_GCC_8960
+	help
+	  Support for the multimedia clock controller on msm8960 devices.
+	  Say Y if you want to support multimedia devices such as display,
+	  graphics, video encode/decode, camera, etc.
+
+config MSM_GCC_8953
+	tristate "MSM8953 Global Clock Controller"
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on msm8953 devices.
+	  Say Y if you want to use devices such as UART, SPI i2c, USB,
+	  SD/eMMC, display, graphics, camera etc.
+
+config MSM_GCC_8974
+	tristate "MSM8974 Global Clock Controller"
+	depends on ARM || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on msm8974 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, SATA, PCIe, etc.
+
+config MSM_MMCC_8974
+	tristate "MSM8974 Multimedia Clock Controller"
+	depends on ARM || COMPILE_TEST
+	select MSM_GCC_8974
+	select QCOM_GDSC
+	help
+	  Support for the multimedia clock controller on msm8974 devices.
+	  Say Y if you want to support multimedia devices such as display,
+	  graphics, video encode/decode, camera, etc.
+
+config MSM_GCC_8976
+	tristate "MSM8956/76 Global Clock Controller"
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on msm8956/76 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, SD/eMMC, SATA, PCIe, etc.
+
+config MSM_MMCC_8994
+	tristate "MSM8994 Multimedia Clock Controller"
+	select MSM_GCC_8994
+	select QCOM_GDSC
+	help
+	  Support for the multimedia clock controller on msm8994 devices.
+	  Say Y if you want to support multimedia devices such as display,
+	  graphics, video encode/decode, camera, etc.
+
+config MSM_GCC_8994
+	tristate "MSM8994 Global Clock Controller"
+	help
+	  Support for the global clock controller on msm8994 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, UFS, SD/eMMC, PCIe, etc.
+
+config MSM_GCC_8996
+	tristate "MSM8996 Global Clock Controller"
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on msm8996 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, UFS, SD/eMMC, PCIe, etc.
+
+config MSM_MMCC_8996
+	tristate "MSM8996 Multimedia Clock Controller"
+	select MSM_GCC_8996
+	select QCOM_GDSC
+	help
+	  Support for the multimedia clock controller on msm8996 devices.
+	  Say Y if you want to support multimedia devices such as display,
+	  graphics, video encode/decode, camera, etc.
+
+config MSM_GCC_8998
+	tristate "MSM8998 Global Clock Controller"
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on msm8998 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2c, USB, UFS, SD/eMMC, PCIe, etc.
+
+config MSM_GPUCC_8998
+	tristate "MSM8998 Graphics Clock Controller"
+	select MSM_GCC_8998
+	select QCOM_GDSC
+	help
+	  Support for the graphics clock controller on MSM8998 devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
+config MSM_MMCC_8998
+	tristate "MSM8998 Multimedia Clock Controller"
+	select MSM_GCC_8998
+	select QCOM_GDSC
+	help
+	  Support for the multimedia clock controller on msm8998 devices.
+	  Say Y if you want to support multimedia devices such as display,
+	  graphics, video encode/decode, camera, etc.
+
+config QCM_GCC_2290
+	tristate "QCM2290 Global Clock Controller"
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on QCM2290 devices.
+	  Say Y if you want to use multimedia devices or peripheral
+	  devices such as UART, SPI, I2C, USB, SD/eMMC etc.
+
+config QCM_DISPCC_2290
+	tristate "QCM2290 Display Clock Controller"
+	select QCM_GCC_2290
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  QCM2290 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config QCS_DISPCC_615
+	tristate "QCS615 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCS_GCC_615
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  QCS615 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config QCS_CAMCC_615
+	tristate "QCS615 Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCS_GCC_615
 	help
 	  Support for the camera clock controller on Qualcomm Technologies, Inc
-	  Pineapple devices.
+	  QCS615 devices.
 	  Say Y if you want to support camera devices and functionality such as
 	  capturing pictures.
 
-config SM_DISPCC_PINEAPPLE
-	tristate "Pineapple Display Clock Controller"
-	depends on SM_GCC_PINEAPPLE
+config QCS_GCC_404
+	tristate "QCS404 Global Clock Controller"
 	help
-	  Support for the display clock controller on Qualcomm Technologies, Inc
-	  Pineapple devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen.
+	  Support for the global clock controller on QCS404 devices.
+	  Say Y if you want to use multimedia devices or peripheral
+	  devices such as UART, SPI, I2C, USB, SD/eMMC, PCIe etc.
 
-config SM_GPUCC_PINEAPPLE
-	tristate "Pineapple Graphics Clock Controller"
-	depends on SM_GCC_PINEAPPLE
+config SA_CAMCC_8775P
+	tristate "SA8775P Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SA_GCC_8775P
 	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc
-	  Pineapple devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
+	  Support for the camera clock controller on Qualcomm Technologies, Inc
+	  SA8775P devices.
+	  Say Y if you want to support camera devices and functionality such as
+	  capturing pictures.
 
-config SM_TCSRCC_PINEAPPLE
-	tristate "Pineapple Top-Level CSR Clock Controller"
-	depends on SM_GCC_PINEAPPLE
+config QCS_GCC_8300
+	tristate "QCS8300 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
 	help
-	  Support for the TCSR clock controller on Qualcomm Technologies, Inc
-	  Pineapple devices.
-	  Say Y if you want to support miscellaneous top-level clocks
-	  such as for the PHY references.
-
-config SM_CAMCC_SUN
-        tristate "SUN Camera Clock Controller"
-        depends on SM_GCC_SUN
-        help
-          Support for the camera clock controller on Qualcomm Technologies, Inc
-          Sun devices.
-          Say Y if you want to support camera devices and functionality such as
-          capturing pictures.
-
-config SM_EVACC_SUN
-	tristate "SUN EVA Clock Controller"
-	depends on SM_GCC_SUN
-	help
-	  Support for the EVA clock controller on Qualcomm Technologies, Inc
-	  Sun devices.
-	  Say Y if you want to support EVA devices to get better
-	  visual analysis.
-
-config SM_GPUCC_SUN
-	tristate "SUN Graphics Clock Controller"
-        depends on SM_GCC_SUN
-        help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc
-	  Sun devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
-
-config SM_DISPCC_SUN
-	tristate "SUN Display Clock Controller"
-	depends on SM_GCC_SUN
-	help
-	  Support for the display clock controller on Qualcomm Technologies, Inc
-	  Sun devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen.
-
-config SM_CAMBISTMCLKCC_SUN
-	tristate "SUN CAMBISTMCLK Clock Controller"
-	depends on SM_GCC_SUN
-	help
-	  Support for the CAMBISTMCLK clock controller on Qualcomm Technologies,
-	  Inc Sun devices.
-	  Say Y if you want to support camera devices for a better low-latency
-	  clock.
-
-config SM_TCSRCC_SUN
-	tristate "SUN Top-Level CSR Clock Controller"
-	depends on SM_GCC_SUN
-	help
-	  Support for the TCSR clock controller on Qualcomm Technologies, Inc
-	  Sun devices.
-	  Say Y if you want to support miscellaneous top-level clocks
-	  such as for the PHY references.
-
-config SM_DEBUGCC_SUN
-	tristate "Sun Debug Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  Sun devices.
-	  Say Y if you want to support the debug clocks such as clock
-	  measurement functionality.
-
-config SM_EVACC_CANOE
-	tristate "CANOE EVA Clock Controller"
-	depends on SM_GCC_CANOE
-	help
-	  Support for the EVA clock controller on Qualcomm Technologies, Inc
-	  CANOE devices.
-	  Say Y if you want to support EVA devices to get better
-	  visual analysis.
-
-config SM_GCC_CANOE
-        tristate "CANOE Global Clock Controller"
-        help
 	  Support for the global clock controller on Qualcomm Technologies, Inc
-	  Canoe devices.
+	  QCS8300 devices.
 	  Say Y if you want to use peripheral devices such as UART,
 	  SPI, I2C, USB, SD/UFS, PCIe etc.
 
-config SM_DISPCC_CANOE
-	tristate "CANOE Display Clock Controller"
-	depends on SM_GCC_CANOE
+config QCS_GCC_615
+	tristate "QCS615 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
 	help
-	  Support for the display clock controller on Qualcomm Technologies, Inc
-	  Canoe devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen.
+	  Support for the global clock controller on QCS615 devices.
+	  Say Y if you want to use multimedia devices or peripheral
+	  devices such as UART, SPI, I2C, USB, SD/eMMC, PCIe etc.
 
-config SM_GPUCC_CANOE
-	tristate "CANOE Graphics Clock Controller"
-	depends on SM_GCC_CANOE
+config QCS_GPUCC_615
+	tristate "QCS615 Graphics clock controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCS_GCC_615
 	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc
-	  Canoe devices.
+	  Support for the graphics clock controller on QCS615 devices.
 	  Say Y if you want to support graphics controller devices and
 	  functionality such as 3D graphics.
 
-config SM_CAMCC_CANOE
-	tristate "CANOE Camera Clock Controller"
-	depends on SM_GCC_CANOE
+config QCS_VIDEOCC_615
+	tristate "QCS615 Video Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCS_GCC_615
+	help
+	  Support for the video clock controller on QCS615 devices.
+	  Say Y if you want to support video devices and functionality such as
+	  video encode and decode.
+
+config SC_CAMCC_7180
+	tristate "SC7180 Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_7180
 	help
 	  Support for the camera clock controller on Qualcomm Technologies, Inc
-	  Canoe devices.
+	  SC7180 devices.
 	  Say Y if you want to support camera devices and functionality such as
 	  capturing pictures.
 
-config SM_CAMBISTMCLKCC_CANOE
-	tristate "CANOE CAMBISTMCLK Clock Controller"
-	depends on SM_GCC_CANOE
+config SC_CAMCC_7280
+	tristate "SC7280 Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_7280
 	help
-	  Support for the CAMBISTMCLK clock controller on Qualcomm Technologies,
-	  Inc Canoe devices.
-	  Say Y if you want to support camera devices for a better low-latency
-	  clock.
+	  Support for the camera clock controller on Qualcomm Technologies, Inc
+	  SC7280 devices.
+	  Say Y if you want to support camera devices and functionality such as
+	  capturing pictures.
 
-config SM_TCSRCC_CANOE
-	tristate "CANOE Top-Level CSR Clock Controller"
-	depends on SM_GCC_CANOE
+config SC_CAMCC_8180X
+	tristate "SC8180X Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_8180X
 	help
-	  Support for the TCSR clock controller on Qualcomm Technologies, Inc
-	  CANOE devices.
-	  Say Y if you want to support miscellaneous top-level clocks
-	  such as for the PHY references.
+	  Support for the camera clock controller on Qualcomm Technologies, Inc
+	  SC8180X devices.
+	  Say Y if you want to support camera devices and functionality such as
+	  capturing pictures.
 
-config SM_VIDEOCC_CANOE
-	tristate "CANOE Video Clock Controller"
-	depends on SM_GCC_CANOE
+config SC_CAMCC_8280XP
+	tristate "SC8280XP Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_8280XP
 	help
-	  Support for the video clock controller on Qualcomm Technologies, Inc
-	  Canoe devices.
-	  Say Y if you want to support video devices and functionality such as
-	  video encode/decode.
+	  Support for the camera clock controller on Qualcomm Technologies, Inc
+	  SC8280XP devices.
+	  Say Y if you want to support camera devices and functionality such as
+	  capturing pictures.
 
-config SM_DEBUGCC_CANOE
-	tristate "CANOE Debug Clock Controller"
+config SA_DISPCC_8775P
+	tristate "SA8775P Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SA_GCC_8775P
+	help
+	  Support for the two display clock controllers on Qualcomm
+	  Technologies, Inc. SA8775P devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config SC_DISPCC_7180
+	tristate "SC7180 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_7180
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  SC7180 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config SC_DISPCC_7280
+	tristate "SC7280 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_7280
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc.
+	  SC7280 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config SC_DISPCC_8280XP
+	tristate "SC8280XP Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_8280XP
+	help
+	  Support for the two display clock controllers on Qualcomm
+	  Technologies, Inc. SC8280XP devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config SA_GCC_8775P
+	tristate "SA8775 Global Clock Controller"
+	select QCOM_GDSC
 	depends on COMMON_CLK_QCOM
 	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  CANOE devices.
-	  Say Y if you want to support the debug clocks such as clock
-	  measurement functionality.
+	  Support for the global clock controller on SA8775 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  I2C, USB, UFS, SDCC, etc.
+
+config SA_GPUCC_8775P
+	tristate "SA8775P Graphics clock controller"
+	select QCOM_GDSC
+	select SA_GCC_8775P
+	help
+	  Support for the graphics clock controller on SA8775P devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
+config SAR_GCC_2130P
+	tristate "SAR2130P Global Clock Controller"
+	select QCOM_GDSC
+	depends on COMMON_CLK_QCOM
+	help
+	  Support for the global clock controller on SAR2130P devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  I2C, USB, SDCC, etc.
+
+config SAR_GPUCC_2130P
+	tristate "SAR2130P Graphics clock controller"
+	select QCOM_GDSC
+	select SAR_GCC_2130P
+	help
+	  Support for the graphics clock controller on SAR2130P devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
+config SC_GCC_7180
+	tristate "SC7180 Global Clock Controller"
+	select QCOM_GDSC
+	depends on COMMON_CLK_QCOM
+	depends on ARM64 || COMPILE_TEST
+	help
+	  Support for the global clock controller on SC7180 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  I2C, USB, UFS, SDCC, etc.
+
+config SC_GCC_7280
+	tristate "SC7280 Global Clock Controller"
+	select QCOM_GDSC
+	depends on COMMON_CLK_QCOM
+	depends on ARM64 || COMPILE_TEST
+	help
+	  Support for the global clock controller on SC7280 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  I2C, USB, UFS, SDCC, PCIe etc.
+
+config SC_GCC_8180X
+	tristate "SC8180X Global Clock Controller"
+	select QCOM_GDSC
+	depends on COMMON_CLK_QCOM
+	depends on ARM64 || COMPILE_TEST
+	help
+	  Support for the global clock controller on SC8180X devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  I2C, USB, UFS, SDCC, etc.
+
+config SC_GCC_8280XP
+	tristate "SC8280XP Global Clock Controller"
+	select QCOM_GDSC
+	depends on COMMON_CLK_QCOM
+	depends on ARM64 || COMPILE_TEST
+	help
+	  Support for the global clock controller on SC8280XP devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  I2C, USB, UFS, SDCC, etc.
+
+config SC_GPUCC_7180
+	tristate "SC7180 Graphics Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_7180
+	help
+	  Support for the graphics clock controller on SC7180 devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
+config SC_GPUCC_7280
+	tristate "SC7280 Graphics Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_7280
+	help
+	  Support for the graphics clock controller on SC7280 devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
+config SC_GPUCC_8280XP
+	tristate "SC8280XP Graphics Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_8280XP
+	help
+	  Support for the graphics clock controller on SC8280XP devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
+config SC_LPASSCC_7280
+	tristate "SC7280 Low Power Audio Subsystem (LPASS) Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_7280
+	help
+	  Support for the LPASS clock controller on SC7280 devices.
+	  Say Y if you want to use the LPASS branch clocks of the LPASS clock
+	  controller to reset the LPASS subsystem.
+
+config SC_LPASSCC_8280XP
+	tristate "SC8280 Low Power Audio Subsystem (LPASS) Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_8280XP
+	help
+	  Support for the LPASS clock controller on SC8280XP devices.
+	  Say Y if you want to use the LPASS branch clocks of the LPASS clock
+	  controller to reset the LPASS subsystem.
+
+config SC_LPASS_CORECC_7180
+	tristate "SC7180 LPASS Core Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_7180
+	help
+	  Support for the LPASS(Low Power Audio Subsystem) core clock controller
+	  on SC7180 devices.
+	  Say Y if you want to use LPASS clocks and power domains of the LPASS
+	  core clock controller.
+
+config SC_LPASS_CORECC_7280
+	tristate "SC7280 LPASS Core & Audio Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_7280
+	select QCOM_GDSC
+	help
+	  Support for the LPASS(Low Power Audio Subsystem) core and audio clock
+	  controller on SC7280 devices.
+	  Say Y if you want to use LPASS clocks and power domains of the LPASS
+	  core clock controller.
+
+config SC_VIDEOCC_7180
+	tristate "SC7180 Video Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_7180
+	help
+	  Support for the video clock controller on SC7180 devices.
+	  Say Y if you want to support video devices and functionality such as
+	  video encode and decode.
+
+config SC_VIDEOCC_7280
+	tristate "SC7280 Video Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SC_GCC_7280
+	help
+	  Support for the video clock controller on SC7280 devices.
+	  Say Y if you want to support video devices and functionality such as
+	  video encode and decode.
+
+config SDM_CAMCC_845
+	tristate "SDM845 Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SDM_GCC_845
+	help
+	  Support for the camera clock controller on SDM845 devices.
+	  Say Y if you want to support camera devices and camera functionality.
+
+config SDM_GCC_660
+	tristate "SDM660 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SDM660 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2C, USB, UFS, SDDC, PCIe, etc.
+
+config SDM_MMCC_660
+	tristate "SDM660 Multimedia Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SDM_GCC_660
+	select QCOM_GDSC
+	help
+	  Support for the multimedia clock controller on SDM660 devices.
+	  Say Y if you want to support multimedia devices such as display,
+	  graphics, video encode/decode, camera, etc.
+
+config SDM_GPUCC_660
+	tristate "SDM660 Graphics Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SDM_GCC_660
+	select QCOM_GDSC
+	help
+	  Support for the graphics clock controller on SDM630/636/660 devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics
+
+config QCS_TURING_404
+	tristate "QCS404 Turing Clock Controller"
+	help
+	  Support for the Turing Clock Controller on QCS404, provides clocks
+	  and resets for the Turing subsystem.
+
+config QCS_Q6SSTOP_404
+	tristate "QCS404 Q6SSTOP Clock Controller"
+	select QCS_GCC_404
+	help
+	  Support for the Q6SSTOP clock controller on QCS404 devices.
+	  Say Y if you want to use the Q6SSTOP branch clocks of the WCSS clock
+	  controller to reset the Q6SSTOP subsystem.
+
+config QDU_GCC_1000
+	tristate "QDU1000/QRU1000 Global Clock Controller"
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on QDU1000 and
+	  QRU1000 devices. Say Y if you want to use peripheral
+	  devices such as UART, SPI, I2C, USB, SD, PCIe, etc.
+
+config QDU_ECPRICC_1000
+	tristate "QDU1000/QRU1000 ECPRI Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QDU_GCC_1000
+	help
+	  Support for the ECPRI clock controller on QDU1000 and
+	  QRU1000 devices. Say Y if you want to support the ECPRI
+	  clock controller functionality such as Ethernet.
+
+config SDM_GCC_845
+	tristate "SDM845/SDM670 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SDM845 and SDM670 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2C, USB, UFS, SDDC, PCIe, etc.
+
+config SDM_GPUCC_845
+	tristate "SDM845 Graphics Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SDM_GCC_845
+	help
+	  Support for the graphics clock controller on SDM845 devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
+config SDM_VIDEOCC_845
+	tristate "SDM845 Video Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SDM_GCC_845
+	select QCOM_GDSC
+	help
+	  Support for the video clock controller on SDM845 devices.
+	  Say Y if you want to support video devices and functionality such as
+	  video encode and decode.
+
+config SDM_DISPCC_845
+	tristate "SDM845 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SDM_GCC_845
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  SDM845 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config SDM_LPASSCC_845
+	tristate "SDM845 Low Power Audio Subsystem (LPAAS) Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SDM_GCC_845
+	help
+	  Support for the LPASS clock controller on SDM845 devices.
+	  Say Y if you want to use the LPASS branch clocks of the LPASS clock
+	  controller to reset the LPASS subsystem.
+
+config SDX_GCC_55
+	tristate "SDX55 Global Clock Controller"
+	depends on ARM || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SDX55 devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config SDX_GCC_65
+	tristate "SDX65 Global Clock Controller"
+	depends on ARM || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SDX65 devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config SDX_GCC_75
+	tristate "SDX75 Global Clock Controller"
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SDX75 devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/eMMC, PCIe etc.
+
+config SM_CAMCC_4450
+	tristate "SM4450 Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_4450
+	help
+	  Support for the camera clock controller on SM4450 devices.
+	  Say Y if you want to support camera devices and camera functionality.
+
+config SM_CAMCC_6350
+	tristate "SM6350 Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_6350
+	help
+	  Support for the camera clock controller on SM6350 devices.
+	  Say Y if you want to support camera devices and camera functionality.
+
+config SM_CAMCC_7150
+	tristate "SM7150 Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_7150
+	help
+	  Support for the camera clock controller on SM7150 devices.
+	  Say Y if you want to support camera devices and camera functionality.
+
+config SM_CAMCC_MILOS
+	tristate "Milos Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_MILOS
+	help
+	  Support for the camera clock controller on Milos devices.
+	  Say Y if you want to support camera devices and camera functionality.
+
+config SM_CAMCC_8150
+	tristate "SM8150 Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_8150
+	help
+	  Support for the camera clock controller on Qualcomm Technologies, Inc
+	  SM8150 devices.
+	  Say Y if you want to support camera devices and functionality such as
+	  capturing pictures.
+
+config SM_CAMCC_8250
+	tristate "SM8250 Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_8250
+	help
+	  Support for the camera clock controller on SM8250 devices.
+	  Say Y if you want to support camera devices and camera functionality.
+
+config SM_CAMCC_8450
+	tristate "SM8450 Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_8450
+	help
+	  Support for the camera clock controller on SM8450 or SM8475 devices.
+	  Say Y if you want to support camera devices and camera functionality.
+
+config SM_CAMCC_8550
+	tristate "SM8550 Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_8550
+	help
+	  Support for the camera clock controller on SM8550 devices.
+	  Say Y if you want to support camera devices and camera functionality.
+
+config SM_CAMCC_8650
+	tristate "SM8650 Camera Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_8650
+	help
+	  Support for the camera clock controller on SM8650 devices.
+	  Say Y if you want to support camera devices and camera functionality.
+
+config SM_DISPCC_4450
+	tristate "SM4450 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	depends on SM_GCC_4450
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  SM4450 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen
+
+config SM_DISPCC_6115
+	tristate "SM6115 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	depends on SM_GCC_6115
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  SM6115/SM4250 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen
+
+config SM_DISPCC_6125
+	tristate "SM6125 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	depends on SM_GCC_6125
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  SM6125 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen
+
+config SM_DISPCC_7150
+	tristate "SM7150 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	depends on SM_GCC_7150
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  SM7150 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config SM_DISPCC_8250
+	tristate "SM8150/SM8250/SM8350 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	depends on SM_GCC_8150 || SM_GCC_8250 || SM_GCC_8350
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  SM8150/SM8250/SM8350 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config SM_DISPCC_6350
+	tristate "SM6350 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	depends on SM_GCC_6350
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  SM6350 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config SM_DISPCC_6375
+	tristate "SM6375 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	depends on SM_GCC_6375
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  SM6375 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config SM_DISPCC_MILOS
+	tristate "Milos Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	depends on SM_GCC_MILOS
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  Milos devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config SM_DISPCC_8450
+	tristate "SM8450 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	depends on SM_GCC_8450
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  SM8450 or SM8475 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config SM_DISPCC_8550
+	tristate "SM8550 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	depends on SM_GCC_8550 || SM_GCC_8650 || SAR_GCC_2130P
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  SAR2130P, SM8550 or SM8650 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config SM_DISPCC_8750
+	tristate "SM8750 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	depends on SM_GCC_8750
+	select QCOM_GDSC
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  SM8750 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config SM_GCC_4450
+	tristate "SM4450 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SM4450 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  I2C, USB, SD/UFS, PCIe, etc.
+
+config SM_GCC_6115
+	tristate "SM6115 and SM4250 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SM6115 and SM4250 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI,
+	  i2C, USB, UFS, SDDC, PCIe, etc.
+
+config SM_GCC_6125
+	tristate "SM6125 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SM6125 devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config SM_GCC_6350
+	tristate "SM6350 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SM6350 devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config SM_GCC_6375
+	tristate "SM6375 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SM6375 devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS etc.
+
+config SM_GCC_7150
+	tristate "SM7150 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SM7150 devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config SM_GCC_MILOS
+	tristate "Milos Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on Milos devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config SM_GCC_8150
+	tristate "SM8150 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SM8150 devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config SM_GCC_8250
+	tristate "SM8250 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SM8250 devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config SM_GCC_8350
+	tristate "SM8350 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SM8350 devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config SM_GCC_8450
+	tristate "SM8450 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SM8450 or SM8475
+	  devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config SM_GCC_8550
+	tristate "SM8550 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SM8550 devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config SM_GCC_8650
+	tristate "SM8650 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SM8650 devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config SM_GCC_8750
+	tristate "SM8750 Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the global clock controller on SM8750 devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config SM_GPUCC_4450
+	tristate "SM4450 Graphics Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_4450
+	help
+	  Support for the graphics clock controller on SM4450 devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
 
 config SM_GPUCC_6115
 	tristate "SM6115 Graphics Clock Controller"
@@ -274,6 +1341,15 @@ config SM_GPUCC_6350
 	  Say Y if you want to support graphics controller devices and
 	  functionality such as 3D graphics.
 
+config SM_GPUCC_MILOS
+	tristate "Milos Graphics Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_MILOS
+	help
+	  Support for the graphics clock controller on Milos devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
 config SM_GPUCC_8150
 	tristate "SM8150 Graphics Clock Controller"
 	depends on ARM64 || COMPILE_TEST
@@ -292,16 +1368,6 @@ config SM_GPUCC_8250
 	  Say Y if you want to support graphics controller devices and
 	  functionality such as 3D graphics.
 
-config SM_GCC_8350
-	tristate "SM8350 Global Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select QCOM_GDSC
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc.
-	  SM8350 devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI,
-	  I2C, USB, UFS, SDCC, PCIe etc.
-
 config SM_GPUCC_8350
 	tristate "SM8350 Graphics Clock Controller"
 	depends on ARM64 || COMPILE_TEST
@@ -316,7 +1382,8 @@ config SM_GPUCC_8450
 	depends on ARM64 || COMPILE_TEST
 	select SM_GCC_8450
 	help
-	  Support for the graphics clock controller on SM8450 devices.
+	  Support for the graphics clock controller on SM8450 or SM8475
+	  devices.
 	  Say Y if you want to support graphics controller devices and
 	  functionality such as 3D graphics.
 
@@ -338,6 +1405,15 @@ config SM_GPUCC_8650
 	  Say Y if you want to support graphics controller devices and
 	  functionality such as 3D graphics.
 
+config SM_LPASSCC_6115
+	tristate "SM6115 Low Power Audio Subsystem (LPASS) Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_6115
+	help
+	  Support for the LPASS clock controller on SM6115 devices.
+	  Say Y if you want to toggle LPASS-adjacent resets within
+	  this clock controller to reset the LPASS subsystem.
+
 config SM_TCSRCC_8550
 	tristate "SM8550 TCSR Clock Controller"
 	depends on ARM64 || COMPILE_TEST
@@ -354,6 +1430,48 @@ config SM_TCSRCC_8650
 	  Support for the TCSR clock controller on SM8650 devices.
 	  Say Y if you want to use peripheral devices such as SD/UFS.
 
+config SM_GCC_CANOE
+	tristate "Canoe Global Clock Controller"
+	depends on ARM64 && REGULATOR
+	select QCOM_GDSC
+	help
+	  Global clocks, resets and power domains for the Qualcomm SM8850
+	  downstream binding, including UFS host and PHY supplies.
+
+config SM_TCSRCC_CANOE
+	tristate "Canoe TCSR clock controller"
+	help
+	  Reference clock gates for PCIe, UFS and USB on Qualcomm Canoe.
+
+config SM_TCSRCC_8750
+	tristate "SM8750 TCSR Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  Support for the TCSR clock controller on SM8750 devices.
+	  Say Y if you want to use peripheral devices such as UFS/USB/PCIe.
+
+config SA_VIDEOCC_8775P
+	tristate "SA8775P Video Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SA_GCC_8775P
+	select QCOM_GDSC
+	help
+	  Support for the video clock controller on Qualcomm Technologies, Inc.
+	  SA8775P devices.
+	  Say Y if you want to support video devices and functionality such as
+	  video encode/decode.
+
+config SM_VIDEOCC_6350
+	tristate "SM6350 Video Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_6350
+	select QCOM_GDSC
+	help
+	  Support for the video clock controller on SM6350 devices.
+	  Say Y if you want to support video devices and functionality such as
+	  video encode and decode.
+
 config SM_VIDEOCC_7150
 	tristate "SM7150 Video Clock Controller"
 	depends on ARM64 || COMPILE_TEST
@@ -363,6 +1481,17 @@ config SM_VIDEOCC_7150
 	  Support for the video clock controller on SM7150 devices.
 	  Say Y if you want to support video devices and functionality such as
 	  video encode and decode.
+
+config SM_VIDEOCC_MILOS
+	tristate "Milos Video Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select SM_GCC_MILOS
+	select QCOM_GDSC
+	help
+	  Support for the video clock controller on Qualcomm Technologies, Inc.
+	  Milos devices.
+	  Say Y if you want to support video devices and functionality such as
+	  video encode/decode.
 
 config SM_VIDEOCC_8150
 	tristate "SM8150 Video Clock Controller"
@@ -394,325 +1523,6 @@ config SM_VIDEOCC_8350
 	  Say Y if you want to support video devices and functionality such as
 	  video encode and decode.
 
-config SM_VIDEOCC_SUN
-	tristate "SUN Video Clock Controller"
-	depends on SM_GCC_SUN
-	help
-	  Support for the video clock controller on Qualcomm Technologies, Inc
-	  SUN devices.
-	  Say Y if you want to support video devices and functionality such as
-	  video encode/decode.
-
-config QCOM_GDSC_REGULATOR
-	tristate "GDSC regulator driver"
-	depends on COMMON_CLK_QCOM
-	help
-	  This driver supports globally distributed switch controller (GDSC)
-	  devices in regulator framework.
-	  Say Y if you want to support clients using regulator framework APIs
-	  to control GDSCs.
-
-config SM_CAMCC_8150
-	tristate "SM8150 Camera Clock Controller"
-	select SM_GCC_8150
-	help
-	  Support for the camera clock controller on Qualcomm Technologies, Inc
-	  SM8150 devices.
-	  Say Y if you want to support camera devices and functionality such as
-	  capturing pictures.
-
-config SM_DEBUGCC_8150
-	tristate "SM8150 Debug Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  SM8150 devices.
-	  Say Y if you want to support the debug clocks such as
-	  clock measurement functionality.
-
-config SM_SCC_8150
-	tristate "SM8150 Sensor Clock Controller"
-	select SM_GCC_8150
-	help
-	  Support for the sensor clock controller on Qualcomm Technologies, Inc.
-	  SM8150 devices.  The sensor controller contains several QUP clocks
-	  which can be managed using DFS.  This controller is typically owned by
-	  the sensor processor.  However, on some systems it is instead owned
-	  by the application processor.
-
-config SDW_GCC_VIENNA
-	tristate "VIENNA Global Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc.
-	  VIENNA devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI, I2C,
-	  USB, SD/eMMC, etc.
-
-config SDW_GPUCC_VIENNA
-	tristate "VIENNA Graphics Clock Controller"
-	select SDW_GCC_VIENNA
-	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc.
-	  VIENNA devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
-
-config SDW_DEBUGCC_VIENNA
-	tristate "VIENNA Debug Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  VIENNA devices.
-	  Say Y if you want to support the debug clocks such as clock
-	  measurement functionality.
-
-config SM_GCC_ALOR
-        tristate "ALOR Global Clock Controller"
-	depends on COMMON_CLK_QCOM
-        help
-	  Support for the global clock controller on Qualcomm Technologies, Inc
-	  Alor devices.
-	  Say Y if you want to use peripheral devices such as UART,
-	  SPI, I2C, USB, SD/UFS, PCIe etc.
-
-config SM_CAMCC_ALOR
-	tristate "ALOR Camera Clock Controller"
-	depends on SM_GCC_ALOR
-	help
-	  Support for the camera clock controller on Qualcomm Technologies, Inc
-	  Alor devices.
-	  Say Y if you want to support camera devices and functionality such as
-	  capturing pictures.
-
-config VIRTIO_CLK
-        tristate "Virtio clock driver"
-        depends on VIRTIO
-        help
-          This is the virtual clock driver for virtio. It can be used on
-          Qualcomm Technologies, Inc automotive virtual machine.
-          Say Y if you want to use pass through peripheral devices such as UART,
-          SPI, I2C, USB etc.
-
-config SC_GCC_7280
-	tristate "SC7280 Global Clock Controller"
-	select QCOM_GDSC
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc.
-	  SC7280 devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI,
-	  I2C, USB, UFS, SDCC, PCIe etc.
-
-config SC_DISPCC_7280
-	tristate "SC7280 Display Clock Controller"
-	select SC_GCC_7280
-	help
-	  Support for the display clock controller on Qualcomm Technologies, Inc.
-	  SC7280 devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen.
-
-config SC_CAMCC_7280
-	tristate "SC7280 Camera Clock Controller"
-	select SC_GCC_7280
-	help
-	  Support for the camera clock controller on Qualcomm Technologies, Inc.
-	  SC7280 devices.
-	  Say Y if you want to support camera devices and functionality such as
-	  capturing pictures.
-
-config SC_GPUCC_7280
-	tristate "SC7280 Graphics Clock Controller"
-	select SC_GCC_7280
-	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc
-	  SC7280 devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
-
-config SC_VIDEOCC_7280
-	tristate "SC7280 Video Clock Controller"
-	select SC_GCC_7280
-	help
-	  Support for the video clock controller on Qualcomm Technologies, Inc.
-	  SC7280 devices.
-	  Say Y if you want to support video devices and functionality such as
-	  video encode/decode.
-
-config SC_DEBUGCC_7280
-	tristate "SC7280 Debug Clock Controller"
-	depends on SC_GCC_7280
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc.
-	  SC7280 devices.
-	  Say Y if you want to support the debug clocks such as clock measurement
-	  functionality.
-
-config SM_DEBUGCC_ALOR
-	tristate "ALOR Debug Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  ALOR devices.
-	  Say Y if you want to support the debug clocks such as clock
-	  measurement functionality.
-
-config QCOM_MINIDUMP_CLK
-	bool "QCOM Minidump clocks Support"
-	depends on QCOM_MINIDUMP
-	help
-	  Enables clock information collection in minidump, with clocks registered
-	  to minidump being collected as minidump entries during a crash.
-	  Say Y if you want to register the clocks with minidump framework and
-	  collect their info in minidump.
-
-config SC_GCC_X1P42100
-	tristate "X1P42100 Global Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc.
-	  X1P42100 devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI, I2C,
-	  USB, SD/eMMC, etc.
-
-config CLK_X1E80100_TCSRCC
-	tristate "X1E80100 TCSR Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the TCSR clock controller on X1E80100 devices.
-	  Say Y if you want to use peripheral devices such as SD/UFS.
-
-config CLK_X1E80100_DISPCC
-	tristate "X1E80100 Display Clock Controller"
-	depends on SC_GCC_X1P42100
-	help
-	  Support for the two display clock controllers on Qualcomm
-	  Technologies, Inc. X1E80100 devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen.
-
-config CLK_X1P42100_GPUCC
-	tristate "X1P42100 Graphics Clock Controller"
-	depends on SC_GCC_X1P42100
-	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc
-	  X1P42100 devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
-
-config SC_CAMCC_X1P42100
-	tristate "X1P42100 Camera Clock Controller"
-	depends on SC_GCC_X1P42100
-	help
-	  Support for the camera clock controller on Qualcomm Technologies, Inc
-	  X1P42100 devices.
-	  Say Y if you want to support camera devices and functionality such as
-	  capturing pictures.
-
-config CLK_X1E80100_GCC
-	tristate "X1E80100 Global Clock Controller"
-	depends on ARM64 || COMPILE_TEST || COMMON_CLK_QCOM
-	select QCOM_GDSC
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc
-	  X1E80100 devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI, I2C,
-	  USB, UFS, SD/eMMC, PCIe, etc.
-
-config CLK_X1E80100_GPUCC
-	tristate "X1E80100 Graphics Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select CLK_X1E80100_GCC
-	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc
-	  X1E80100 devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
-
-config SC_VIDEOCC_X1P42100
-	tristate "X1P42100 Video Clock Controller"
-	depends on SC_GCC_X1P42100
-	help
-	  Support for the video clock controller on Qualcomm Technologies, Inc.
-	  X1P42100 devices.
-	  Say Y if you want to support video devices and functionality such as
-	  video encode/decode.
-
-config SC_AV1ECC_X1P42100
-	tristate "X1P42100 AV1E Clock Controller"
-	depends on SC_GCC_X1P42100
-	help
-	  Support for the AV1E clock controller on Qualcomm Technologies, Inc.
-	  X1P42100 devices.
-	  Say Y if you want to support AV1 encoder functionality in the kernel.
-	  The AV1E clock controller is responsible for managing clocks related
-	  to the AV1 encoder hardware block, which is used for AV1 video encoding
-	  acceleration.
-
-config SM_GCC_CHORA
-        tristate "CHORA Global Clock Controller"
-	depends on COMMON_CLK_QCOM
-        help
-	  Support for the global clock controller on Qualcomm Technologies, Inc
-	  Chora devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI, I2C, USB,
-	  SD/UFS, PCIe etc.
-
-config SM_TCSRCC_CHORA
-	tristate "CHORA Top-Level CSR Clock Controller"
-	depends on SM_GCC_CHORA
-	help
-	  Support for the TCSR clock controller on Qualcomm Technologies, Inc
-	  CHORA devices.
-	  Say Y if you want to support miscellaneous top-level clocks
-	  such as for the PHY references.
-
-config SM_GCC_KHAJE
-	tristate "KHAJE Global Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc
-	  on KHAJE devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI,
-	  I2C, USB, UFS, SDCC, PCIe, Camera, Video etc.
-
-config SM_DISPCC_KHAJE
-	tristate "KHAJE Display Clock Controller"
-	select SM_GCC_KHAJE
-	help
-	 Support for the display clock controller on Qualcomm Technologies, Inc.
-	 KHAJE devices.
-	 Say Y if you want to support display devices and functionality such as
-	 splash screen.
-
-config SM_GPUCC_KHAJE
-	tristate "KHAJE Graphics Clock Controller"
-	select SM_GCC_KHAJE
-	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc
-	  KHAJE devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
-
-config SM_LPASS_AUDIOCC_KHAJE
-	tristate "KHAJE Audio Clock Controllers"
-	select SM_GCC_KHAJE
-	help
-	  Support for the LPASS(Low-Power Audio Subsytem) aon & audio clock
-	  controllers on Qualcomm Technologies, Inc KHAJE devices.
-	  Say Y if you want to use LPASS AUDIOCC and AONCC clocks required
-	  to support audio devices and its functionalities.
-
-config SM_DEBUGCC_KHAJE
-	tristate "KHAJE Debug Clock Controller"
-	select SM_GCC_KHAJE
-	help
-	 Support for the debug clock controller on Qualcomm Technologies, Inc
-	 KHAJE devices.
-	 Say Y if you want to support the debug clocks such as
-	 clock measurement functionality.
-
 config SM_VIDEOCC_8550
 	tristate "SM8550 Video Clock Controller"
 	depends on ARM64 || COMPILE_TEST
@@ -723,593 +1533,52 @@ config SM_VIDEOCC_8550
 	  Say Y if you want to support video devices and functionality such as
 	  video encode/decode.
 
-config CLK_X1E80100_CAMCC
-	tristate "X1E80100 Camera Clock Controller"
+config SPMI_PMIC_CLKDIV
+	tristate "SPMI PMIC clkdiv Support"
+	depends on SPMI || COMPILE_TEST
+	help
+	  This driver supports the clkdiv functionality on the Qualcomm
+	  Technologies, Inc. SPMI PMIC. It configures the frequency of
+	  clkdiv outputs of the PMIC. These clocks are typically wired
+	  through alternate functions on GPIO pins.
+
+config QCOM_HFPLL
+	tristate "High-Frequency PLL (HFPLL) Clock Controller"
+	help
+	  Support for the high-frequency PLLs present on Qualcomm devices.
+	  Say Y if you want to support CPU frequency scaling on devices
+	  such as MSM8974, APQ8084, etc.
+
+config KPSS_XCC
+	tristate "KPSS Clock Controller"
+	help
+	  Support for the Krait ACC and GCC clock controllers. Say Y
+	  if you want to support CPU frequency scaling on devices such
+	  as MSM8960, APQ8064, etc.
+
+config KRAITCC
+	tristate "Krait Clock Controller"
+	depends on ARM
+	select KRAIT_CLOCKS
+	help
+	  Support for the Krait CPU clocks on Qualcomm devices.
+	  Say Y if you want to support CPU frequency scaling.
+
+config CLK_GFM_LPASS_SM8250
+	tristate "SM8250 GFM LPASS Clocks"
 	depends on ARM64 || COMPILE_TEST
-	select CLK_X1E80100_GCC
 	help
-	  Support for the camera clock controller on Qualcomm Technologies, Inc
-	  X1E80100 devices.
-	  Say Y if you want to support camera devices and functionality such as
-	  capturing pictures.
-
-config SM_VIDEOCC_CHORA
-	tristate "CHORA Video Clock Controller"
-	depends on SM_GCC_CHORA
-	help
-	  Support for the video clock controller on Qualcomm Technologies, Inc
-	  Chora devices.
-	  Say Y if you want to support video devices and functionality such as
-	  video encode/decode.
-
-config SC_DEBUGCC_X1E80100
-	tristate "X1E80100 Debug Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  X1E80100 devices.
-	  Say Y if you want to support the debug clocks such as clock
-	  measurement functionality.
-
-config SC_DEBUGCC_X1P42100
-	tristate "X1P42100 Debug Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  X1P42100 devices.
-	  Say Y if you want to support the debug clocks such as clock
-	  measurement functionality.
-
-config SDW_GCC_MONACO
-	tristate "MONACO Global Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc.
-	  MONACO devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI, I2C,
-	  USB, SD/eMMC, etc.
-
-config SDW_DISPCC_MONACO
-	tristate "MONACO Display Clock Controller"
-	depends on SDW_GCC_MONACO
-	help
-	  Support for the display clock controller on Qualcomm Technologies, Inc.
-	  MONACO devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen.
-
-config SDW_GPUCC_MONACO
-	tristate "MONACO Graphics Clock Controller"
-	select SDW_GCC_MONACO
-	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc.
-	  MONACO devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
-
-config SDW_DEBUGCC_MONACO
-	tristate "MONACO Debug Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  MONACO devices.
-	  Say Y if you want to support the debug clocks such as
-	  clock measurement functionality.
-
-config SXR_GCC_SERAPH
-	tristate "SERAPH Global Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc
-	  SERAPH devices.
-	  Say Y if you want to use peripheral devices such as UART,
-	  SPI, I2C, USB, SD/UFS, PCIe etc.
-
-config SXR_TCSRCC_SERAPH
-	tristate "Top-Level CSR Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the TCSR clock controller on Qualcomm Technologies, Inc
-	  SERAPH devices.
-	  Say Y if you want to support miscellaneous top-level clocks
-	  such as for the PHY references.
-
-config SXR_VIDEOCC_SERAPH
-	tristate "SERAPH Video Clock Controller"
-	depends on SXR_GCC_SERAPH
-	help
-	  Support for the video clock controller on Qualcomm Technologies, Inc
-	  SERAPH devices.
-	  Say Y if you want to support video devices and functionality such as
-	  video encode/decode.
-
-config SXR_EVACC_SERAPH
-	tristate "SERAPH EVA Clock Controller"
-	depends on SXR_GCC_SERAPH
-	help
-	  Support for the eva clock controller on Qualcomm Technologies, Inc
-	  SERAPH devices.
-	  Say Y if you want to support EVA devices to get better visual
-          analysis.
-
-config SXR_LSRCC_SERAPH
-	tristate "SERAPH LSR Clock Controller"
-	depends on SXR_GCC_SERAPH
-	help
-	  Support for the LSR clock controller on Qualcomm Technologies, Inc
-	  SERAPH devices.
-	  Say Y if you want to support LSR devices and functionality of late
-	  state reprojection.
-
-config SXR_CAMCC_SERAPH
-	tristate "SERAPH Camera Clock Controller"
-	depends on SXR_GCC_SERAPH
-	help
-	  Support for the camera clock controller on Qualcomm Technologies, Inc
-	  SERAPH devices.
-	  Say Y if you want to support camera devices and functionality such as
-	  capturing pictures.
-
-config SXR_GPUCC_SERAPH
-	tristate "SERAPH Graphics Clock Controller"
-	depends on SXR_GCC_SERAPH
-	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc
-	  SERAPH devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
-
-config SXR_DEBUGCC_SERAPH
-	tristate "SERAPH Debug Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  SERAPH devices.
-	  Say Y if you want to support the debug clocks such as clock
-	  measurement functionality.
-
-config SM_CAMCC_CHORA
-	tristate "Chora Camera Clock Controller"
-	depends on SM_GCC_CHORA
-	help
-	  Support for the camera clock controller on Qualcomm Technologies, Inc
-	  Chora devices.
-	  Say Y if you want to support camera devices and functionality such as
-	  capturing pictures.
-
-config SM_DISPCC_CHORA
-	tristate "CHORA Display Clock Controller"
-	depends on SM_GCC_CHORA
-	help
-	  Support for the display clock controller on Qualcomm Technologies, Inc
-	  Chora devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen.
-
-config SM_GPUCC_CHORA
-	tristate "CHORA Graphics Clock Controller"
-	depends on SM_GCC_CHORA
-	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc
-	  Chora devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
-
-config SM_DEBUGCC_CHORA
-	tristate "Chora Debug Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  Chora devices.
-	  Say Y if you want to support the debug clocks such as clock
-	  measurement functionality.
-
-config SM_GCC_MALABAR
-	tristate "Malabar Global Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc
-	  Malabar devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI, I2C, USB,
-	  SD/UFS, Camera, Video etc.
-
-config SM_DISPCC_MALABAR
-	tristate "Malabar Display Clock Controller"
-	depends on SM_GCC_MALABAR
-	help
-	  Support for the display clock controller on Qualcomm Technologies, Inc
-	  Malabar devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen.
-
-config SXR_GCC_PIKACHU
-	tristate "PIKACHU Global Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc.
-	  PIKACHU devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI, I2C,
-	  USB, UFS, SD/eMMC, etc.
-
-config SXR_TCSRCC_PIKACHU
-	tristate "PIKACHU Top-Level CSR Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the TCSR clock controller on Qualcomm Technologies, Inc
-	  PIKACHU devices.
-	  Say Y if you want to support miscellaneous top-level clocks
-	  such as for the PHY references.
-
-config SM_GCC_6115
-	tristate "SM6115 and SM4250 Global Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select QCOM_GDSC
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc
-	  SM6115 and SM4250 devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI,
-	  i2C, USB, UFS, SDDC, PCIe, etc.
-
-config SM_DISPCC_6115
-	tristate "SM6115 Display Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	depends on SM_GCC_6115
-	help
-	  Support for the display clock controller on Qualcomm Technologies, Inc
-	  SM6115/SM4250 devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen
-
-config SM_LPASS_AUDIOCC_6115
-	tristate "SM6115 Audio Clock Controllers"
-	select SM_GCC_6115
-	help
-	  Support for the LPASS(Low-Power Audio Subsytem) aon & audio clock
-	  controllers on Qualcomm Technologies, Inc SM6115 devices.
-	  Say Y if you want to use LPASS AUDIOCC and AONCC clocks required
-	  to support audio devices and its functionalities.
-
-config SM_DEBUGCC_6115
-	tristate "SM6115 Debug Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  SM6115 devices.
-	  Say Y if you want to support the debug clocks such as
-	  clock measurement functionality.
-
-config CLK_SHIKRA_GCC
-	tristate "SHIKRA Global Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc.
-	  SHIKRA devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI, I2C,
-	  USB, SD/eMMC, etc.
-
-config SXR_VIDEOCC_PIKACHU
-	tristate "PIKACHU Video Clock Controller"
-	depends on SXR_GCC_PIKACHU
-	help
-	  Support for the video clock controller on Qualcomm Technologies, Inc
-	  PIKACHU devices.
-	  Say Y if you want to support video devices and functionality such as
-	  video encode/decode.
-
-config SXR_EVACC_PIKACHU
-	tristate "PIKACHU EVA Clock Controller"
-	depends on SXR_GCC_PIKACHU
-	help
-	  Support for the EVA clock controller on Qualcomm Technologies, Inc
-	  PIKACHU devices.
-	  Say Y if you want to support EVA devices to get better
-	  visual analysis.
-
-config SXR_CAMCC_PIKACHU
-	tristate "PIKACHU Camera Clock Controller"
-	depends on SXR_GCC_PIKACHU
-	help
-	  Support for the camera clock controller on Qualcomm Technologies, Inc
-	  PIKACHU devices.
-	  Say Y if you want to support camera devices and functionality such as
-	  capturing pictures.
-
-config SM_DISPCC_8350
-	tristate "SM8350 Display Clock Controller"
-	select SM_GCC_8350
-	help
-	  Support for the display clock controller on Qualcomm Technologies, Inc
-	  SM8350 devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen.
-
-config SM_CAMCC_8350
-	tristate "SM8350 Camera Clock Controller"
-	select SM_GCC_8350
-	help
-	  Support for the camera clock controller on Qualcomm Technologies, Inc.
-	  SM8350 devices.
-	  Say Y if you want to support camera devices and functionality such as
-	  capturing pictures.
-
-config SM_DEBUGCC_8350
-	tristate "SM8350 Debug Clock Controller"
-	depends on SM_GCC_8350
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  SM8350 devices.
-	  Say Y if you want to support the debug clocks such as
-	  clock measurement functionality.
-
-config SXR_GPUCC_PIKACHU
-	tristate "PIKACHU Graphics Clock Controller"
-	depends on SXR_GCC_PIKACHU
-	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc
-	  Pikachu devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
-
-config SXR_DEBUGCC_PIKACHU
-	tristate "PIKACHU Debug Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  PIKACHU devices.
-	  Say Y if you want to support the debug clocks such as clock
-	  measurement functionality.
-
-config SM_GPUCC_MALABAR
-        tristate "Malabar Graphics Clock Controller"
-        depends on SM_GCC_MALABAR || SM_GCC_4450
-        help
-          Support for the graphics clock controller on Qualcomm Technologies, Inc
-          Malabar and Bourtzi devices.
-          Say Y if you want to support graphics controller devices and
-          functionality such as 3D graphics.
-
-config SM_DEBUGCC_MALABAR
-	tristate "Malabar Debug Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  Malabar devices.
-	  Say Y if you want to support the debug clocks such as clock
-	  measurement functionality.
-
-config CLK_SHIKRA_DISPCC
-	tristate "SHIKRA Display Clock Controller"
-	depends on CLK_SHIKRA_GCC
-	help
-	  Support for the display clock controller on Qualcomm Technologies, Inc.
-	  SHIKRA devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen.
-
-config CLK_SHIKRA_GPUCC
-	tristate "SHIKRA Graphics Clock Controller"
-	select CLK_SHIKRA_GCC
-	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc.
-	  SHIKRA devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
-
-config SM_GCC_4450
-	tristate "SM4450 Global Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select QCOM_GDSC
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc
-	  SM4450 devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI, I2C,
-	  USB, UFS, SD/eMMC, PCIe, Video, etc.
-
-config SM_DISPCC_4450
-	tristate "SM4450 Display Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	depends on SM_GCC_4450
-	help
-	  Support for the display clock controller on Qualcomm Technologies, Inc
-	  SM4450 devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen
-
-config SM_CAMCC_4450
-	tristate "SM4450 Camera Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select SM_GCC_4450
-	help
-	  Support for the camera clock controller on Qualcomm Technologies, Inc.
-	  SM4450 devices.
-	  Say Y if you want to support camera devices and functionality such as
-	  capturing photos.
-
-config SM_GPUCC_4450
-	tristate "SM4450 Graphics Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select SM_GCC_4450
-	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc.
-	  SM4450 devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D-graphics.
-
-config SM_DEBUGCC_4450
-	tristate "SM4450 Debug Clock Controller"
-	depends on SM_GCC_4450
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc.
-	  SM4450 devices.
-	  Say Y if you want to support the debug clocks such as clock measurement
-	  functionality.
-
-config CLK_SHIKRA_DEBUGCC
-	tristate "SHIKRA Debug Clock Controller"
-	depends on COMMON_CLK_QCOM
-	help
-	  Support for the debug clock controller on Qualcomm Technologies, Inc
-	  Shikra devices.
-	  Say Y if you want to support the debug clocks such as clock
-	  measurement functionality.
-
-config CLK_SHIKRA_AUDIOCORECC
-	tristate "Shikra Audiocore Clock Controller"
-	select CLK_SHIKRA_GCC
-	help
-	  Support for the audiocore clock controller on Qualcomm Technologies,
-	  Inc Shikra devices.
-	  Say Y if you want to use AudiocoreCC clocks required to support audio
-	  devices and it's functionality.
-
-config QCM_GCC_2290
-	tristate "QCM2290 Global Clock Controller"
-	select QCOM_GDSC
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc
-	  QCM2290 devices.
-	  Say Y if you want to use multimedia devices or peripheral
-	  devices such as UART, SPI, I2C, USB, SD/eMMC etc.
-
-config QCM_DISPCC_2290
-	tristate "QCM2290 Display Clock Controller"
-	select QCM_GCC_2290
-	help
-	  Support for the display clock controller on Qualcomm Technologies, Inc
-	  QCM2290 devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen.
-
-config QCM_GPUCC_2290
-	tristate "QCM2290 Graphics Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select QCM_GCC_2290
-	help
-	  Support for the graphics clock controller on Qualcomm Technologies, Inc
-	  QCM2290 devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
-
-config QCM_DEBUGCC_2290
-	tristate "QCM2290 Debug Clock Controller"
-	select QCM_GCC_2290
-	help
-	 Support for the debug clock controller on Qualcomm Technologies, Inc
-	 QCM2290 devices.
-	 Say Y if you want to support the debug clocks such as
-	 clock measurement functionality.
-
-config CLK_GLYMUR_TCSRCC
-	tristate "GLYMUR TCSR Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select QCOM_GDSC
-	help
-	  Support for the TCSR clock controller on Qualcomm Technologies, Inc
-	  Glymur devices.
-	  Say Y if you want to use peripheral devices such as USB/PCIe/EDP.
-	  This controller manages clocks used by various on-chip peripherals.
-
-config CLK_GLYMUR_EVACC
-	tristate "Glymur EVA Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select CLK_GLYMUR_GCC
-	help
-	  Support for the Enhanced Video Analytics clock controller on Glymur devices.
-	  Say Y if you want to support EVA(Enhanced Video Analytics) and functionality
-	  such as vision processing.
-
-config CLK_GLYMUR_GCC
-	tristate "GLYMUR Global Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select QCOM_GDSC
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc
-	  Glymur devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI,
-	  I2C, USB, UFS, SDCC, etc.
-
-config CLK_GLYMUR_VIDEOCC
-	tristate "Glymur Video Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select CLK_GLYMUR_GCC
-	help
-	  Support for the video clock controller on Glymur devices.
-	  Say Y if you want to support video devices and functionality such as
-	  video encode and decode.
-
-config CLK_GLYMUR_CAMCC
-	tristate "Glymur Camera Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select CLK_GLYMUR_GCC
-	help
-	  Support for the camera clock controller on Qualcomm Technologies, Inc
-	  Glymur devices.
-	  Say Y if you want to support camera devices and functionality such as
-	  capturing pictures.
-
-config CLK_GLYMUR_DISPCC
-	tristate "GLYMUR Display Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select CLK_GLYMUR_GCC
-	help
-	  Support for the display clock controllers on Qualcomm
-	  Technologies, Inc. GLYMUR devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen.
-
-config CLK_GLYMUR_GPUCC
-	tristate "GLYMUR Graphics Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select CLK_GLYMUR_GCC
-	help
-	  Support for the graphics clock controller on GLYMUR devices.
-	  Say Y if you want to support graphics controller devices and
-	  functionality such as 3D graphics.
-
-config SM_GCC_8450
-	tristate "SM8450 Global Clock Controller"
-	depends on ARM64 || COMPILE_TEST
-	select QCOM_GDSC
-	help
-	  Support for the global clock controller on Qualcomm Technologies, Inc.
-	  SM8450 devices.
-	  Say Y if you want to use peripheral devices such as UART, SPI,
-	  I2C, USB, UFS, SDCC, PCIe etc.
-
-config SM_DISPCC_8450
-	tristate "SM8450 Display Clock Controller"
-	depends on SM_GCC_8450
-	help
-	  Support for the display clock controller on Qualcomm Technologies, Inc
-	  SM8450 devices.
-	  Say Y if you want to support display devices and functionality such as
-	  splash screen.
-
-config SM_CAMCC_8450
-	tristate "SM8450 Camera Clock Controller"
-	select SM_GCC_8450
-	help
-	  Support for the camera clock controller on Qualcomm Technologies, Inc.
-	  SM8450 devices.
-	  Say Y if you want to support camera devices and functionality such as
-	  capturing pictures.
+	  Support for the Glitch Free Mux (GFM) Low power audio
+          subsystem (LPASS) clocks found on SM8250 SoCs.
 
 config SM_VIDEOCC_8450
 	tristate "SM8450 Video Clock Controller"
+	depends on ARM64 || COMPILE_TEST
 	select SM_GCC_8450
+	select QCOM_GDSC
 	help
 	  Support for the video clock controller on Qualcomm Technologies, Inc.
-	  SM8450 devices.
+	  SM8450 or SM8475 devices.
 	  Say Y if you want to support video devices and functionality such as
 	  video encode/decode.
-
-config SM_DEBUGCC_8450
-        tristate "SM8450 Debug Clock Controller"
-        depends on COMMON_CLK_QCOM
-        help
-          Support for the debug clock controller on Qualcomm Technologies, Inc
-          SM8450 devices.
-          Say Y if you want to support the debug clocks such as
-          clock measurement functionality.
-
 endif

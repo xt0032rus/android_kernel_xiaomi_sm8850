@@ -8,11 +8,14 @@
 #include <linux/err.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
-#include <linux/of_device.h>
 #include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/regmap.h>
+#include <linux/regulator/consumer.h>
+#include <linux/units.h>
 
 #include <dt-bindings/clock/qcom,gcc-canoe.h>
+#include <dt-bindings/regulator/qcom,rpmh-regulator-levels.h>
 
 #include "clk-alpha-pll.h"
 #include "clk-branch.h"
@@ -24,15 +27,6 @@
 #include "common.h"
 #include "gdsc.h"
 #include "reset.h"
-#include "vdd-level.h"
-
-static DEFINE_VDD_REGULATORS(vdd_cx, VDD_HIGH + 1, 1, vdd_corner);
-static DEFINE_VDD_REGULATORS(vdd_mx, VDD_HIGH + 1, 1, vdd_corner);
-
-static struct clk_vdd_class *gcc_canoe_regulators[] = {
-	&vdd_cx,
-	&vdd_mx,
-};
 
 enum {
 	P_BI_TCXO,
@@ -63,16 +57,6 @@ static struct clk_alpha_pll gcc_gpll0 = {
 			},
 			.num_parents = 1,
 			.ops = &clk_alpha_pll_fixed_taycan_eko_t_ops,
-		},
-		.vdd_data = {
-			.vdd_class = &vdd_cx,
-			.num_rate_max = VDD_NUM,
-			.rate_max = (unsigned long[VDD_NUM]) {
-				[VDD_LOWER_D2] = 621000000,
-				[VDD_LOW] = 1066000000,
-				[VDD_LOW_L1] = 1600000000,
-				[VDD_NOMINAL] = 2000000000,
-				[VDD_HIGH] = 2500000000},
 		},
 	},
 };
@@ -113,16 +97,6 @@ static struct clk_alpha_pll gcc_gpll1 = {
 			.num_parents = 1,
 			.ops = &clk_alpha_pll_fixed_taycan_eko_t_ops,
 		},
-		.vdd_data = {
-			.vdd_class = &vdd_cx,
-			.num_rate_max = VDD_NUM,
-			.rate_max = (unsigned long[VDD_NUM]) {
-				[VDD_LOWER_D2] = 621000000,
-				[VDD_LOW] = 1066000000,
-				[VDD_LOW_L1] = 1600000000,
-				[VDD_NOMINAL] = 2000000000,
-				[VDD_HIGH] = 2500000000},
-		},
 	},
 };
 
@@ -139,16 +113,6 @@ static struct clk_alpha_pll gcc_gpll4 = {
 			},
 			.num_parents = 1,
 			.ops = &clk_alpha_pll_fixed_taycan_eko_t_ops,
-		},
-		.vdd_data = {
-			.vdd_class = &vdd_cx,
-			.num_rate_max = VDD_NUM,
-			.rate_max = (unsigned long[VDD_NUM]) {
-				[VDD_LOWER_D2] = 621000000,
-				[VDD_LOW] = 1066000000,
-				[VDD_LOW_L1] = 1600000000,
-				[VDD_NOMINAL] = 2000000000,
-				[VDD_HIGH] = 2500000000},
 		},
 	},
 };
@@ -167,16 +131,6 @@ static struct clk_alpha_pll gcc_gpll7 = {
 			.num_parents = 1,
 			.ops = &clk_alpha_pll_fixed_taycan_eko_t_ops,
 		},
-		.vdd_data = {
-			.vdd_class = &vdd_cx,
-			.num_rate_max = VDD_NUM,
-			.rate_max = (unsigned long[VDD_NUM]) {
-				[VDD_LOWER_D2] = 621000000,
-				[VDD_LOW] = 1066000000,
-				[VDD_LOW_L1] = 1600000000,
-				[VDD_NOMINAL] = 2000000000,
-				[VDD_HIGH] = 2500000000},
-		},
 	},
 };
 
@@ -193,16 +147,6 @@ static struct clk_alpha_pll gcc_gpll9 = {
 			},
 			.num_parents = 1,
 			.ops = &clk_alpha_pll_fixed_taycan_eko_t_ops,
-		},
-		.vdd_data = {
-			.vdd_class = &vdd_cx,
-			.num_rate_max = VDD_NUM,
-			.rate_max = (unsigned long[VDD_NUM]) {
-				[VDD_LOWER_D2] = 621000000,
-				[VDD_LOW] = 1066000000,
-				[VDD_LOW_L1] = 1600000000,
-				[VDD_NOMINAL] = 2000000000,
-				[VDD_HIGH] = 2500000000},
 		},
 	},
 };
@@ -449,22 +393,13 @@ static struct clk_rcg2 gcc_gp1_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_2,
 	.freq_tbl = ftbl_gcc_gp1_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_gp1_clk_src",
 		.parent_data = gcc_parent_data_2,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_2),
 		.flags = CLK_SET_RATE_PARENT,
 		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 50000000,
-			[VDD_LOW] = 100000000,
-			[VDD_NOMINAL] = 200000000},
 	},
 };
 
@@ -474,22 +409,13 @@ static struct clk_rcg2 gcc_gp2_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_2,
 	.freq_tbl = ftbl_gcc_gp1_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_gp2_clk_src",
 		.parent_data = gcc_parent_data_2,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_2),
 		.flags = CLK_SET_RATE_PARENT,
 		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 50000000,
-			[VDD_LOW] = 100000000,
-			[VDD_NOMINAL] = 200000000},
 	},
 };
 
@@ -499,22 +425,13 @@ static struct clk_rcg2 gcc_gp3_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_2,
 	.freq_tbl = ftbl_gcc_gp1_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_gp3_clk_src",
 		.parent_data = gcc_parent_data_2,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_2),
 		.flags = CLK_SET_RATE_PARENT,
 		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 50000000,
-			[VDD_LOW] = 100000000,
-			[VDD_NOMINAL] = 200000000},
 	},
 };
 
@@ -529,21 +446,13 @@ static struct clk_rcg2 gcc_pcie_0_aux_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_6,
 	.freq_tbl = ftbl_gcc_pcie_0_aux_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_pcie_0_aux_clk_src",
 		.parent_data = gcc_parent_data_6,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_6),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -553,21 +462,13 @@ static struct clk_rcg2 gcc_pcie_0_phy_aux_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_pcie_0_aux_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_pcie_0_phy_aux_clk_src",
 		.parent_data = gcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -588,13 +489,7 @@ static struct clk_rcg2 gcc_pcie_0_phy_rchng_clk_src = {
 		.parent_data = gcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 100000000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -609,20 +504,13 @@ static struct clk_rcg2 gcc_pdm2_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_pdm2_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_pdm2_clk_src",
 		.parent_data = gcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -632,20 +520,13 @@ static struct clk_rcg2 gcc_qupv3_i2c_s0_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_pcie_0_aux_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_qupv3_i2c_s0_clk_src",
 		.parent_data = gcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -655,20 +536,13 @@ static struct clk_rcg2 gcc_qupv3_i2c_s1_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_pcie_0_aux_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_qupv3_i2c_s1_clk_src",
 		.parent_data = gcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -678,20 +552,13 @@ static struct clk_rcg2 gcc_qupv3_i2c_s2_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_pcie_0_aux_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_qupv3_i2c_s2_clk_src",
 		.parent_data = gcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -701,20 +568,13 @@ static struct clk_rcg2 gcc_qupv3_i2c_s3_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_pcie_0_aux_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_qupv3_i2c_s3_clk_src",
 		.parent_data = gcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -724,20 +584,13 @@ static struct clk_rcg2 gcc_qupv3_i2c_s4_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_pcie_0_aux_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_qupv3_i2c_s4_clk_src",
 		.parent_data = gcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -769,7 +622,7 @@ static struct clk_init_data gcc_qupv3_wrap1_qspi_ref_clk_src_init = {
 	.parent_data = gcc_parent_data_5,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_5),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap1_qspi_ref_clk_src = {
@@ -778,18 +631,8 @@ static struct clk_rcg2 gcc_qupv3_wrap1_qspi_ref_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_5,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_qspi_ref_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap1_qspi_ref_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 120000000,
-			[VDD_LOWER] = 150000000,
-			[VDD_LOW] = 250000000},
-	},
 };
 
 static const struct freq_tbl ftbl_gcc_qupv3_wrap1_s0_clk_src[] = {
@@ -815,7 +658,7 @@ static struct clk_init_data gcc_qupv3_wrap1_s0_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap1_s0_clk_src = {
@@ -824,18 +667,8 @@ static struct clk_rcg2 gcc_qupv3_wrap1_s0_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s0_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap1_s0_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 100000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap1_s1_clk_src_init = {
@@ -843,7 +676,7 @@ static struct clk_init_data gcc_qupv3_wrap1_s1_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap1_s1_clk_src = {
@@ -852,18 +685,8 @@ static struct clk_rcg2 gcc_qupv3_wrap1_s1_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s0_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap1_s1_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 100000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap1_s3_clk_src_init = {
@@ -871,7 +694,7 @@ static struct clk_init_data gcc_qupv3_wrap1_s3_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap1_s3_clk_src = {
@@ -880,18 +703,8 @@ static struct clk_rcg2 gcc_qupv3_wrap1_s3_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s0_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap1_s3_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 100000000},
-	},
 };
 
 static const struct freq_tbl ftbl_gcc_qupv3_wrap1_s4_clk_src[] = {
@@ -921,7 +734,7 @@ static struct clk_init_data gcc_qupv3_wrap1_s4_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap1_s4_clk_src = {
@@ -930,18 +743,8 @@ static struct clk_rcg2 gcc_qupv3_wrap1_s4_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s4_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap1_s4_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 120000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap1_s5_clk_src_init = {
@@ -949,7 +752,7 @@ static struct clk_init_data gcc_qupv3_wrap1_s5_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap1_s5_clk_src = {
@@ -958,18 +761,8 @@ static struct clk_rcg2 gcc_qupv3_wrap1_s5_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s0_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap1_s5_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 100000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap1_s6_clk_src_init = {
@@ -977,7 +770,7 @@ static struct clk_init_data gcc_qupv3_wrap1_s6_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap1_s6_clk_src = {
@@ -986,18 +779,8 @@ static struct clk_rcg2 gcc_qupv3_wrap1_s6_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s0_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap1_s6_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 100000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap1_s7_clk_src_init = {
@@ -1005,7 +788,7 @@ static struct clk_init_data gcc_qupv3_wrap1_s7_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap1_s7_clk_src = {
@@ -1014,18 +797,8 @@ static struct clk_rcg2 gcc_qupv3_wrap1_s7_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s4_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap1_s7_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 120000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap2_s0_clk_src_init = {
@@ -1033,7 +806,7 @@ static struct clk_init_data gcc_qupv3_wrap2_s0_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap2_s0_clk_src = {
@@ -1042,18 +815,8 @@ static struct clk_rcg2 gcc_qupv3_wrap2_s0_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s4_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap2_s0_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 120000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap2_s1_clk_src_init = {
@@ -1061,7 +824,7 @@ static struct clk_init_data gcc_qupv3_wrap2_s1_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap2_s1_clk_src = {
@@ -1070,18 +833,8 @@ static struct clk_rcg2 gcc_qupv3_wrap2_s1_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s4_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap2_s1_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 120000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap2_s2_clk_src_init = {
@@ -1089,7 +842,7 @@ static struct clk_init_data gcc_qupv3_wrap2_s2_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap2_s2_clk_src = {
@@ -1098,18 +851,8 @@ static struct clk_rcg2 gcc_qupv3_wrap2_s2_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s4_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap2_s2_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 120000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap2_s3_clk_src_init = {
@@ -1117,7 +860,7 @@ static struct clk_init_data gcc_qupv3_wrap2_s3_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap2_s3_clk_src = {
@@ -1126,18 +869,8 @@ static struct clk_rcg2 gcc_qupv3_wrap2_s3_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s0_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap2_s3_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 100000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap2_s4_clk_src_init = {
@@ -1145,7 +878,7 @@ static struct clk_init_data gcc_qupv3_wrap2_s4_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap2_s4_clk_src = {
@@ -1154,18 +887,8 @@ static struct clk_rcg2 gcc_qupv3_wrap2_s4_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s0_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap2_s4_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 100000000},
-	},
 };
 
 static const struct freq_tbl ftbl_gcc_qupv3_wrap3_ibi_ctrl_0_clk_src[] = {
@@ -1179,21 +902,13 @@ static struct clk_rcg2 gcc_qupv3_wrap3_ibi_ctrl_0_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_1,
 	.freq_tbl = ftbl_gcc_qupv3_wrap3_ibi_ctrl_0_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_qupv3_wrap3_ibi_ctrl_0_clk_src",
 		.parent_data = gcc_parent_data_1,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_1),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 37500000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -1202,7 +917,7 @@ static struct clk_init_data gcc_qupv3_wrap3_s0_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap3_s0_clk_src = {
@@ -1211,18 +926,8 @@ static struct clk_rcg2 gcc_qupv3_wrap3_s0_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s0_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap3_s0_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 100000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap3_s1_clk_src_init = {
@@ -1230,7 +935,7 @@ static struct clk_init_data gcc_qupv3_wrap3_s1_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap3_s1_clk_src = {
@@ -1239,18 +944,8 @@ static struct clk_rcg2 gcc_qupv3_wrap3_s1_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s4_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap3_s1_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 120000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap3_s2_clk_src_init = {
@@ -1258,7 +953,7 @@ static struct clk_init_data gcc_qupv3_wrap3_s2_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap3_s2_clk_src = {
@@ -1267,18 +962,8 @@ static struct clk_rcg2 gcc_qupv3_wrap3_s2_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s4_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap3_s2_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 120000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap3_s3_clk_src_init = {
@@ -1286,7 +971,7 @@ static struct clk_init_data gcc_qupv3_wrap3_s3_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap3_s3_clk_src = {
@@ -1295,18 +980,8 @@ static struct clk_rcg2 gcc_qupv3_wrap3_s3_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s0_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap3_s3_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 100000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap3_s4_clk_src_init = {
@@ -1314,7 +989,7 @@ static struct clk_init_data gcc_qupv3_wrap3_s4_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap3_s4_clk_src = {
@@ -1323,18 +998,8 @@ static struct clk_rcg2 gcc_qupv3_wrap3_s4_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s0_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap3_s4_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 100000000},
-	},
 };
 
 static const struct freq_tbl ftbl_gcc_qupv3_wrap3_s5_clk_src[] = {
@@ -1365,7 +1030,7 @@ static struct clk_init_data gcc_qupv3_wrap3_s5_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap3_s5_clk_src = {
@@ -1374,18 +1039,8 @@ static struct clk_rcg2 gcc_qupv3_wrap3_s5_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap3_s5_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap3_s5_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 128000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap4_s0_clk_src_init = {
@@ -1393,7 +1048,7 @@ static struct clk_init_data gcc_qupv3_wrap4_s0_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap4_s0_clk_src = {
@@ -1402,18 +1057,8 @@ static struct clk_rcg2 gcc_qupv3_wrap4_s0_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s4_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap4_s0_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 120000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap4_s1_clk_src_init = {
@@ -1421,7 +1066,7 @@ static struct clk_init_data gcc_qupv3_wrap4_s1_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap4_s1_clk_src = {
@@ -1430,18 +1075,8 @@ static struct clk_rcg2 gcc_qupv3_wrap4_s1_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s4_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap4_s1_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 120000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap4_s2_clk_src_init = {
@@ -1449,7 +1084,7 @@ static struct clk_init_data gcc_qupv3_wrap4_s2_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap4_s2_clk_src = {
@@ -1458,18 +1093,8 @@ static struct clk_rcg2 gcc_qupv3_wrap4_s2_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s4_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap4_s2_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 120000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap4_s3_clk_src_init = {
@@ -1477,7 +1102,7 @@ static struct clk_init_data gcc_qupv3_wrap4_s3_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap4_s3_clk_src = {
@@ -1486,18 +1111,8 @@ static struct clk_rcg2 gcc_qupv3_wrap4_s3_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s0_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap4_s3_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 100000000},
-	},
 };
 
 static struct clk_init_data gcc_qupv3_wrap4_s4_clk_src_init = {
@@ -1505,7 +1120,7 @@ static struct clk_init_data gcc_qupv3_wrap4_s4_clk_src_init = {
 	.parent_data = gcc_parent_data_0,
 	.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 	.flags = CLK_SET_RATE_PARENT,
-	.ops = &clk_rcg2_ops,
+	.ops = &clk_rcg2_shared_no_init_park_ops,
 };
 
 static struct clk_rcg2 gcc_qupv3_wrap4_s4_clk_src = {
@@ -1514,18 +1129,8 @@ static struct clk_rcg2 gcc_qupv3_wrap4_s4_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_qupv3_wrap1_s0_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &gcc_qupv3_wrap4_s4_clk_src_init,
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 60000000,
-			[VDD_LOWER] = 75000000,
-			[VDD_LOW] = 100000000},
-	},
 };
 
 static const struct freq_tbl ftbl_gcc_sdcc2_apps_clk_src[] = {
@@ -1545,23 +1150,13 @@ static struct clk_rcg2 gcc_sdcc2_apps_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_8,
 	.freq_tbl = ftbl_gcc_sdcc2_apps_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_sdcc2_apps_clk_src",
 		.parent_data = gcc_parent_data_8,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_8),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 75000000,
-			[VDD_LOWER] = 100000000,
-			[VDD_LOW_L1] = 202000000},
+		.ops = &clk_rcg2_shared_floor_ops,
 	},
 };
 
@@ -1578,21 +1173,13 @@ static struct clk_rcg2 gcc_sdcc4_apps_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_sdcc4_apps_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_sdcc4_apps_clk_src",
 		.parent_data = gcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 75000000},
+		.ops = &clk_rcg2_shared_floor_ops,
 	},
 };
 
@@ -1605,30 +1192,23 @@ static const struct freq_tbl ftbl_gcc_ufs_phy_axi_clk_src[] = {
 	{ }
 };
 
+/*
+ * AXI, ICE and UniPro select a mux and divider from fixed GPLL outputs.
+ * Keep rate propagation on their leaf branches, but do not request a new
+ * GPLL rate on behalf of the RCG or disturb other users of the same PLL.
+ */
 static struct clk_rcg2 gcc_ufs_phy_axi_clk_src = {
 	.cmd_rcgr = 0x77034,
 	.mnd_width = 8,
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_3,
 	.freq_tbl = ftbl_gcc_ufs_phy_axi_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_ufs_phy_axi_clk_src",
 		.parent_data = gcc_parent_data_3,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_3),
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 75000000,
-			[VDD_LOWER] = 100000000,
-			[VDD_LOW] = 201500000,
-			[VDD_NOMINAL] = 403000000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -1646,24 +1226,12 @@ static struct clk_rcg2 gcc_ufs_phy_ice_core_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_3,
 	.freq_tbl = ftbl_gcc_ufs_phy_ice_core_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_ufs_phy_ice_core_clk_src",
 		.parent_data = gcc_parent_data_3,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_3),
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 75000000,
-			[VDD_LOWER] = 100000000,
-			[VDD_LOW] = 201500000,
-			[VDD_NOMINAL] = 403000000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -1679,20 +1247,13 @@ static struct clk_rcg2 gcc_ufs_phy_phy_aux_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_4,
 	.freq_tbl = ftbl_gcc_ufs_phy_phy_aux_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_ufs_phy_phy_aux_clk_src",
 		.parent_data = gcc_parent_data_4,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_4),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -1702,24 +1263,12 @@ static struct clk_rcg2 gcc_ufs_phy_unipro_core_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_3,
 	.freq_tbl = ftbl_gcc_ufs_phy_ice_core_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_ufs_phy_unipro_core_clk_src",
 		.parent_data = gcc_parent_data_3,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_3),
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 75000000,
-			[VDD_LOWER] = 100000000,
-			[VDD_LOW] = 201500000,
-			[VDD_NOMINAL] = 403000000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -1737,24 +1286,13 @@ static struct clk_rcg2 gcc_usb30_prim_master_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_usb30_prim_master_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_usb30_prim_master_clk_src",
 		.parent_data = gcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_classes = gcc_canoe_regulators,
-		.num_vdd_classes = ARRAY_SIZE(gcc_canoe_regulators),
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 66666667,
-			[VDD_LOW] = 133333333,
-			[VDD_NOMINAL] = 200000000,
-			[VDD_HIGH] = 240000000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -1764,20 +1302,13 @@ static struct clk_rcg2 gcc_usb30_prim_mock_utmi_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_0,
 	.freq_tbl = ftbl_gcc_pcie_0_aux_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_usb30_prim_mock_utmi_clk_src",
 		.parent_data = gcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_0),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -1787,20 +1318,13 @@ static struct clk_rcg2 gcc_usb3_prim_phy_aux_clk_src = {
 	.hid_width = 5,
 	.parent_map = gcc_parent_map_6,
 	.freq_tbl = ftbl_gcc_pcie_0_aux_clk_src,
-	.enable_safe_config = true,
-	.flags = HW_CLK_CTRL_MODE,
+	.hw_clk_ctrl = true,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_usb3_prim_phy_aux_clk_src",
 		.parent_data = gcc_parent_data_6,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_6),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
-	},
-	.clkr.vdd_data = {
-		.vdd_class = &vdd_cx,
-		.num_rate_max = VDD_NUM,
-		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+		.ops = &clk_rcg2_shared_no_init_park_ops,
 	},
 };
 
@@ -1884,7 +1408,7 @@ static struct clk_branch gcc_aggre_ufs_phy_axi_hw_ctl_clk = {
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
-			.ops = &clk_branch2_hw_ctl_ops,
+			.ops = &clk_branch_simple_ops,
 		},
 	},
 };
@@ -2137,7 +1661,6 @@ static struct clk_branch gcc_gpu_gemnoc_gfx_clk = {
 	.clkr = {
 		.enable_reg = 0x71010,
 		.enable_mask = BIT(0),
-		.flags = QCOM_CLK_MINIDUMP_ENABLE,
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_gpu_gemnoc_gfx_clk",
 			.ops = &clk_branch2_ops,
@@ -3329,7 +2852,7 @@ static struct clk_branch gcc_ufs_phy_axi_hw_ctl_clk = {
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
-			.ops = &clk_branch2_hw_ctl_ops,
+			.ops = &clk_branch_simple_ops,
 		},
 	},
 };
@@ -3369,7 +2892,7 @@ static struct clk_branch gcc_ufs_phy_ice_core_hw_ctl_clk = {
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
-			.ops = &clk_branch2_hw_ctl_ops,
+			.ops = &clk_branch_simple_ops,
 		},
 	},
 };
@@ -3409,7 +2932,7 @@ static struct clk_branch gcc_ufs_phy_phy_aux_hw_ctl_clk = {
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
-			.ops = &clk_branch2_hw_ctl_ops,
+			.ops = &clk_branch_simple_ops,
 		},
 	},
 };
@@ -3503,7 +3026,7 @@ static struct clk_branch gcc_ufs_phy_unipro_core_hw_ctl_clk = {
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
-			.ops = &clk_branch2_hw_ctl_ops,
+			.ops = &clk_branch_simple_ops,
 		},
 	},
 };
@@ -3979,14 +3502,465 @@ static const struct regmap_config gcc_canoe_regmap_config = {
 	.fast_io = true,
 };
 
+/* CX/MX ARC levels are selectors supplied by Command DB, not physical microvolts. */
+enum canoe_rail_id {
+	CANOE_CX,
+	CANOE_MX,
+	CANOE_NUM_RAILS,
+};
+
+struct canoe_rate_limit {
+	unsigned long rate;
+	unsigned int level;
+};
+
+struct canoe_vdd_clock {
+	struct clk_hw *hw;
+	unsigned int rails;
+	const struct canoe_rate_limit *limits;
+	size_t count;
+	const struct clk_ops *original_ops;
+	struct clk_ops ops;
+	struct clk_init_data init;
+	struct notifier_block nb;
+	unsigned int level;
+	unsigned int before_change;
+	bool prepared;
+	bool pending;
+};
+
+static const struct canoe_rate_limit gcc_gpll0_limits[] = {
+	{ 621000000, RPMH_REGULATOR_LEVEL_LOW_SVS_D2 },
+	{ 1066000000, RPMH_REGULATOR_LEVEL_SVS },
+	{ 1600000000, RPMH_REGULATOR_LEVEL_SVS_L1 },
+	{ 2000000000, RPMH_REGULATOR_LEVEL_NOM },
+	{ 2500000000, RPMH_REGULATOR_LEVEL_TURBO },
+};
+
+static const struct canoe_rate_limit gcc_gp1_clk_src_limits[] = {
+	{ 50000000, RPMH_REGULATOR_LEVEL_LOW_SVS_D1 },
+	{ 100000000, RPMH_REGULATOR_LEVEL_SVS },
+	{ 200000000, RPMH_REGULATOR_LEVEL_NOM },
+};
+
+static const struct canoe_rate_limit gcc_pcie_0_aux_clk_src_limits[] = {
+	{ 19200000, RPMH_REGULATOR_LEVEL_LOW_SVS_D1 },
+};
+
+static const struct canoe_rate_limit gcc_pcie_0_phy_rchng_clk_src_limits[] = {
+	{ 100000000, RPMH_REGULATOR_LEVEL_LOW_SVS_D1 },
+};
+
+static const struct canoe_rate_limit gcc_pdm2_clk_src_limits[] = {
+	{ 60000000, RPMH_REGULATOR_LEVEL_LOW_SVS_D1 },
+};
+
+static const struct canoe_rate_limit gcc_qupv3_wrap1_qspi_ref_clk_src_limits[] = {
+	{ 120000000, RPMH_REGULATOR_LEVEL_LOW_SVS_D1 },
+	{ 150000000, RPMH_REGULATOR_LEVEL_LOW_SVS },
+	{ 250000000, RPMH_REGULATOR_LEVEL_SVS },
+};
+
+static const struct canoe_rate_limit gcc_qupv3_wrap1_s0_clk_src_limits[] = {
+	{ 60000000, RPMH_REGULATOR_LEVEL_LOW_SVS_D1 },
+	{ 75000000, RPMH_REGULATOR_LEVEL_LOW_SVS },
+	{ 100000000, RPMH_REGULATOR_LEVEL_SVS },
+};
+
+static const struct canoe_rate_limit gcc_qupv3_wrap1_s4_clk_src_limits[] = {
+	{ 60000000, RPMH_REGULATOR_LEVEL_LOW_SVS_D1 },
+	{ 75000000, RPMH_REGULATOR_LEVEL_LOW_SVS },
+	{ 120000000, RPMH_REGULATOR_LEVEL_SVS },
+};
+
+static const struct canoe_rate_limit gcc_qupv3_wrap3_ibi_ctrl_0_clk_src_limits[] = {
+	{ 37500000, RPMH_REGULATOR_LEVEL_LOW_SVS_D1 },
+};
+
+static const struct canoe_rate_limit gcc_qupv3_wrap3_s5_clk_src_limits[] = {
+	{ 60000000, RPMH_REGULATOR_LEVEL_LOW_SVS_D1 },
+	{ 75000000, RPMH_REGULATOR_LEVEL_LOW_SVS },
+	{ 128000000, RPMH_REGULATOR_LEVEL_SVS },
+};
+
+static const struct canoe_rate_limit gcc_sdcc2_apps_clk_src_limits[] = {
+	{ 75000000, RPMH_REGULATOR_LEVEL_LOW_SVS_D1 },
+	{ 100000000, RPMH_REGULATOR_LEVEL_LOW_SVS },
+	{ 202000000, RPMH_REGULATOR_LEVEL_SVS_L1 },
+};
+
+static const struct canoe_rate_limit gcc_sdcc4_apps_clk_src_limits[] = {
+	{ 75000000, RPMH_REGULATOR_LEVEL_LOW_SVS_D1 },
+};
+
+static const struct canoe_rate_limit gcc_ufs_phy_axi_clk_src_limits[] = {
+	{ 75000000, RPMH_REGULATOR_LEVEL_LOW_SVS_D1 },
+	{ 100000000, RPMH_REGULATOR_LEVEL_LOW_SVS },
+	{ 201500000, RPMH_REGULATOR_LEVEL_SVS },
+	{ 403000000, RPMH_REGULATOR_LEVEL_NOM },
+};
+
+static const struct canoe_rate_limit gcc_usb30_prim_master_clk_src_limits[] = {
+	{ 66666667, RPMH_REGULATOR_LEVEL_LOW_SVS_D1 },
+	{ 133333333, RPMH_REGULATOR_LEVEL_SVS },
+	{ 200000000, RPMH_REGULATOR_LEVEL_NOM },
+	{ 240000000, RPMH_REGULATOR_LEVEL_TURBO },
+};
+
+#define CANOE_VOTE(_clk, _rails, _limits) \
+	{ .hw = &_clk.clkr.hw, .rails = _rails, .limits = _limits, .count = ARRAY_SIZE(_limits) }
+
+static struct canoe_vdd_clock canoe_votes[] = {
+	CANOE_VOTE(gcc_gpll0, BIT(CANOE_CX), gcc_gpll0_limits),
+	CANOE_VOTE(gcc_gpll1, BIT(CANOE_CX), gcc_gpll0_limits),
+	CANOE_VOTE(gcc_gpll4, BIT(CANOE_CX), gcc_gpll0_limits),
+	CANOE_VOTE(gcc_gpll7, BIT(CANOE_CX), gcc_gpll0_limits),
+	CANOE_VOTE(gcc_gpll9, BIT(CANOE_CX), gcc_gpll0_limits),
+	CANOE_VOTE(gcc_gp1_clk_src, BIT(CANOE_CX), gcc_gp1_clk_src_limits),
+	CANOE_VOTE(gcc_gp2_clk_src, BIT(CANOE_CX), gcc_gp1_clk_src_limits),
+	CANOE_VOTE(gcc_gp3_clk_src, BIT(CANOE_CX), gcc_gp1_clk_src_limits),
+	CANOE_VOTE(gcc_pcie_0_aux_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_pcie_0_aux_clk_src_limits),
+	CANOE_VOTE(gcc_pcie_0_phy_aux_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_pcie_0_aux_clk_src_limits),
+	CANOE_VOTE(gcc_pcie_0_phy_rchng_clk_src, BIT(CANOE_CX), gcc_pcie_0_phy_rchng_clk_src_limits),
+	CANOE_VOTE(gcc_pdm2_clk_src, BIT(CANOE_CX), gcc_pdm2_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_i2c_s0_clk_src, BIT(CANOE_CX), gcc_pcie_0_aux_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_i2c_s1_clk_src, BIT(CANOE_CX), gcc_pcie_0_aux_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_i2c_s2_clk_src, BIT(CANOE_CX), gcc_pcie_0_aux_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_i2c_s3_clk_src, BIT(CANOE_CX), gcc_pcie_0_aux_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_i2c_s4_clk_src, BIT(CANOE_CX), gcc_pcie_0_aux_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap1_qspi_ref_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_qspi_ref_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap1_s0_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s0_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap1_s1_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s0_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap1_s3_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s0_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap1_s4_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s4_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap1_s5_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s0_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap1_s6_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s0_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap1_s7_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s4_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap2_s0_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s4_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap2_s1_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s4_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap2_s2_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s4_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap2_s3_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s0_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap2_s4_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s0_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap3_ibi_ctrl_0_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap3_ibi_ctrl_0_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap3_s0_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s0_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap3_s1_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s4_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap3_s2_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s4_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap3_s3_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s0_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap3_s4_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s0_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap3_s5_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap3_s5_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap4_s0_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s4_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap4_s1_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s4_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap4_s2_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s4_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap4_s3_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s0_clk_src_limits),
+	CANOE_VOTE(gcc_qupv3_wrap4_s4_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_qupv3_wrap1_s0_clk_src_limits),
+	CANOE_VOTE(gcc_sdcc2_apps_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_sdcc2_apps_clk_src_limits),
+	CANOE_VOTE(gcc_sdcc4_apps_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_sdcc4_apps_clk_src_limits),
+	CANOE_VOTE(gcc_ufs_phy_axi_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_ufs_phy_axi_clk_src_limits),
+	CANOE_VOTE(gcc_ufs_phy_ice_core_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_ufs_phy_axi_clk_src_limits),
+	CANOE_VOTE(gcc_ufs_phy_phy_aux_clk_src, BIT(CANOE_CX), gcc_pcie_0_aux_clk_src_limits),
+	CANOE_VOTE(gcc_ufs_phy_unipro_core_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_ufs_phy_axi_clk_src_limits),
+	CANOE_VOTE(gcc_usb30_prim_master_clk_src, BIT(CANOE_CX) | BIT(CANOE_MX), gcc_usb30_prim_master_clk_src_limits),
+	CANOE_VOTE(gcc_usb30_prim_mock_utmi_clk_src, BIT(CANOE_CX), gcc_pcie_0_aux_clk_src_limits),
+	CANOE_VOTE(gcc_usb3_prim_phy_aux_clk_src, BIT(CANOE_CX), gcc_pcie_0_aux_clk_src_limits),
+};
+
+static struct {
+	struct regulator *reg;
+	unsigned int level;
+	bool enabled;
+} canoe_rails[CANOE_NUM_RAILS];
+
+static DEFINE_MUTEX(canoe_vdd_lock);
+static bool canoe_handoff;
+
+static int canoe_rate_level(const struct canoe_vdd_clock *vote, unsigned long rate)
+{
+	size_t i;
+
+	/*
+	 * Use the downstream Fmax comparison in rounded kHz. A fractional
+	 * GPLL can put the readback a few Hz above the nominal OPP. Form
+	 * the upper bound from the table so even ULONG_MAX is rejected.
+	 */
+	for (i = 0; i < vote->count; i++) {
+		unsigned long khz = DIV_ROUND_CLOSEST(vote->limits[i].rate, HZ_PER_KHZ);
+
+		if (rate < khz * HZ_PER_KHZ + HZ_PER_KHZ / 2)
+			return vote->limits[i].level;
+	}
+
+	pr_err_ratelimited("canoe-gcc: clock=%s op=fmax hz=%lu rc=%d\n",
+			   clk_hw_get_name(vote->hw), rate, -ERANGE);
+	return -ERANGE;
+}
+
+static struct canoe_vdd_clock *canoe_clock_vote(struct clk_hw *hw)
+{
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(canoe_votes); i++)
+		if (canoe_votes[i].hw == hw)
+			return &canoe_votes[i];
+	return NULL;
+}
+
+static int canoe_set_rail(unsigned int id, unsigned int level)
+{
+	struct regulator *reg = canoe_rails[id].reg;
+	int ret;
+
+	if (level == canoe_rails[id].level && !!level == canoe_rails[id].enabled)
+		return 0;
+	if (!level && canoe_rails[id].enabled) {
+		ret = regulator_disable(reg);
+		if (ret)
+			return ret;
+		canoe_rails[id].enabled = false;
+	}
+	ret = regulator_set_voltage(reg, level, INT_MAX);
+	if (ret)
+		return ret;
+	canoe_rails[id].level = level;
+	if (level && !canoe_rails[id].enabled) {
+		ret = regulator_enable(reg);
+		if (ret)
+			return ret;
+		canoe_rails[id].enabled = true;
+	}
+	return 0;
+}
+
+/* Re-evaluate all users so lowering one clock cannot lower a live sibling. */
+static int canoe_apply_votes(void)
+{
+	unsigned int wanted[CANOE_NUM_RAILS] = {};
+	unsigned int id;
+	size_t i;
+	int ret;
+
+	for (id = 0; id < ARRAY_SIZE(wanted); id++) {
+		if (canoe_handoff)
+			wanted[id] = RPMH_REGULATOR_LEVEL_TURBO;
+		for (i = 0; i < ARRAY_SIZE(canoe_votes); i++)
+			if (canoe_votes[i].rails & BIT(id))
+				wanted[id] = max(wanted[id], canoe_votes[i].level);
+		ret = canoe_set_rail(id, wanted[id]);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+static int canoe_set_vote(struct canoe_vdd_clock *vote, unsigned int level)
+{
+	unsigned int previous;
+	int ret;
+
+	mutex_lock(&canoe_vdd_lock);
+	previous = vote->level;
+	vote->level = level;
+	ret = canoe_apply_votes();
+	if (ret) {
+		pr_err_ratelimited("canoe-gcc: clock=%s op=rail level=%u rc=%d\n",
+				   clk_hw_get_name(vote->hw), level, ret);
+		vote->level = previous;
+		if (canoe_apply_votes())
+			pr_err_ratelimited("canoe-gcc: failed to restore rail votes\n");
+	}
+	mutex_unlock(&canoe_vdd_lock);
+	return ret;
+}
+
+static int canoe_clk_prepare(struct clk_hw *hw)
+{
+	struct canoe_vdd_clock *vote = canoe_clock_vote(hw);
+	int ret, level;
+
+	if (WARN_ON_ONCE(!vote))
+		return -EINVAL;
+	level = canoe_rate_level(vote, clk_hw_get_rate(hw));
+	if (level < 0)
+		return level;
+	ret = canoe_set_vote(vote, level);
+	if (ret)
+		return ret;
+	if (vote->original_ops->prepare) {
+		ret = vote->original_ops->prepare(hw);
+		if (ret) {
+			canoe_set_vote(vote, 0);
+			return ret;
+		}
+	}
+	vote->prepared = true;
+	return 0;
+}
+
+static void canoe_clk_unprepare(struct clk_hw *hw)
+{
+	struct canoe_vdd_clock *vote = canoe_clock_vote(hw);
+
+	if (WARN_ON_ONCE(!vote))
+		return;
+	if (vote->original_ops->unprepare)
+		vote->original_ops->unprepare(hw);
+	vote->prepared = false;
+	if (canoe_set_vote(vote, 0))
+		pr_err_ratelimited("canoe-gcc: could not release %s rail vote\n", clk_hw_get_name(hw));
+}
+
+static int canoe_clk_rate_change(struct notifier_block *nb, unsigned long event, void *data)
+{
+	struct canoe_vdd_clock *vote = container_of(nb, struct canoe_vdd_clock, nb);
+	struct clk_notifier_data *change = data;
+	int level, ret = 0;
+
+	if (!vote->prepared)
+		return NOTIFY_DONE;
+	switch (event) {
+	case PRE_RATE_CHANGE:
+		level = canoe_rate_level(vote, change->new_rate);
+		if (level < 0)
+			return notifier_from_errno(level);
+		vote->before_change = vote->level;
+		vote->pending = true;
+		if (level > vote->level)
+			ret = canoe_set_vote(vote, level);
+		break;
+	case POST_RATE_CHANGE:
+		level = canoe_rate_level(vote, change->new_rate);
+		if (level >= 0 && level != vote->level)
+			ret = canoe_set_vote(vote, level);
+		vote->pending = false;
+		break;
+	case ABORT_RATE_CHANGE:
+		if (vote->pending)
+			ret = canoe_set_vote(vote, vote->before_change);
+		vote->pending = false;
+		break;
+	}
+	return notifier_from_errno(ret);
+}
+
+static void canoe_release_handoff(struct device *dev)
+{
+	int ret;
+
+	mutex_lock(&canoe_vdd_lock);
+	canoe_handoff = false;
+	ret = canoe_apply_votes();
+	mutex_unlock(&canoe_vdd_lock);
+	if (ret)
+		dev_err(dev, "failed to release GCC handoff vote: %d\n", ret);
+}
+
+struct canoe_saved_clocks {
+	const struct clk_init_data *init[ARRAY_SIZE(gcc_canoe_clocks)];
+};
+
+/* clk_register consumes hw->init. Restore the board data after a failed probe. */
+static void canoe_restore_clocks(void *data)
+{
+	struct canoe_saved_clocks *saved = data;
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(gcc_canoe_clocks); i++)
+		if (gcc_canoe_clocks[i])
+			gcc_canoe_clocks[i]->hw.init = saved->init[i];
+	mutex_lock(&canoe_vdd_lock);
+	for (i = 0; i < ARRAY_SIZE(canoe_votes); i++) {
+		canoe_votes[i].level = 0;
+		canoe_votes[i].prepared = false;
+		canoe_votes[i].pending = false;
+	}
+	canoe_handoff = false;
+	if (canoe_apply_votes())
+		pr_err("canoe-gcc: failed to drop rail votes on detach\n");
+	mutex_unlock(&canoe_vdd_lock);
+}
+
+static int canoe_init_voltage(struct device *dev, struct regmap *regmap)
+{
+	static const char *const names[] = { "vdd_cx", "vdd_mx" };
+	struct canoe_saved_clocks *saved;
+	size_t i;
+	int ret;
+
+	saved = devm_kzalloc(dev, sizeof(*saved), GFP_KERNEL);
+	if (!saved)
+		return -ENOMEM;
+	for (i = 0; i < ARRAY_SIZE(names); i++) {
+		struct regulator *reg = devm_regulator_get_optional(dev, names[i]);
+
+		if (IS_ERR(reg))
+			return PTR_ERR(reg);
+		canoe_rails[i].reg = reg;
+		canoe_rails[i].level = 0;
+		canoe_rails[i].enabled = false;
+	}
+	for (i = 0; i < ARRAY_SIZE(gcc_canoe_clocks); i++)
+		if (gcc_canoe_clocks[i])
+			saved->init[i] = gcc_canoe_clocks[i]->hw.init;
+	ret = devm_add_action_or_reset(dev, canoe_restore_clocks, saved);
+	if (ret)
+		return ret;
+
+	mutex_lock(&canoe_vdd_lock);
+	canoe_handoff = true;
+	ret = canoe_apply_votes();
+	mutex_unlock(&canoe_vdd_lock);
+	if (ret)
+		return ret;
+
+	ret = qcom_cc_register_rcg_dfs(regmap, gcc_dfs_clocks,
+				       ARRAY_SIZE(gcc_dfs_clocks));
+	if (ret)
+		return ret;
+
+	for (i = 0; i < ARRAY_SIZE(canoe_votes); i++) {
+		struct canoe_vdd_clock *vote = &canoe_votes[i];
+
+		vote->init = *vote->hw->init;
+		vote->original_ops = vote->init.ops;
+		vote->ops = *vote->original_ops;
+		vote->ops.prepare = canoe_clk_prepare;
+		vote->ops.unprepare = canoe_clk_unprepare;
+		vote->init.ops = &vote->ops;
+		vote->hw->init = &vote->init;
+	}
+	return 0;
+}
+
+static int canoe_register_clk_notifiers(struct device *dev)
+{
+	size_t i;
+	int ret;
+
+	for (i = 0; i < ARRAY_SIZE(canoe_votes); i++) {
+		struct canoe_vdd_clock *vote = &canoe_votes[i];
+		struct clk *clk;
+
+		if (!vote->hw->core)
+			continue;
+		clk = devm_clk_hw_get_clk(dev, vote->hw, NULL);
+		if (IS_ERR(clk))
+			return PTR_ERR(clk);
+		vote->nb.notifier_call = canoe_clk_rate_change;
+		ret = devm_clk_notifier_register(dev, clk, &vote->nb);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
 static const struct qcom_cc_desc gcc_canoe_desc = {
 	.config = &gcc_canoe_regmap_config,
+	.driver_data = &(struct qcom_cc_driver_data) {
+		.register_clk_notifiers = canoe_register_clk_notifiers,
+	},
 	.clks = gcc_canoe_clocks,
 	.num_clks = ARRAY_SIZE(gcc_canoe_clocks),
 	.resets = gcc_canoe_resets,
 	.num_resets = ARRAY_SIZE(gcc_canoe_resets),
-	.clk_regulators = gcc_canoe_regulators,
-	.num_clk_regulators = ARRAY_SIZE(gcc_canoe_regulators),
 	.gdscs = gcc_canoe_gdscs,
 	.num_gdscs = ARRAY_SIZE(gcc_canoe_gdscs),
 };
@@ -4000,16 +3974,27 @@ MODULE_DEVICE_TABLE(of, gcc_canoe_match_table);
 static int gcc_canoe_probe(struct platform_device *pdev)
 {
 	struct regmap *regmap;
+	struct clk *xo;
+	unsigned long xo_rate;
 	int ret;
+
+	/* The PLL and RCG frequency tables assume this input from RPMh. */
+	xo = devm_clk_get(&pdev->dev, "bi_tcxo");
+	if (IS_ERR(xo))
+		return dev_err_probe(&pdev->dev, PTR_ERR(xo), "missing bi_tcxo\n");
+	xo_rate = clk_get_rate(xo);
+	if (!xo_rate)
+		return dev_err_probe(&pdev->dev, -EPROBE_DEFER, "waiting for bi_tcxo parent\n");
+	if (xo_rate != 19200000)
+		return dev_err_probe(&pdev->dev, -EINVAL, "unexpected bi_tcxo rate %lu\n", xo_rate);
 
 	regmap = qcom_cc_map(pdev, &gcc_canoe_desc);
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
 
-	ret = qcom_cc_register_rcg_dfs(regmap, gcc_dfs_clocks,
-				       ARRAY_SIZE(gcc_dfs_clocks));
+	ret = canoe_init_voltage(&pdev->dev, regmap);
 	if (ret)
-		return ret;
+		return dev_err_probe(&pdev->dev, ret, "GCC rail votes unavailable\n");
 
 	/*
 	 * Keep clocks always enabled:
@@ -4059,7 +4044,8 @@ static int gcc_canoe_probe(struct platform_device *pdev)
 
 static void gcc_canoe_sync_state(struct device *dev)
 {
-	qcom_cc_sync_state(dev, &gcc_canoe_desc);
+	clk_sync_state(dev);
+	canoe_release_handoff(dev);
 }
 
 static struct platform_driver gcc_canoe_driver = {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/coresight.h>
@@ -12,115 +12,23 @@
 
 #include "coresight-priv.h"
 #include "coresight-trace-id.h"
-#include "coresight-common.h"
-#include "coresight-qmi.h"
 
 struct dummy_drvdata {
 	struct device			*dev;
 	struct coresight_device		*csdev;
 	u8				traceid;
-	bool				static_atid;
 };
 
 DEFINE_CORESIGHT_DEVLIST(source_devs, "dummy_source");
 DEFINE_CORESIGHT_DEVLIST(sink_devs, "dummy_sink");
 
-/*
- * Dummy source could be connected to a QMI device, which can send command
- * to subsystem via QMI. This is represented by the Output port of the dummy
- * source connected to the input port of the QMI.
- *
- * Returns	: coresight_device ptr for the QMI device if a QMI is found.
- *		: NULL otherwise.
- */
-static struct coresight_device *
-dummy_source_get_qmi_device(struct dummy_drvdata *drvdata)
-{
-	int i;
-	struct coresight_device *tmp, *dummy = drvdata->csdev;
-
-	if (!IS_ENABLED(CONFIG_CORESIGHT_QMI))
-		return NULL;
-
-	for (i = 0; i < dummy->pdata->nr_outconns; i++) {
-		tmp = dummy->pdata->out_conns[i]->dest_dev;
-		if (tmp && coresight_is_qmi_device(tmp))
-			return tmp;
-	}
-
-	return NULL;
-}
-
-/* qmi_assign_dummy_source_atid: assign atid to subsystem via qmi
- * device. if there is no qmi helper device connection, retunr 0
- * and exit.
- *
- * Returns : 0 on success
- */
-
-static int qmi_assign_dummy_source_atid(struct dummy_drvdata *drvdata)
-{
-	struct coresight_device *qmi = dummy_source_get_qmi_device(drvdata);
-	struct  coresight_atid_assign_req_msg_v01 *atid_data;
-	const char *trace_name;
-	int ret;
-
-	ret = of_property_read_string(drvdata->dev->of_node,
-			"trace-name", &trace_name);
-	if (ret)
-		return -EINVAL;
-
-	atid_data = kzalloc(sizeof(*atid_data), GFP_KERNEL);
-	if (!atid_data)
-		return -ENOMEM;
-
-	strscpy(atid_data->name, trace_name, CORESIGHT_QMI_TRACE_NAME_MAX_LEN);
-
-	atid_data->atids[0] = drvdata->traceid;
-	atid_data->num_atids = 1;
-
-	if (qmi)
-		return coresight_qmi_assign_atid(qmi, atid_data);
-	return 0;
-}
-
 static int dummy_source_enable(struct coresight_device *csdev,
-			       struct perf_event *event, enum cs_mode mode)
+			       struct perf_event *event, enum cs_mode mode,
+			       __maybe_unused struct coresight_path *path)
 {
-	int ret;
-	int trace_id;
-	struct dummy_drvdata *drvdata =
-		 dev_get_drvdata(csdev->dev.parent);
-
-	if (!coresight_take_mode(csdev, mode)) {
-		 /* Someone is already using the tracer */
+	if (!coresight_take_mode(csdev, mode))
 		return -EBUSY;
-	}
-	if (!drvdata->static_atid) {
-		trace_id = coresight_trace_id_get_system_id();
-		if (trace_id < 0) {
-			coresight_set_mode(csdev, CS_MODE_DISABLED);
-			return trace_id;
-		}
 
-		drvdata->traceid = (u8)trace_id;
-		ret = qmi_assign_dummy_source_atid(drvdata);
-		if (ret) {
-			coresight_trace_id_put_system_id(trace_id);
-			coresight_set_mode(csdev, CS_MODE_DISABLED);
-			dev_err(drvdata->dev, "Assign dummy source atid fail\n");
-			return ret;
-		}
-	} else {
-		ret = coresight_trace_id_reserve_id(drvdata->traceid);
-		if (ret) {
-			coresight_set_mode(csdev, CS_MODE_DISABLED);
-			dev_err(drvdata->dev, "Reserve atid: %d fail\n", drvdata->traceid);
-			return ret;
-		}
-	}
-
-	coresight_csr_set_etr_atid(csdev, drvdata->traceid, true, NULL);
 	dev_dbg(csdev->dev.parent, "Dummy source enabled\n");
 
 	return 0;
@@ -129,17 +37,18 @@ static int dummy_source_enable(struct coresight_device *csdev,
 static void dummy_source_disable(struct coresight_device *csdev,
 				 struct perf_event *event)
 {
-	struct dummy_drvdata *drvdata =
-		 dev_get_drvdata(csdev->dev.parent);
-	if (coresight_get_mode(csdev) == CS_MODE_SYSFS) {
-		coresight_csr_set_etr_atid(csdev, drvdata->traceid, false, NULL);
-		if (drvdata->static_atid)
-			coresight_trace_id_free_reserved_id(drvdata->traceid);
-		else
-			coresight_trace_id_put_system_id(drvdata->traceid);
-		coresight_set_mode(csdev, CS_MODE_DISABLED);
-		dev_dbg(csdev->dev.parent, "Dummy source disabled\n");
-	}
+	coresight_set_mode(csdev, CS_MODE_DISABLED);
+	dev_dbg(csdev->dev.parent, "Dummy source disabled\n");
+}
+
+static int dummy_source_trace_id(struct coresight_device *csdev, __maybe_unused enum cs_mode mode,
+				 __maybe_unused struct coresight_device *sink)
+{
+	struct dummy_drvdata *drvdata;
+
+	drvdata = dev_get_drvdata(csdev->dev.parent);
+
+	return drvdata->traceid;
 }
 
 static int dummy_sink_enable(struct coresight_device *csdev, enum cs_mode mode,
@@ -163,7 +72,8 @@ static const struct coresight_ops_source dummy_source_ops = {
 };
 
 static const struct coresight_ops dummy_source_cs_ops = {
-	.source_ops = &dummy_source_ops,
+	.trace_id	= dummy_source_trace_id,
+	.source_ops	= &dummy_source_ops,
 };
 
 static const struct coresight_ops_sink dummy_sink_ops = {
@@ -175,6 +85,7 @@ static const struct coresight_ops dummy_sink_cs_ops = {
 	.sink_ops = &dummy_sink_ops,
 };
 
+/* User can get the trace id of dummy source from this node. */
 static ssize_t traceid_show(struct device *dev,
 			    struct device_attribute *attr, char *buf)
 {
@@ -182,21 +93,21 @@ static ssize_t traceid_show(struct device *dev,
 	struct dummy_drvdata *drvdata = dev_get_drvdata(dev->parent);
 
 	val = drvdata->traceid;
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
+	return sysfs_emit(buf, "%#lx\n", val);
 }
 static DEVICE_ATTR_RO(traceid);
 
-static struct attribute *dummy_source_attrs[] = {
+static struct attribute *coresight_dummy_attrs[] = {
 	&dev_attr_traceid.attr,
 	NULL,
 };
 
-static struct attribute_group dummy_source_attr_grp = {
-	.attrs = dummy_source_attrs,
+static const struct attribute_group coresight_dummy_group = {
+	.attrs = coresight_dummy_attrs,
 };
 
-static const struct attribute_group *dummy_source_attr_grps[] = {
-	&dummy_source_attr_grp,
+static const struct attribute_group *coresight_dummy_groups[] = {
+	&coresight_dummy_group,
 	NULL,
 };
 
@@ -207,7 +118,11 @@ static int dummy_probe(struct platform_device *pdev)
 	struct coresight_platform_data *pdata;
 	struct dummy_drvdata *drvdata;
 	struct coresight_desc desc = { 0 };
-	int trace_id;
+	int ret = 0, trace_id = 0;
+
+	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
+	if (!drvdata)
+		return -ENOMEM;
 
 	if (of_device_is_compatible(node, "arm,coresight-dummy-source")) {
 
@@ -219,7 +134,26 @@ static int dummy_probe(struct platform_device *pdev)
 		desc.subtype.source_subtype =
 					CORESIGHT_DEV_SUBTYPE_SOURCE_OTHERS;
 		desc.ops = &dummy_source_cs_ops;
-		desc.groups = dummy_source_attr_grps;
+		desc.groups = coresight_dummy_groups;
+
+		ret = coresight_get_static_trace_id(dev, &trace_id);
+		if (!ret) {
+			/* Get the static id if id is set in device tree. */
+			ret = coresight_trace_id_get_static_system_id(trace_id);
+			if (ret < 0) {
+				dev_err(dev, "Fail to get static id.\n");
+				return ret;
+			}
+		} else {
+			/* Get next available id if id is not set in device tree. */
+			trace_id = coresight_trace_id_get_system_id();
+			if (trace_id < 0) {
+				ret = trace_id;
+				return ret;
+			}
+		}
+		drvdata->traceid = (u8)trace_id;
+
 	} else if (of_device_is_compatible(node, "arm,coresight-dummy-sink")) {
 		desc.name = coresight_alloc_device_name(&sink_devs, dev);
 		if (!desc.name)
@@ -234,13 +168,11 @@ static int dummy_probe(struct platform_device *pdev)
 	}
 
 	pdata = coresight_get_platform_data(dev);
-	if (IS_ERR(pdata))
-		return PTR_ERR(pdata);
+	if (IS_ERR(pdata)) {
+		ret = PTR_ERR(pdata);
+		goto free_id;
+	}
 	pdev->dev.platform_data = pdata;
-
-	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
-	if (!drvdata)
-		return -ENOMEM;
 
 	drvdata->dev = &pdev->dev;
 	platform_set_drvdata(pdev, drvdata);
@@ -248,21 +180,23 @@ static int dummy_probe(struct platform_device *pdev)
 	desc.pdata = pdev->dev.platform_data;
 	desc.dev = &pdev->dev;
 	drvdata->csdev = coresight_register(&desc);
-	if (IS_ERR(drvdata->csdev))
-		return PTR_ERR(drvdata->csdev);
-
-	pm_runtime_enable(dev);
-
-	if (of_device_is_compatible(node, "arm,coresight-dummy-source")) {
-		if (!of_property_read_u32(pdev->dev.of_node, "atid", &trace_id)) {
-			drvdata->static_atid = true;
-			drvdata->traceid = (u8)trace_id;
-		}
+	if (IS_ERR(drvdata->csdev)) {
+		ret = PTR_ERR(drvdata->csdev);
+		goto free_id;
 	}
 
+	pm_runtime_enable(dev);
 	dev_dbg(dev, "Dummy device initialized\n");
 
-	return 0;
+	ret = 0;
+	goto out;
+
+free_id:
+	if (IS_VALID_CS_TRACE_ID(drvdata->traceid))
+		coresight_trace_id_put_system_id(drvdata->traceid);
+
+out:
+	return ret;
 }
 
 static void dummy_remove(struct platform_device *pdev)
@@ -270,8 +204,9 @@ static void dummy_remove(struct platform_device *pdev)
 	struct dummy_drvdata *drvdata = platform_get_drvdata(pdev);
 	struct device *dev = &pdev->dev;
 
+	if (IS_VALID_CS_TRACE_ID(drvdata->traceid))
+		coresight_trace_id_put_system_id(drvdata->traceid);
 	pm_runtime_disable(dev);
-
 	coresight_unregister(drvdata->csdev);
 }
 
@@ -283,7 +218,7 @@ static const struct of_device_id dummy_match[] = {
 
 static struct platform_driver dummy_driver = {
 	.probe	= dummy_probe,
-	.remove_new = dummy_remove,
+	.remove = dummy_remove,
 	.driver	= {
 		.name   = "coresight-dummy",
 		.of_match_table = dummy_match,

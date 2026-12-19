@@ -2,7 +2,6 @@
 /*
  * Copyright(C) 2016 Linaro Limited. All rights reserved.
  * Author: Mathieu Poirier <mathieu.poirier@linaro.org>
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/atomic.h>
@@ -11,7 +10,6 @@
 #include <linux/iommu.h>
 #include <linux/idr.h>
 #include <linux/mutex.h>
-#include <linux/qcom-iommu-util.h>
 #include <linux/refcount.h>
 #include <linux/slab.h>
 #include <linux/types.h>
@@ -20,46 +18,27 @@
 #include "coresight-etm-perf.h"
 #include "coresight-priv.h"
 #include "coresight-tmc.h"
-#include "coresight-common.h"
-
-#include <linux/dma-mapping.h>
-#include <linux/of.h>
-#include <linux/of_reserved_mem.h>
-#include <linux/slab.h>
-
-#define ETR_CMA_MAX_SIZE	SZ_128M
-
-/*
- * Private state for a CMA-backed ETR buffer.
- * vaddr and daddr come from a single dma_alloc_coherent() call and are
- * released together via dma_free_coherent().
- */
-struct etr_cma_buf {
-	struct device	*dev;	/* coresight child device (csdev) */
-	void		*vaddr;	/* CPU virtual address */
-	dma_addr_t	 daddr;	/* DMA bus address for ETR DBALO/DBAHI registers */
-	size_t		 size;	/* allocation size in bytes */
-};
 
 struct etr_flat_buf {
 	struct device	*dev;
 	dma_addr_t	daddr;
 	void		*vaddr;
 	size_t		size;
-	struct sg_table	*sgt;
 };
 
 struct etr_buf_hw {
 	bool	has_iommu;
 	bool	has_etr_sg;
 	bool	has_catu;
+	bool	has_resrv;
 };
 
 /*
  * etr_perf_buffer - Perf buffer used for ETR
  * @drvdata		- The ETR drvdaga this buffer has been allocated for.
  * @etr_buf		- Actual buffer used by the ETR
- * @pid			- The PID this etr_perf_buffer belongs to.
+ * @pid			- The PID of the session owner that etr_perf_buffer
+ *			  belongs to.
  * @snaphost		- Perf session mode
  * @nr_pages		- Number of pages in the ring buffer.
  * @pages		- Array of Pages in the ring buffer.
@@ -146,7 +125,7 @@ struct etr_sg_table {
  * If we spill over to a new page for mapping 1 entry, we could as
  * well replace the link entry of the previous page with the last entry.
  */
-static inline unsigned long __attribute_const__
+static unsigned long __attribute_const__
 tmc_etr_sg_table_entries(int nr_pages)
 {
 	unsigned long nr_sgpages = nr_pages * ETR_SG_PAGES_PER_SYSPAGE;
@@ -200,15 +179,8 @@ static void tmc_pages_free(struct tmc_pages *tmc_pages,
 			__free_page(tmc_pages->pages[i]);
 	}
 
-	if (is_vmalloc_addr(tmc_pages->pages))
-		vfree(tmc_pages->pages);
-	else
-		kfree(tmc_pages->pages);
-
-	if (is_vmalloc_addr(tmc_pages->daddrs))
-		vfree(tmc_pages->daddrs);
-	else
-		kfree(tmc_pages->daddrs);
+	kfree(tmc_pages->pages);
+	kfree(tmc_pages->daddrs);
 	tmc_pages->pages = NULL;
 	tmc_pages->daddrs = NULL;
 	tmc_pages->nr_pages = 0;
@@ -234,24 +206,14 @@ static int tmc_pages_alloc(struct tmc_pages *tmc_pages,
 	nr_pages = tmc_pages->nr_pages;
 	tmc_pages->daddrs = kcalloc(nr_pages, sizeof(*tmc_pages->daddrs),
 					 GFP_KERNEL);
-	if (!tmc_pages->daddrs) {
-		tmc_pages->daddrs = vmalloc(sizeof(*tmc_pages->daddrs) * nr_pages);
-		if (!tmc_pages->daddrs)
-			return -ENOMEM;
-	}
-
+	if (!tmc_pages->daddrs)
+		return -ENOMEM;
 	tmc_pages->pages = kcalloc(nr_pages, sizeof(*tmc_pages->pages),
 					 GFP_KERNEL);
 	if (!tmc_pages->pages) {
-		tmc_pages->pages = vmalloc(sizeof(*tmc_pages->pages) * nr_pages);
-		if (!tmc_pages->pages) {
-			if (is_vmalloc_addr(tmc_pages->daddrs))
-				vfree(tmc_pages->daddrs);
-			else
-				kfree(tmc_pages->daddrs);
-			tmc_pages->daddrs = NULL;
-			return -ENOMEM;
-		}
+		kfree(tmc_pages->daddrs);
+		tmc_pages->daddrs = NULL;
+		return -ENOMEM;
 	}
 
 	for (i = 0; i < nr_pages; i++) {
@@ -277,13 +239,13 @@ err:
 	return -ENOMEM;
 }
 
-static inline long
+static long
 tmc_sg_get_data_page_offset(struct tmc_sg_table *sg_table, dma_addr_t addr)
 {
 	return tmc_pages_get_offset(&sg_table->data_pages, addr);
 }
 
-static inline void tmc_free_table_pages(struct tmc_sg_table *sg_table)
+static void tmc_free_table_pages(struct tmc_sg_table *sg_table)
 {
 	if (sg_table->table_vaddr)
 		vunmap(sg_table->table_vaddr);
@@ -304,45 +266,6 @@ void tmc_free_sg_table(struct tmc_sg_table *sg_table)
 	kfree(sg_table);
 }
 EXPORT_SYMBOL_GPL(tmc_free_sg_table);
-
-static long tmc_flat_get_rwp_offset(struct tmc_drvdata *drvdata)
-{
-	dma_addr_t paddr = drvdata->sysfs_buf->hwaddr;
-	u64 rwp;
-
-	rwp = tmc_read_rwp(drvdata);
-	return rwp - paddr;
-}
-
-static long tmc_sg_get_rwp_offset(struct tmc_drvdata *drvdata)
-{
-	struct etr_buf *etr_buf = drvdata->sysfs_buf;
-	struct etr_sg_table *etr_table = etr_buf->private;
-	struct tmc_sg_table *table = etr_table->sg_table;
-	u64 rwp;
-	long w_offset;
-
-	rwp = tmc_read_rwp(drvdata);
-	w_offset = tmc_sg_get_data_page_offset(table, rwp);
-
-	return w_offset;
-}
-
-long tmc_get_rwp_offset(struct tmc_drvdata *drvdata)
-{
-	struct etr_buf *etr_buf = drvdata->sysfs_buf;
-
-	if (!etr_buf) {
-		dev_err(&drvdata->csdev->dev,
-			"sysfs_buf is NULL, unable to get rwp offset\n");
-		return -EINVAL;
-	}
-
-	if ((etr_buf->mode == ETR_MODE_FLAT) || (etr_buf->mode == ETR_MODE_CMA))
-		return tmc_flat_get_rwp_offset(drvdata);
-	else
-		return tmc_sg_get_rwp_offset(drvdata);
-}
 
 /*
  * Alloc pages for the table. Since this will be used by the device,
@@ -558,7 +481,7 @@ static void tmc_etr_sg_table_dump(struct etr_sg_table *etr_table)
 	dev_dbg(sg_table->dev, "******* End of Table *****\n");
 }
 #else
-static inline void tmc_etr_sg_table_dump(struct etr_sg_table *etr_table) {}
+static void tmc_etr_sg_table_dump(struct etr_sg_table *etr_table) {}
 #endif
 
 /*
@@ -693,21 +616,12 @@ static int tmc_etr_alloc_flat_buf(struct tmc_drvdata *drvdata,
 	if (!flat_buf)
 		return -ENOMEM;
 
-	flat_buf->sgt = dma_alloc_noncontiguous(real_dev, etr_buf->size,
-						DMA_FROM_DEVICE, GFP_KERNEL, 0);
-	if (!flat_buf->sgt) {
-		kfree(flat_buf);
-		return -ENOMEM;
-	}
-
-	flat_buf->daddr = sg_dma_address(flat_buf->sgt->sgl);
-	flat_buf->vaddr = dma_vmap_noncontiguous(real_dev, etr_buf->size,
-						flat_buf->sgt);
+	flat_buf->vaddr = dma_alloc_noncoherent(real_dev, etr_buf->size,
+						&flat_buf->daddr,
+						DMA_FROM_DEVICE,
+						GFP_KERNEL | __GFP_NOWARN);
 	if (!flat_buf->vaddr) {
-		dma_free_noncontiguous(real_dev, etr_buf->size,
-					flat_buf->sgt,
-					DMA_FROM_DEVICE);
-		flat_buf->sgt = NULL;
+		kfree(flat_buf);
 		return -ENOMEM;
 	}
 
@@ -726,12 +640,9 @@ static void tmc_etr_free_flat_buf(struct etr_buf *etr_buf)
 	if (flat_buf && flat_buf->daddr) {
 		struct device *real_dev = flat_buf->dev->parent;
 
-		dma_vunmap_noncontiguous(real_dev, flat_buf->vaddr);
-		dma_free_noncontiguous(real_dev, etr_buf->size,
-				     flat_buf->sgt,
+		dma_free_noncoherent(real_dev, etr_buf->size,
+				     flat_buf->vaddr, flat_buf->daddr,
 				     DMA_FROM_DEVICE);
-		flat_buf->vaddr = NULL;
-		flat_buf->sgt = NULL;
 	}
 	kfree(flat_buf);
 }
@@ -740,9 +651,6 @@ static void tmc_etr_sync_flat_buf(struct etr_buf *etr_buf, u64 rrp, u64 rwp)
 {
 	struct etr_flat_buf *flat_buf = etr_buf->private;
 	struct device *real_dev = flat_buf->dev->parent;
-	s64 buf_len;
-	int i;
-	struct scatterlist *sg;
 
 	/*
 	 * Adjust the buffer to point to the beginning of the trace data
@@ -759,19 +667,13 @@ static void tmc_etr_sync_flat_buf(struct etr_buf *etr_buf, u64 rrp, u64 rwp)
 	 * the only reason why we would get a wrap around is when the buffer
 	 * is full.  Sync the entire buffer in one go for this case.
 	 */
-
 	if (etr_buf->offset + etr_buf->len > etr_buf->size)
-		dma_sync_sgtable_for_cpu(real_dev, flat_buf->sgt,
-					DMA_FROM_DEVICE);
-	else {
-		buf_len = etr_buf->len;
-		for_each_sg(flat_buf->sgt->sgl, sg, flat_buf->sgt->orig_nents, i) {
-			dma_sync_sg_for_cpu(real_dev, sg, 1, DMA_FROM_DEVICE);
-			buf_len -= sg->length;
-			if (buf_len <= 0)
-				break;
-		}
-	}
+		dma_sync_single_for_cpu(real_dev, flat_buf->daddr,
+					etr_buf->size, DMA_FROM_DEVICE);
+	else
+		dma_sync_single_for_cpu(real_dev,
+					flat_buf->daddr + etr_buf->offset,
+					etr_buf->len, DMA_FROM_DEVICE);
 }
 
 static ssize_t tmc_etr_get_data_flat_buf(struct etr_buf *etr_buf,
@@ -791,6 +693,75 @@ static const struct etr_buf_operations etr_flat_buf_ops = {
 	.alloc = tmc_etr_alloc_flat_buf,
 	.free = tmc_etr_free_flat_buf,
 	.sync = tmc_etr_sync_flat_buf,
+	.get_data = tmc_etr_get_data_flat_buf,
+};
+
+/*
+ * tmc_etr_alloc_resrv_buf: Allocate a contiguous DMA buffer from reserved region.
+ */
+static int tmc_etr_alloc_resrv_buf(struct tmc_drvdata *drvdata,
+				  struct etr_buf *etr_buf, int node,
+				  void **pages)
+{
+	struct etr_flat_buf *resrv_buf;
+	struct device *real_dev = drvdata->csdev->dev.parent;
+
+	/* We cannot reuse existing pages for resrv buf */
+	if (pages)
+		return -EINVAL;
+
+	resrv_buf = kzalloc(sizeof(*resrv_buf), GFP_KERNEL);
+	if (!resrv_buf)
+		return -ENOMEM;
+
+	resrv_buf->daddr = dma_map_resource(real_dev, drvdata->resrv_buf.paddr,
+					   drvdata->resrv_buf.size,
+					   DMA_FROM_DEVICE, 0);
+	if (dma_mapping_error(real_dev, resrv_buf->daddr)) {
+		dev_err(real_dev, "failed to map source buffer address\n");
+		kfree(resrv_buf);
+		return -ENOMEM;
+	}
+
+	resrv_buf->vaddr = drvdata->resrv_buf.vaddr;
+	resrv_buf->size = etr_buf->size = drvdata->resrv_buf.size;
+	resrv_buf->dev = &drvdata->csdev->dev;
+	etr_buf->hwaddr = resrv_buf->daddr;
+	etr_buf->mode = ETR_MODE_RESRV;
+	etr_buf->private = resrv_buf;
+	return 0;
+}
+
+static void tmc_etr_free_resrv_buf(struct etr_buf *etr_buf)
+{
+	struct etr_flat_buf *resrv_buf = etr_buf->private;
+
+	if (resrv_buf && resrv_buf->daddr) {
+		struct device *real_dev = resrv_buf->dev->parent;
+
+		dma_unmap_resource(real_dev, resrv_buf->daddr,
+				resrv_buf->size, DMA_FROM_DEVICE, 0);
+	}
+	kfree(resrv_buf);
+}
+
+static void tmc_etr_sync_resrv_buf(struct etr_buf *etr_buf, u64 rrp, u64 rwp)
+{
+	/*
+	 * Adjust the buffer to point to the beginning of the trace data
+	 * and update the available trace data.
+	 */
+	etr_buf->offset = rrp - etr_buf->hwaddr;
+	if (etr_buf->full)
+		etr_buf->len = etr_buf->size;
+	else
+		etr_buf->len = rwp - rrp;
+}
+
+static const struct etr_buf_operations etr_resrv_buf_ops = {
+	.alloc = tmc_etr_alloc_resrv_buf,
+	.free = tmc_etr_free_resrv_buf,
+	.sync = tmc_etr_sync_resrv_buf,
 	.get_data = tmc_etr_get_data_flat_buf,
 };
 
@@ -896,177 +867,11 @@ tmc_etr_get_catu_device(struct tmc_drvdata *drvdata)
 }
 EXPORT_SYMBOL_GPL(tmc_etr_get_catu_device);
 
-/*
- * tmc_etr_alloc_cma_buf - bind the CMA pool and allocate coherent DMA memory.
- *
- * Resolves the 'memory-region' phandle to a struct reserved_mem, validates
- * the region size, then calls rmem->ops->device_init() to install the CMA
- * area into real_dev->cma_area.  After that, dma_alloc_coherent() draws
- * from the reserved pool rather than the general-purpose allocator.
- *
- * device_init() is called on every alloc because the matching
- * of_reserved_mem_device_release() in tmc_etr_free_cma_buf() clears
- * cma_area; re-initialisation is therefore required for each new session.
- */
-static int tmc_etr_alloc_cma_buf(struct tmc_drvdata *drvdata,
-				  struct etr_buf *etr_buf, int node,
-				  void **pages)
-{
-	struct device		*dev      = &drvdata->csdev->dev;
-	struct device		*real_dev = dev->parent;
-	struct device_node	*rmem_np;
-	struct reserved_mem	*rmem;
-	struct etr_cma_buf	*cbuf;
-	int			 ret;
-
-	if (pages)
-		return -EINVAL;
-
-	if ((size_t)etr_buf->size > ETR_CMA_MAX_SIZE) {
-		dev_err(dev, "ETR CMA: requested %zu bytes exceeds 128 MiB limit\n",
-			(size_t)etr_buf->size);
-		return -EINVAL;
-	}
-
-	rmem_np = of_parse_phandle(real_dev->of_node, "memory-region", 0);
-	if (!rmem_np) {
-		dev_err(dev, "no memory-region specified\n");
-		return -EINVAL;
-	}
-
-	rmem = of_reserved_mem_lookup(rmem_np);
-	of_node_put(rmem_np);
-	if (!rmem) {
-		dev_err(dev, "unable to resolve memory-region\n");
-		return -EINVAL;
-	}
-
-	if (rmem->size < (phys_addr_t)etr_buf->size) {
-		dev_err(dev, "ETR CMA: reserved region %pa too small for %zu bytes\n",
-			&rmem->size, (size_t)etr_buf->size);
-		return -ENOMEM;
-	}
-
-	/*
-	 * Install the CMA area into real_dev->cma_area so that the following
-	 * dma_alloc_coherent() draws from the dedicated reserved pool.
-	 */
-	if (!rmem->ops || !rmem->ops->device_init) {
-		dev_err(dev, "ETR CMA: memory-region has no device_init op\n");
-		return -EINVAL;
-	}
-
-	ret = rmem->ops->device_init(rmem, real_dev);
-	if (ret) {
-		dev_err(dev, "ETR CMA: device_init failed: %d\n", ret);
-		return ret;
-	}
-
-	cbuf = kzalloc(sizeof(*cbuf), GFP_KERNEL);
-	if (!cbuf) {
-		of_reserved_mem_device_release(real_dev);
-		return -ENOMEM;
-	}
-
-	cbuf->dev  = dev;
-	cbuf->size = etr_buf->size;
-
-	/*
-	 * dma_alloc_coherent() draws from real_dev->cma_area (installed
-	 * above).  It returns a cache-coherent mapping: the CPU virtual
-	 * address and the DMA bus address are both valid immediately after
-	 * the call.  No memremap() or dma_map_resource() are required.
-	 */
-	cbuf->vaddr = dma_alloc_coherent(real_dev, cbuf->size,
-					 &cbuf->daddr, GFP_KERNEL);
-	if (!cbuf->vaddr) {
-		kfree(cbuf);
-		of_reserved_mem_device_release(real_dev);
-		return -ENOMEM;
-	}
-
-	etr_buf->hwaddr  = cbuf->daddr;
-	etr_buf->mode    = ETR_MODE_CMA;
-	etr_buf->private = cbuf;
-
-	dev_dbg(dev, "ETR CMA: dma=%pad virt=%p size=%zu KiB\n",
-		&cbuf->daddr, cbuf->vaddr, cbuf->size >> 10);
-
-	return 0;
-}
-
-static void tmc_etr_free_cma_buf(struct etr_buf *etr_buf)
-{
-	struct etr_cma_buf	*cbuf = etr_buf->private;
-	struct device		*real_dev;
-
-	if (!cbuf)
-		return;
-
-	real_dev = cbuf->dev->parent;
-
-	if (cbuf->vaddr)
-		dma_free_coherent(real_dev, cbuf->size, cbuf->vaddr, cbuf->daddr);
-
-	/*
-	 * Release the CMA area binding so the pool can be reassigned on the
-	 * next trace session and real_dev->cma_area is left in a clean state.
-	 */
-	of_reserved_mem_device_release(real_dev);
-
-	kfree(cbuf);
-	etr_buf->private = NULL;
-}
-
-/*
- * tmc_etr_sync_cma_buf - compute trace offset/len after hardware stop.
- *
- * dma_alloc_coherent() memory is CPU-coherent, so no explicit cache
- * invalidation is required before reading trace data.  We call
- * dma_sync_single_for_cpu() conservatively because some platforms may
- * use write-combining buffers that are not fully flushed until this point.
- */
-static void tmc_etr_sync_cma_buf(struct etr_buf *etr_buf, u64 rrp, u64 rwp)
-{
-	struct etr_cma_buf	*cbuf     = etr_buf->private;
-	struct device		*real_dev = cbuf->dev->parent;
-
-	etr_buf->offset = rrp - etr_buf->hwaddr;
-
-	if (etr_buf->full)
-		etr_buf->len = etr_buf->size;
-	else
-		etr_buf->len = rwp - rrp;
-
-	dma_sync_single_for_cpu(real_dev, cbuf->daddr,
-				cbuf->size, DMA_FROM_DEVICE);
-}
-
-static ssize_t tmc_etr_get_data_cma_buf(struct etr_buf *etr_buf,
-					 u64 offset, size_t len, char **bufpp)
-{
-	struct etr_cma_buf *cbuf = etr_buf->private;
-
-	*bufpp = (char *)cbuf->vaddr + offset;
-	/*
-	 * tmc_etr_buf_get_data() already clamps len to the end of the
-	 * buffer; return the full adjusted length.
-	 */
-	return len;
-}
-
-static const struct etr_buf_operations etr_cma_buf_ops = {
-	.alloc    = tmc_etr_alloc_cma_buf,
-	.free     = tmc_etr_free_cma_buf,
-	.sync     = tmc_etr_sync_cma_buf,
-	.get_data = tmc_etr_get_data_cma_buf,
-};
-
 static const struct etr_buf_operations *etr_buf_ops[] = {
 	[ETR_MODE_FLAT] = &etr_flat_buf_ops,
 	[ETR_MODE_ETR_SG] = &etr_sg_buf_ops,
 	[ETR_MODE_CATU] = NULL,
-	[ETR_MODE_CMA] = &etr_cma_buf_ops,
+	[ETR_MODE_RESRV] = &etr_resrv_buf_ops
 };
 
 void tmc_etr_set_catu_ops(const struct etr_buf_operations *catu)
@@ -1081,18 +886,16 @@ void tmc_etr_remove_catu_ops(void)
 }
 EXPORT_SYMBOL_GPL(tmc_etr_remove_catu_ops);
 
-static inline int tmc_etr_mode_alloc_buf(int mode,
-					 struct tmc_drvdata *drvdata,
-					 struct etr_buf *etr_buf, int node,
-					 void **pages)
+static int tmc_etr_mode_alloc_buf(int mode, struct tmc_drvdata *drvdata, struct etr_buf *etr_buf,
+				  int node, void **pages)
 {
 	int rc = -EINVAL;
 
 	switch (mode) {
-	case ETR_MODE_CMA:
 	case ETR_MODE_FLAT:
 	case ETR_MODE_ETR_SG:
 	case ETR_MODE_CATU:
+	case ETR_MODE_RESRV:
 		if (etr_buf_ops[mode] && etr_buf_ops[mode]->alloc)
 			rc = etr_buf_ops[mode]->alloc(drvdata, etr_buf,
 						      node, pages);
@@ -1104,27 +907,14 @@ static inline int tmc_etr_mode_alloc_buf(int mode,
 	}
 }
 
-static int get_etr_buf_hw(struct device *dev, struct etr_buf_hw *buf_hw)
+static void get_etr_buf_hw(struct device *dev, struct etr_buf_hw *buf_hw)
 {
 	struct tmc_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	int mapping_config = 0;
-	struct iommu_domain *domain;
 
-	domain = iommu_get_domain_for_dev(dev->parent);
-	if (domain) {
-		mapping_config = qcom_iommu_get_mappings_configuration(domain);
-		if (mapping_config < 0)
-			return -ENOMEM;
-		if (mapping_config & QCOM_IOMMU_MAPPING_CONF_S1_BYPASS)
-			buf_hw->has_iommu = false;
-		else
-			buf_hw->has_iommu = true;
-	} else {
-		buf_hw->has_iommu = false;
-	}
+	buf_hw->has_iommu = iommu_get_domain_for_dev(dev->parent);
 	buf_hw->has_etr_sg = tmc_etr_has_cap(drvdata, TMC_ETR_SG);
 	buf_hw->has_catu = !!tmc_etr_get_catu_device(drvdata);
-	return 0;
+	buf_hw->has_resrv = tmc_has_reserved_buffer(drvdata);
 }
 
 static bool etr_can_use_flat_mode(struct etr_buf_hw *buf_hw, ssize_t etr_buf_size)
@@ -1151,8 +941,7 @@ static struct etr_buf *tmc_alloc_etr_buf(struct tmc_drvdata *drvdata,
 	struct etr_buf_hw buf_hw;
 	struct device *dev = &drvdata->csdev->dev;
 
-	if (get_etr_buf_hw(dev, &buf_hw))
-		return ERR_PTR(-ENOMEM);
+	get_etr_buf_hw(dev, &buf_hw);
 	etr_buf = kzalloc(sizeof(*etr_buf), GFP_KERNEL);
 	if (!etr_buf)
 		return ERR_PTR(-ENOMEM);
@@ -1176,9 +965,6 @@ static struct etr_buf *tmc_alloc_etr_buf(struct tmc_drvdata *drvdata,
 	 * Fallback to available mechanisms.
 	 *
 	 */
-	if (rc && !pages)
-		rc = tmc_etr_mode_alloc_buf(ETR_MODE_CMA, drvdata,
-									etr_buf, node, pages);
 	if (rc && !pages && etr_can_use_flat_mode(&buf_hw, size))
 		rc = tmc_etr_mode_alloc_buf(ETR_MODE_FLAT, drvdata,
 					    etr_buf, node, pages);
@@ -1189,8 +975,6 @@ static struct etr_buf *tmc_alloc_etr_buf(struct tmc_drvdata *drvdata,
 		rc = tmc_etr_mode_alloc_buf(ETR_MODE_CATU, drvdata,
 					    etr_buf, node, pages);
 	if (rc) {
-		dev_err(dev, "Fail to allocat buffer of size %ldKB in mode %d\n",
-						(unsigned long)size >> 10, etr_buf->mode);
 		kfree(etr_buf);
 		return ERR_PTR(rc);
 	}
@@ -1214,7 +998,7 @@ static void tmc_free_etr_buf(struct etr_buf *etr_buf)
  * Returns: The size of the linear data available @pos, with *bufpp
  * updated to point to the buffer.
  */
-ssize_t tmc_etr_buf_get_data(struct etr_buf *etr_buf,
+static ssize_t tmc_etr_buf_get_data(struct etr_buf *etr_buf,
 				    u64 offset, size_t len, char **bufpp)
 {
 	/* Adjust the length to limit this transaction to end of buffer */
@@ -1223,7 +1007,7 @@ ssize_t tmc_etr_buf_get_data(struct etr_buf *etr_buf,
 	return etr_buf->ops->get_data(etr_buf, (u64)offset, len, bufpp);
 }
 
-static inline s64
+static s64
 tmc_etr_buf_insert_barrier_packet(struct etr_buf *etr_buf, u64 offset)
 {
 	ssize_t len;
@@ -1274,7 +1058,7 @@ static void tmc_sync_etr_buf(struct tmc_drvdata *drvdata)
 
 static int __tmc_etr_enable_hw(struct tmc_drvdata *drvdata)
 {
-	u32 axictl, sts;
+	u32 axictl, sts, ffcr;
 	struct etr_buf *etr_buf = drvdata->etr_buf;
 	int rc = 0;
 
@@ -1320,17 +1104,11 @@ static int __tmc_etr_enable_hw(struct tmc_drvdata *drvdata)
 		writel_relaxed(sts, drvdata->base + TMC_STS);
 	}
 
-	if (drvdata->stop_on_flush) {
-		writel_relaxed(TMC_FFCR_EN_FMT | TMC_FFCR_EN_TI |
-			       TMC_FFCR_FON_FLIN | TMC_FFCR_FON_TRIG_EVT |
-			       TMC_FFCR_TRIGON_TRIGIN | TMC_FFCR_STOP_ON_FLUSH,
-			       drvdata->base + TMC_FFCR);
-	} else {
-		writel_relaxed(TMC_FFCR_EN_FMT | TMC_FFCR_EN_TI |
-			       TMC_FFCR_FON_FLIN | TMC_FFCR_FON_TRIG_EVT |
-			       TMC_FFCR_TRIGON_TRIGIN,
-			       drvdata->base + TMC_FFCR);
-	}
+	ffcr = TMC_FFCR_EN_FMT | TMC_FFCR_EN_TI | TMC_FFCR_FON_FLIN |
+		TMC_FFCR_FON_TRIG_EVT | TMC_FFCR_TRIGON_TRIGIN;
+	if (drvdata->stop_on_flush)
+		ffcr |= TMC_FFCR_STOP_ON_FLUSH;
+	writel_relaxed(ffcr, drvdata->base + TMC_FFCR);
 
 	writel_relaxed(drvdata->trigger_cntr, drvdata->base + TMC_TRG);
 	tmc_enable_hw(drvdata);
@@ -1400,12 +1178,7 @@ ssize_t tmc_etr_get_sysfs_trace(struct tmc_drvdata *drvdata,
 static struct etr_buf *
 tmc_etr_setup_sysfs_buf(struct tmc_drvdata *drvdata)
 {
-	if (drvdata->out_mode == TMC_ETR_OUT_MODE_USB &&
-		drvdata->usb_data->usb_mode == TMC_ETR_USB_SW)
-		return tmc_alloc_etr_buf(drvdata, TMC_ETR_SW_USB_BUF_SIZE,
-				0, cpu_to_node(0), NULL);
-	else
-		return tmc_alloc_etr_buf(drvdata, drvdata->size,
+	return tmc_alloc_etr_buf(drvdata, drvdata->size,
 				 0, cpu_to_node(0), NULL);
 }
 
@@ -1440,7 +1213,6 @@ static void __tmc_etr_disable_hw(struct tmc_drvdata *drvdata)
 	CS_UNLOCK(drvdata->base);
 
 	tmc_flush_and_stop(drvdata);
-	tmc_disable_stop_on_flush(drvdata);
 	/*
 	 * When operating in sysFS mode the content of the buffer needs to be
 	 * read before the TMC is disabled.
@@ -1477,10 +1249,17 @@ static struct etr_buf *tmc_etr_get_sysfs_buffer(struct coresight_device *csdev)
 	 * buffer, provided the size matches. Any allocation has to be done
 	 * with the lock released.
 	 */
-	spin_lock_irqsave(&drvdata->spinlock, flags);
+	raw_spin_lock_irqsave(&drvdata->spinlock, flags);
+
+	/*
+	 * If the ETR is already enabled, continue with the existing buffer.
+	 */
+	if (coresight_get_mode(csdev) == CS_MODE_SYSFS)
+		goto out;
+
 	sysfs_buf = READ_ONCE(drvdata->sysfs_buf);
 	if (!sysfs_buf || (sysfs_buf->size != drvdata->size)) {
-		spin_unlock_irqrestore(&drvdata->spinlock, flags);
+		raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 
 		/* Allocate memory with the locks released */
 		free_buf = new_buf = tmc_etr_setup_sysfs_buf(drvdata);
@@ -1488,20 +1267,13 @@ static struct etr_buf *tmc_etr_get_sysfs_buffer(struct coresight_device *csdev)
 			return new_buf;
 
 		/* Let's try again */
-		spin_lock_irqsave(&drvdata->spinlock, flags);
+		raw_spin_lock_irqsave(&drvdata->spinlock, flags);
 	}
 
 	if (drvdata->reading || coresight_get_mode(csdev) == CS_MODE_PERF) {
 		ret = -EBUSY;
 		goto out;
 	}
-
-	/*
-	 * Since this sink is already enabled no memory is needed
-	 * even if the buffer size has changed.
-	 */
-	if (coresight_get_mode(csdev) == CS_MODE_SYSFS)
-		goto out;
 
 	/*
 	 * If we don't have a buffer or it doesn't match the requested size,
@@ -1514,7 +1286,7 @@ static struct etr_buf *tmc_etr_get_sysfs_buffer(struct coresight_device *csdev)
 	}
 
 out:
-	spin_unlock_irqrestore(&drvdata->spinlock, flags);
+	raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 
 	/* Free memory outside the spinlock if need be */
 	if (free_buf)
@@ -1532,7 +1304,20 @@ static int tmc_enable_etr_sink_sysfs(struct coresight_device *csdev)
 	if (IS_ERR(sysfs_buf))
 		return PTR_ERR(sysfs_buf);
 
-	spin_lock_irqsave(&drvdata->spinlock, flags);
+	raw_spin_lock_irqsave(&drvdata->spinlock, flags);
+
+	/*
+	 * Since the sysfs buffer allocation and the hardware enablement is not
+	 * in the same critical region, it's possible to race with the perf.
+	 */
+	if (coresight_get_mode(csdev) == CS_MODE_PERF) {
+		drvdata->sysfs_buf = NULL;
+		raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
+
+		/* Free allocated memory out side of the spinlock */
+		tmc_etr_free_sysfs_buf(sysfs_buf);
+		return -EBUSY;
+	}
 
 	/*
 	 * In sysFS mode we can have multiple writers per sink.  Since this
@@ -1541,35 +1326,20 @@ static int tmc_enable_etr_sink_sysfs(struct coresight_device *csdev)
 	 */
 	if (coresight_get_mode(csdev) == CS_MODE_SYSFS) {
 		csdev->refcnt++;
-		goto unlock_out;
+		goto out;
 	}
 
-	if ((drvdata->out_mode == TMC_ETR_OUT_MODE_MEM) ||
-		(drvdata->out_mode == TMC_ETR_OUT_MODE_USB &&
-			drvdata->usb_data->usb_mode ==
-			TMC_ETR_USB_SW)) {
-		ret = tmc_etr_enable_hw(drvdata, sysfs_buf);
-		if (ret)
-			goto unlock_out;
-	}
+	ret = tmc_etr_enable_hw(drvdata, sysfs_buf);
 	if (!ret) {
 		coresight_set_mode(csdev, CS_MODE_SYSFS);
 		csdev->refcnt++;
 	}
 
-	spin_unlock_irqrestore(&drvdata->spinlock, flags);
+out:
+	raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 
-	if (drvdata->out_mode == TMC_ETR_OUT_MODE_MEM)
-		tmc_etr_byte_cntr_start(drvdata->byte_cntr);
-	if (drvdata->out_mode == TMC_ETR_OUT_MODE_USB)
-		tmc_usb_enable(drvdata->usb_data);
-
-	dev_dbg(&csdev->dev, "TMC-ETR enabled\n");
-
-	return 0;
-
-unlock_out:
-	spin_unlock_irqrestore(&drvdata->spinlock, flags);
+	if (!ret)
+		dev_dbg(&csdev->dev, "TMC-ETR enabled\n");
 
 	return ret;
 }
@@ -1577,7 +1347,8 @@ unlock_out:
 struct etr_buf *tmc_etr_get_buffer(struct coresight_device *csdev,
 				   enum cs_mode mode, void *data)
 {
-	struct perf_output_handle *handle = data;
+	struct coresight_path *path = data;
+	struct perf_output_handle *handle = path->handle;
 	struct etr_perf_buffer *etr_perf;
 
 	switch (mode) {
@@ -1884,18 +1655,19 @@ tmc_update_etr_buffer(struct coresight_device *csdev,
 	struct tmc_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
 	struct etr_perf_buffer *etr_perf = config;
 	struct etr_buf *etr_buf = etr_perf->etr_buf;
+	struct perf_event *event = handle->event;
 
-	spin_lock_irqsave(&drvdata->spinlock, flags);
+	raw_spin_lock_irqsave(&drvdata->spinlock, flags);
 
 	/* Don't do anything if another tracer is using this sink */
 	if (csdev->refcnt != 1) {
-		spin_unlock_irqrestore(&drvdata->spinlock, flags);
+		raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 		goto out;
 	}
 
 	if (WARN_ON(drvdata->perf_buf != etr_buf)) {
 		lost = true;
-		spin_unlock_irqrestore(&drvdata->spinlock, flags);
+		raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 		goto out;
 	}
 
@@ -1905,7 +1677,7 @@ tmc_update_etr_buffer(struct coresight_device *csdev,
 	tmc_sync_etr_buf(drvdata);
 
 	CS_LOCK(drvdata->base);
-	spin_unlock_irqrestore(&drvdata->spinlock, flags);
+	raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 
 	lost = etr_buf->full;
 	offset = etr_buf->offset;
@@ -1953,6 +1725,15 @@ tmc_update_etr_buffer(struct coresight_device *csdev,
 	 */
 	smp_wmb();
 
+	/*
+	 * If the event is active, it is triggered during an AUX pause.
+	 * Re-enable the sink so that it is ready when AUX resume is invoked.
+	 */
+	raw_spin_lock_irqsave(&drvdata->spinlock, flags);
+	if (csdev->refcnt && !event->hw.state)
+		__tmc_etr_enable_hw(drvdata);
+	raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
+
 out:
 	/*
 	 * Don't set the TRUNCATED flag in snapshot mode because 1) the
@@ -1974,14 +1755,9 @@ static int tmc_enable_etr_sink_perf(struct coresight_device *csdev, void *data)
 	struct perf_output_handle *handle = data;
 	struct etr_perf_buffer *etr_perf = etm_perf_sink_config(handle);
 
-	spin_lock_irqsave(&drvdata->spinlock, flags);
+	raw_spin_lock_irqsave(&drvdata->spinlock, flags);
 	 /* Don't use this sink if it is already claimed by sysFS */
 	if (coresight_get_mode(csdev) == CS_MODE_SYSFS) {
-		rc = -EBUSY;
-		goto unlock_out;
-	}
-
-	if (drvdata->out_mode == TMC_ETR_OUT_MODE_USB) {
 		rc = -EBUSY;
 		goto unlock_out;
 	}
@@ -1991,7 +1767,7 @@ static int tmc_enable_etr_sink_perf(struct coresight_device *csdev, void *data)
 		goto unlock_out;
 	}
 
-	/* Get a handle on the pid of the process to monitor */
+	/* Get a handle on the pid of the session owner */
 	pid = etr_perf->pid;
 
 	/* Do not proceed if this device is associated with another session */
@@ -2019,22 +1795,16 @@ static int tmc_enable_etr_sink_perf(struct coresight_device *csdev, void *data)
 	}
 
 unlock_out:
-	spin_unlock_irqrestore(&drvdata->spinlock, flags);
+	raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 	return rc;
 }
 
 static int tmc_enable_etr_sink(struct coresight_device *csdev,
 			       enum cs_mode mode, void *data)
 {
-	struct tmc_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
-	int ret;
-
 	switch (mode) {
 	case CS_MODE_SYSFS:
-		mutex_lock(&drvdata->mem_lock);
-		ret = tmc_enable_etr_sink_sysfs(csdev);
-		mutex_unlock(&drvdata->mem_lock);
-		return ret;
+		return tmc_enable_etr_sink_sysfs(csdev);
 	case CS_MODE_PERF:
 		return tmc_enable_etr_sink_perf(csdev, data);
 	default:
@@ -2042,150 +1812,104 @@ static int tmc_enable_etr_sink(struct coresight_device *csdev,
 	}
 }
 
-static int _tmc_disable_etr_sink(struct coresight_device *csdev,
-				bool mode_switch)
+static int tmc_disable_etr_sink(struct coresight_device *csdev)
 {
 	unsigned long flags;
 	struct tmc_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
-	struct etr_buf *free_buf = NULL;
-	u32 previous_mode;
 
-	spin_lock_irqsave(&drvdata->spinlock, flags);
+	raw_spin_lock_irqsave(&drvdata->spinlock, flags);
 
 	if (drvdata->reading) {
-		spin_unlock_irqrestore(&drvdata->spinlock, flags);
+		raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 		return -EBUSY;
 	}
 
 	csdev->refcnt--;
-	if (csdev->refcnt && !mode_switch) {
-		spin_unlock_irqrestore(&drvdata->spinlock, flags);
+	if (csdev->refcnt) {
+		raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 		return -EBUSY;
 	}
 
 	/* Complain if we (somehow) got out of sync */
 	WARN_ON_ONCE(coresight_get_mode(csdev) == CS_MODE_DISABLED);
-	if (drvdata->out_mode == TMC_ETR_OUT_MODE_MEM ||
-		(drvdata->out_mode == TMC_ETR_OUT_MODE_USB &&
-			drvdata->usb_data->usb_mode == TMC_ETR_USB_SW)) {
-		if (drvdata->out_mode == TMC_ETR_OUT_MODE_USB) {
-			spin_unlock_irqrestore(&drvdata->spinlock, flags);
-			tmc_usb_disable(drvdata->usb_data);
-			spin_lock_irqsave(&drvdata->spinlock, flags);
-		}
-		tmc_etr_disable_hw(drvdata);
-	} else {
-		spin_unlock_irqrestore(&drvdata->spinlock, flags);
-		tmc_usb_disable(drvdata->usb_data);
-		spin_lock_irqsave(&drvdata->spinlock, flags);
-	}
-	/* Presave mode to ensure if it's need to stop byte_cntr. */
-	previous_mode = coresight_get_mode(csdev);
+	tmc_etr_disable_hw(drvdata);
 	/* Dissociate from monitored process. */
 	drvdata->pid = -1;
 	coresight_set_mode(csdev, CS_MODE_DISABLED);
 	/* Reset perf specific data */
 	drvdata->perf_buf = NULL;
 
-	if (!mode_switch && previous_mode == CS_MODE_SYSFS &&
-	    drvdata->sysfs_buf && drvdata->sysfs_buf->mode == ETR_MODE_CMA) {
-		free_buf = drvdata->sysfs_buf;
-		drvdata->sysfs_buf = NULL;
-	}
-
-	spin_unlock_irqrestore(&drvdata->spinlock, flags);
-
-	/* Release the CMA buffer */
-	if (free_buf) {
-		free_buf->ops->free(free_buf);
-		kfree(free_buf);
-	}
-
-	if (previous_mode == CS_MODE_SYSFS &&
-			drvdata->out_mode == TMC_ETR_OUT_MODE_MEM)
-		tmc_etr_byte_cntr_stop(drvdata->byte_cntr);
+	raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 
 	dev_dbg(&csdev->dev, "TMC-ETR disabled\n");
 	return 0;
 }
 
-static int tmc_disable_etr_sink(struct coresight_device *csdev)
+static int tmc_panic_sync_etr(struct coresight_device *csdev)
 {
+	u32 val;
+	struct tmc_crash_metadata *mdata;
 	struct tmc_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
-	int ret;
-	uint32_t mode;
-	unsigned long flags;
 
-	spin_lock_irqsave(&drvdata->spinlock, flags);
-	mode = coresight_get_mode(csdev);
-	spin_unlock_irqrestore(&drvdata->spinlock, flags);
+	mdata = (struct tmc_crash_metadata *)drvdata->crash_mdata.vaddr;
 
-	switch (mode) {
-	/* mem_lock is used to support USB mode for protection */
-	case CS_MODE_SYSFS:
-		mutex_lock(&drvdata->mem_lock);
-		ret = _tmc_disable_etr_sink(csdev, false);
-		mutex_unlock(&drvdata->mem_lock);
-		return ret;
-	case CS_MODE_PERF:
-		return _tmc_disable_etr_sink(csdev, false);
-	}
-	/* We shouldn't be here */
-	return -EINVAL;
-}
-
-int tmc_etr_switch_mode(struct tmc_drvdata *drvdata, const char *out_mode)
-{
-	enum tmc_etr_out_mode new_mode, old_mode;
-
-	mutex_lock(&drvdata->mem_lock);
-	if (!strcmp(out_mode, str_tmc_etr_out_mode[TMC_ETR_OUT_MODE_MEM]))
-		new_mode = TMC_ETR_OUT_MODE_MEM;
-	else if (!strcmp(out_mode, str_tmc_etr_out_mode[TMC_ETR_OUT_MODE_USB])) {
-		if (drvdata->usb_data->usb_mode == TMC_ETR_USB_NONE) {
-			dev_err(&drvdata->csdev->dev,
-					"USB mode is not supported.\n");
-			mutex_unlock(&drvdata->mem_lock);
-			return -EINVAL;
-		}
-		new_mode = TMC_ETR_OUT_MODE_USB;
-	} else {
-		mutex_unlock(&drvdata->mem_lock);
-		return -EINVAL;
-	}
-
-	if (coresight_get_mode(drvdata->csdev) == CS_MODE_PERF) {
-		mutex_unlock(&drvdata->mem_lock);
-		return -EINVAL;
-	}
-
-	if (new_mode == drvdata->out_mode) {
-		mutex_unlock(&drvdata->mem_lock);
+	if (!drvdata->etr_buf)
 		return 0;
-	}
 
-	if (coresight_get_mode(drvdata->csdev) == CS_MODE_DISABLED) {
-		drvdata->out_mode = new_mode;
-		mutex_unlock(&drvdata->mem_lock);
+	/* Being in RESRV mode implies valid reserved memory as well */
+	if (drvdata->etr_buf->mode != ETR_MODE_RESRV)
 		return 0;
-	}
 
-	_tmc_disable_etr_sink(drvdata->csdev, true);
-	old_mode = drvdata->out_mode;
-	drvdata->out_mode = new_mode;
+	if (!tmc_has_crash_mdata_buffer(drvdata))
+		return 0;
 
-	if (tmc_enable_etr_sink_sysfs(drvdata->csdev)) {
-		drvdata->out_mode = old_mode;
-		tmc_enable_etr_sink_sysfs(drvdata->csdev);
-		dev_err(&drvdata->csdev->dev,
-				"Switch to %s failed. Fall back to %s.\n",
-				str_tmc_etr_out_mode[new_mode],
-				str_tmc_etr_out_mode[old_mode]);
-		mutex_unlock(&drvdata->mem_lock);
-		return -EINVAL;
-	}
+	CS_UNLOCK(drvdata->base);
 
-	mutex_unlock(&drvdata->mem_lock);
+	/* Proceed only if ETR is enabled */
+	val = readl(drvdata->base + TMC_CTL);
+	if (!(val & TMC_CTL_CAPT_EN))
+		goto out;
+
+	val = readl(drvdata->base + TMC_FFSR);
+	/* Do manual flush and stop only if its not auto-stopped */
+	if (!(val & TMC_FFSR_FT_STOPPED)) {
+		dev_dbg(&csdev->dev,
+			 "%s: Triggering manual flush\n", __func__);
+		tmc_flush_and_stop(drvdata);
+	} else
+		tmc_wait_for_tmcready(drvdata);
+
+	/* Sync registers from hardware to metadata region */
+	mdata->tmc_ram_size = readl(drvdata->base + TMC_RSZ);
+	mdata->tmc_sts = readl(drvdata->base + TMC_STS);
+	mdata->tmc_mode = readl(drvdata->base + TMC_MODE);
+	mdata->tmc_ffcr = readl(drvdata->base + TMC_FFCR);
+	mdata->tmc_ffsr = readl(drvdata->base + TMC_FFSR);
+	mdata->tmc_rrp = tmc_read_rrp(drvdata);
+	mdata->tmc_rwp = tmc_read_rwp(drvdata);
+	mdata->tmc_dba = tmc_read_dba(drvdata);
+	mdata->trace_paddr = drvdata->resrv_buf.paddr;
+	mdata->version = CS_CRASHDATA_VERSION;
+
+	/*
+	 * Make sure all previous writes are ordered,
+	 * before we mark valid
+	 */
+	dmb(sy);
+	mdata->valid = true;
+	/*
+	 * Below order need to maintained, since crc of metadata
+	 * is dependent on first
+	 */
+	mdata->crc32_tdata = find_crash_tracedata_crc(drvdata, mdata);
+	mdata->crc32_mdata = find_crash_metadata_crc(mdata);
+
+	tmc_disable_hw(drvdata);
+
+	dev_dbg(&csdev->dev, "%s: success\n", __func__);
+out:
+	CS_UNLOCK(drvdata->base);
+
 	return 0;
 }
 
@@ -2197,8 +1921,13 @@ static const struct coresight_ops_sink tmc_etr_sink_ops = {
 	.free_buffer	= tmc_free_etr_buffer,
 };
 
+static const struct coresight_ops_panic tmc_etr_sync_ops = {
+	.sync		= tmc_panic_sync_etr,
+};
+
 const struct coresight_ops tmc_etr_cs_ops = {
 	.sink_ops	= &tmc_etr_sink_ops,
+	.panic_ops	= &tmc_etr_sync_ops,
 };
 
 int tmc_read_prepare_etr(struct tmc_drvdata *drvdata)
@@ -2210,8 +1939,7 @@ int tmc_read_prepare_etr(struct tmc_drvdata *drvdata)
 	if (WARN_ON_ONCE(drvdata->config_type != TMC_CONFIG_TYPE_ETR))
 		return -EINVAL;
 
-	mutex_lock(&drvdata->mem_lock);
-	spin_lock_irqsave(&drvdata->spinlock, flags);
+	raw_spin_lock_irqsave(&drvdata->spinlock, flags);
 	if (drvdata->reading) {
 		ret = -EBUSY;
 		goto out;
@@ -2227,19 +1955,13 @@ int tmc_read_prepare_etr(struct tmc_drvdata *drvdata)
 		goto out;
 	}
 
-	if (drvdata->byte_cntr && drvdata->byte_cntr->enable) {
-		ret = -EINVAL;
-		goto out;
-	}
-
 	/* Disable the TMC if we are trying to read from a running session. */
 	if (coresight_get_mode(drvdata->csdev) == CS_MODE_SYSFS)
 		__tmc_etr_disable_hw(drvdata);
 
 	drvdata->reading = true;
 out:
-	spin_unlock_irqrestore(&drvdata->spinlock, flags);
-	mutex_unlock(&drvdata->mem_lock);
+	raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 
 	return ret;
 }
@@ -2253,8 +1975,7 @@ int tmc_read_unprepare_etr(struct tmc_drvdata *drvdata)
 	if (WARN_ON_ONCE(drvdata->config_type != TMC_CONFIG_TYPE_ETR))
 		return -EINVAL;
 
-	mutex_lock(&drvdata->mem_lock);
-	spin_lock_irqsave(&drvdata->spinlock, flags);
+	raw_spin_lock_irqsave(&drvdata->spinlock, flags);
 
 	/* RE-enable the TMC if need be */
 	if (coresight_get_mode(drvdata->csdev) == CS_MODE_SYSFS) {
@@ -2274,13 +1995,11 @@ int tmc_read_unprepare_etr(struct tmc_drvdata *drvdata)
 	}
 
 	drvdata->reading = false;
-	spin_unlock_irqrestore(&drvdata->spinlock, flags);
+	raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 
 	/* Free allocated memory out side of the spinlock */
 	if (sysfs_buf)
 		tmc_etr_free_sysfs_buf(sysfs_buf);
-
-	mutex_unlock(&drvdata->mem_lock);
 
 	return 0;
 }
@@ -2289,6 +2008,7 @@ static const char *const buf_modes_str[] = {
 	[ETR_MODE_FLAT]		= "flat",
 	[ETR_MODE_ETR_SG]	= "tmc-sg",
 	[ETR_MODE_CATU]		= "catu",
+	[ETR_MODE_RESRV]	= "resrv",
 	[ETR_MODE_AUTO]		= "auto",
 };
 
@@ -2307,6 +2027,9 @@ static ssize_t buf_modes_available_show(struct device *dev,
 	if (buf_hw.has_catu)
 		size += sysfs_emit_at(buf, size, "%s ", buf_modes_str[ETR_MODE_CATU]);
 
+	if (buf_hw.has_resrv)
+		size += sysfs_emit_at(buf, size, "%s ", buf_modes_str[ETR_MODE_RESRV]);
+
 	size += sysfs_emit_at(buf, size, "\n");
 	return size;
 }
@@ -2318,6 +2041,26 @@ static ssize_t buf_mode_preferred_show(struct device *dev,
 	struct tmc_drvdata *drvdata = dev_get_drvdata(dev->parent);
 
 	return sysfs_emit(buf, "%s\n", buf_modes_str[drvdata->etr_mode]);
+}
+
+static int buf_mode_set_resrv(struct tmc_drvdata *drvdata)
+{
+	int err = -EBUSY;
+	unsigned long flags;
+	struct tmc_resrv_buf *rbuf;
+
+	rbuf = &drvdata->resrv_buf;
+
+	/* Ensure there are no active crashdata read sessions */
+	raw_spin_lock_irqsave(&drvdata->spinlock, flags);
+	if (!rbuf->reading) {
+		tmc_crashdata_set_invalid(drvdata);
+		rbuf->len = 0;
+		drvdata->etr_mode = ETR_MODE_RESRV;
+		err = 0;
+	}
+	raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
+	return err;
 }
 
 static ssize_t buf_mode_preferred_store(struct device *dev,
@@ -2334,6 +2077,8 @@ static ssize_t buf_mode_preferred_store(struct device *dev,
 		drvdata->etr_mode = ETR_MODE_ETR_SG;
 	else if (sysfs_streq(buf, buf_modes_str[ETR_MODE_CATU]) && buf_hw.has_catu)
 		drvdata->etr_mode = ETR_MODE_CATU;
+	else if (sysfs_streq(buf, buf_modes_str[ETR_MODE_RESRV]) && buf_hw.has_resrv)
+		return buf_mode_set_resrv(drvdata) ? : size;
 	else if (sysfs_streq(buf, buf_modes_str[ETR_MODE_AUTO]))
 		drvdata->etr_mode = ETR_MODE_AUTO;
 	else
@@ -2342,37 +2087,9 @@ static ssize_t buf_mode_preferred_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(buf_mode_preferred);
 
-static ssize_t out_mode_show(struct device *dev,
-			     struct device_attribute *attr, char *buf)
-{
-	struct tmc_drvdata *drvdata = dev_get_drvdata(dev->parent);
-
-	return scnprintf(buf, PAGE_SIZE, "%s\n",
-			str_tmc_etr_out_mode[drvdata->out_mode]);
-}
-
-static ssize_t out_mode_store(struct device *dev,
-			      struct device_attribute *attr,
-			      const char *buf, size_t size)
-{
-	struct tmc_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	char str[10] = "";
-	int ret;
-
-	if (strlen(buf) >= 10)
-		return -EINVAL;
-	if (sscanf(buf, "%s", str) != 1)
-		return -EINVAL;
-
-	ret = tmc_etr_switch_mode(drvdata, str);
-	return ret ? ret : size;
-}
-static DEVICE_ATTR_RW(out_mode);
-
 static struct attribute *coresight_etr_attrs[] = {
 	&dev_attr_buf_modes_available.attr,
 	&dev_attr_buf_mode_preferred.attr,
-	&dev_attr_out_mode.attr,
 	NULL,
 };
 

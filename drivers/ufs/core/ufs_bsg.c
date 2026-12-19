@@ -5,8 +5,6 @@
  * Copyright (C) 2018 Western Digital Corporation
  */
 
-#define UFS_PRIVATE_CORE_NOEXPORT
-#include "ufs-private-core.h"
 #include <linux/bsg-lib.h>
 #include <linux/dma-mapping.h>
 #include <scsi/scsi.h>
@@ -259,7 +257,7 @@ int ufs_bsg_probe(struct ufs_hba *hba)
 		goto out;
 
 	q = bsg_setup_queue(bsg_dev, dev_name(bsg_dev), NULL, ufs_bsg_request,
-			NULL, 0, sizeof(struct ufs_rpmb_reply));
+			NULL, 0);
 	if (IS_ERR(q)) {
 		ret = PTR_ERR(q);
 		device_del(bsg_dev);
