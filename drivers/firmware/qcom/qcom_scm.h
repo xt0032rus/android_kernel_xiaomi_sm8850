@@ -72,9 +72,12 @@ int scm_get_wq_ctx(u32 *wq_ctx, u32 *flags, u32 *more_pending);
 #define SCM_SMC_FNID(s, c)	((((s) & 0xFF) << 8) | ((c) & 0xFF))
 int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 		   enum qcom_scm_convention qcom_convention,
-		   struct qcom_scm_res *res, bool atomic);
+		   struct qcom_scm_res *res, bool atomic, bool no_retry);
 #define scm_smc_call(dev, desc, res, atomic) \
-	__scm_smc_call((dev), (desc), qcom_scm_convention, (res), (atomic))
+	__scm_smc_call((dev), (desc), qcom_scm_convention, (res), (atomic), false)
+
+#define scm_smc_call_noretry(dev, desc, res) \
+	__scm_smc_call((dev), (desc), qcom_scm_convention, (res), false, true)
 
 #define SCM_LEGACY_FNID(s, c)	(((s) << 10) | ((c) & 0x3ff))
 int scm_legacy_call_atomic(struct device *dev, const struct qcom_scm_desc *desc,
