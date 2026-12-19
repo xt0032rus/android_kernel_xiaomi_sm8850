@@ -10,6 +10,7 @@
 #ifndef _ARM_SMMU_H
 #define _ARM_SMMU_H
 
+#include <linux/qcom-iommu-util.h>
 #include <linux/atomic.h>
 #include <linux/bitfield.h>
 #include <linux/bits.h>
@@ -383,6 +384,8 @@ enum arm_smmu_domain_stage {
 };
 
 struct arm_smmu_domain {
+	fault_handler_irq_t fault_handler_irq;
+	void *fault_handler_irq_token;
 	int secure_vmid;
 	bool skip_tlb_management;
 	spinlock_t			iopt_free_lock;
