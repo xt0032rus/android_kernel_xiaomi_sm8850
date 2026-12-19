@@ -97,6 +97,8 @@ def main():
     parser.add_argument('--plan', type=Path, required=True)
     parser.add_argument('--kernel-out', type=Path, required=True)
     parser.add_argument('--signed', type=Path, required=True)
+    parser.add_argument('--strip-tool', type=Path,
+                        help='reproduce Android strip-debug before verifying signed payloads')
     parser.add_argument('--depmod', type=Path, required=True)
     parser.add_argument('--blocklist', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
@@ -141,7 +143,12 @@ def main():
                 if stage.module_name(unsigned) != key:
                     raise ValueError(f'{key}: inconsistent filename')
                 source = args.signed / unsigned.name
-                stage.verify_signed(source, unsigned, cert, tmp)
+                payload = unsigned
+                if args.strip_tool:
+                    payload = tmp / 'stripped.ko'
+                    subprocess.run([str(args.strip_tool), '--strip-debug', '-o',
+                                    str(payload), str(unsigned)], check=True)
+                stage.verify_signed(source, payload, cert, tmp)
                 signed[key], filenames[key] = source, source.name
         output = tmp / 'output'
         warnings = {}
