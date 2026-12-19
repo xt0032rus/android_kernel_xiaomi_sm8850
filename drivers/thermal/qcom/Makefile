@@ -12,3 +12,5 @@ bcl_pmic5-y := qti_bcl_pmic5.o qti_bcl_stats.o
 obj-$(CONFIG_QCOM_DYNAMIC_HW_THERMAL_TRIP) += qti_dynamic_hw_trip.o
 obj-$(CONFIG_QCOM_BCL_SOC_MYRON) += bcl_soc.o
 obj-$(CONFIG_QCOM_CPU_HOTPLUG_MYRON) += cpu_hotplug.o
+
+obj-$(CONFIG_QCOM_THERMAL_PAUSE_MYRON) += thermal_pause.o

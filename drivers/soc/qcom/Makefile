@@ -108,3 +108,7 @@ obj-$(CONFIG_QCOM_BOOTTIME_MYRON) += boottime.o
 
 obj-$(CONFIG_QCOM_WDT_CORE_MYRON) += qcom_wdt_core.o
 obj-$(CONFIG_QCOM_SOC_WDT_MYRON) += qcom_soc_wdt.o
+
+obj-$(CONFIG_QCOM_CPUCP_FAST_MYRON) += cpucp_fast.o
+obj-$(CONFIG_QCOM_PMU_LIB) += qcom_pmu_lib.o
+qcom_pmu_lib-y := pmu_lib.o

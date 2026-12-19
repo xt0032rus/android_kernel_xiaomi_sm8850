@@ -64,3 +64,7 @@ config QCOM_CPU_HOTPLUG_MYRON
 	depends on THERMAL_OF && HOTPLUG_CPU
 	help
 	  Provide the vendor CPU hotplug cooling device for Myron.
+
+config QCOM_THERMAL_PAUSE_MYRON
+	tristate "Qualcomm thermal CPU pause"
+	depends on SCHED_WALT && THERMAL && OF

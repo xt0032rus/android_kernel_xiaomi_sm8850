@@ -540,3 +540,11 @@ config QCOM_SOC_WDT_MYRON
 	depends on QCOM_WDT_CORE_MYRON
 	help
 	  Register the Myron watchdog hardware with the watchdog core.
+
+config QCOM_CPUCP_FAST_MYRON
+	tristate "Qualcomm CPUCP fast mailbox"
+	depends on SCHED_WALT && MAILBOX && CPU_FREQ && OF
+
+config QCOM_PMU_LIB
+	tristate "Qualcomm CPU PMU library"
+	depends on ARM64 && OF && PERF_EVENTS && QCOM_SCMI_VENDOR_PROTOCOL
