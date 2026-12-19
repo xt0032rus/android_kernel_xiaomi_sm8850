@@ -2054,3 +2054,12 @@ endif
 
 config DEV_SYNC_PROBE
 	tristate
+
+config MI_T1_CHIP
+	tristate "Xiaomi T1 GPIO control for Myron"
+	depends on ARCH_QCOM && OF_GPIO && GPIOLIB_LEGACY && PROC_FS
+	help
+	  Control the GPIOs described by the Myron mi_t1_chip node.
+	  This implementation supports the non-clocked, non-legacy
+	  configuration only. Verify userspace permissions and GPIO behavior
+	  on the target before enabling it in a release.
