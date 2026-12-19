@@ -500,3 +500,10 @@ config QCOM_MSM_EUD
 	help
 	  Support the vendor qcom,msm-eud device and its UART interface.
 	  This driver uses the vendor extcon binding.
+
+config QCOM_SWINFO_MYRON
+	tristate "Myron software information (experimental)"
+	depends on PROC_FS && QCOM_MINIDUMP
+	help
+	  Provide the build fingerprint parameter and minidump entry used
+	  by the Myron ROM. The vendor interface requires device validation.

@@ -100,3 +100,4 @@ obj-$(CONFIG_QCOM_MSM_EUD) += eud.o
 obj-$(CONFIG_QCOM_SLC_PERFMON) += slc_perfmon.o
 
 obj-y += mpam/
+obj-$(CONFIG_QCOM_SWINFO_MYRON) += swinfo.o
