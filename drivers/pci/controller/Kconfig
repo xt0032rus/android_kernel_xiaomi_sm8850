@@ -363,3 +363,8 @@ source "drivers/pci/controller/dwc/Kconfig"
 source "drivers/pci/controller/mobiveil/Kconfig"
 source "drivers/pci/controller/plda/Kconfig"
 endmenu
+
+config PCI_MSM
+	tristate "Qualcomm MSM PCIe controller"
+	depends on ARCH_QCOM && PCI && PCI_DOMAINS && PCI_DOMAINS_GENERIC
+	depends on PCI_MSI && CRC8 && PCI_ECAM
