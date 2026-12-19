@@ -36,3 +36,7 @@ config QRTR_MHI
 	  transport used for communicating to external modems.
 
 endif # QRTR
+
+config QRTR_GUNYAH
+	tristate "Gunyah IPC Router channels"
+	depends on QRTR && GH_RM_DRV && GH_DBL
