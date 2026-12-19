@@ -1535,6 +1535,24 @@ out:
 	return addr;
 }
 
+/* Translate using the context bank associated with this domain. */
+phys_addr_t qcom_iommu_iova_to_phys_hard(struct iommu_domain *domain,
+					 struct qcom_iommu_atos_txn *txn)
+{
+	struct arm_smmu_domain *smmu_domain;
+
+	if (!domain || !txn || domain->ops != arm_smmu_ops.default_domain_ops ||
+	    txn->flags != IOMMU_TRANS_DEFAULT)
+		return 0;
+	smmu_domain = to_smmu_domain(domain);
+	if (!smmu_domain->smmu || !smmu_domain->pgtbl_ops ||
+	    !(smmu_domain->smmu->features & ARM_SMMU_FEAT_TRANS_OPS) ||
+	    smmu_domain->stage != ARM_SMMU_DOMAIN_S1)
+		return 0;
+	return arm_smmu_iova_to_phys_hard(domain, txn->addr);
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_iova_to_phys_hard);
+
 static phys_addr_t arm_smmu_iova_to_phys(struct iommu_domain *domain,
 					dma_addr_t iova)
 {

@@ -1915,35 +1915,3 @@ int __init qcom_arm_lpae_do_selftests(void)
 	return 0;
 }
 #endif
-
-/* Private Qualcomm formats are outside the generic io_pgtable_fmt table. */
-struct io_pgtable_ops *qcom_alloc_io_pgtable_ops(enum io_pgtable_fmt fmt,
-			struct qcom_io_pgtable_info *info, void *cookie)
-{
-	struct io_pgtable *iop;
-
-	if (!info || !info->iommu_tlb_ops || fmt != QCOM_ARM_64_LPAE_S1)
-		return NULL;
-	iop = qcom_io_pgtable_arm_64_lpae_s1_init_fns.alloc(&info->cfg, cookie);
-	if (!iop)
-		return NULL;
-	iop->fmt = fmt;
-	iop->cookie = cookie;
-	iop->cfg = info->cfg;
-	return &iop->ops;
-}
-EXPORT_SYMBOL(qcom_alloc_io_pgtable_ops);
-
-void qcom_free_io_pgtable_ops(struct io_pgtable_ops *ops)
-{
-	struct io_pgtable *iop;
-
-	if (!ops)
-		return;
-	iop = io_pgtable_ops_to_pgtable(ops);
-	if (iop->fmt != QCOM_ARM_64_LPAE_S1)
-		return;
-	io_pgtable_tlb_flush_all(iop);
-	qcom_io_pgtable_arm_64_lpae_s1_init_fns.free(iop);
-}
-EXPORT_SYMBOL(qcom_free_io_pgtable_ops);
