@@ -106,6 +106,17 @@ config QCOM_PMIC_PDCHARGER_ULOG
 	  Say yes here to support PDCharger ULOG event tracing on modern
 	  Qualcomm platforms.
 
+config QTI_PMIC_GLINK
+	tristate "Qualcomm vendor PMIC GLINK"
+	depends on ARCH_QCOM && OF && RPMSG
+	depends on QCOM_PMIC_GLINK = n
+	select QCOM_PDR_HELPERS
+	select QCOM_RPROC_COMMON
+	help
+	  Vendor PMIC GLINK transport for clients using the QTI client API.
+	  This driver and the upstream PMIC GLINK driver must not be enabled
+	  together because they bind the same transport.
+
 config QCOM_PMIC_GLINK
 	tristate "Qualcomm PMIC GLINK driver"
 	depends on RPMSG
