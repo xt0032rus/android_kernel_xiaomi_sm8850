@@ -83,4 +83,6 @@ config QCOM_QSEECOM_UEFISECAPP
 	  Select Y here to provide access to EFI variables on the aforementioned
 	  platforms.
 
+source "drivers/firmware/qcom/si_core/Kconfig"
+
 endmenu
