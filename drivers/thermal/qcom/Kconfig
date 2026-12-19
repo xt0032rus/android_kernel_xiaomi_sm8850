@@ -46,3 +46,9 @@ config QCOM_LMH
 config QTI_BCL_PMIC5
 	tristate "Qualcomm PMIC5 battery current limiting"
 	depends on SPMI && THERMAL
+
+config QCOM_DYNAMIC_HW_THERMAL_TRIP
+	tristate "Qualcomm dynamic hardware thermal trip"
+	depends on QCOM_SCMI_CLIENT && THERMAL
+	help
+	  Configure CPU hardware thermal trip thresholds through SCMI.
