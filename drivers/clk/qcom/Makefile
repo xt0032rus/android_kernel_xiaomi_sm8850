@@ -211,3 +211,6 @@ obj-$(CONFIG_SM_GCC_CHORA) += gcc-chora.o
 obj-$(CONFIG_SM_DISPCC_CHORA) += dispcc-chora.o
 obj-$(CONFIG_SM_TCSRCC_CHORA) += tcsrcc-chora.o
 obj-$(CONFIG_SM_VIDEOCC_CHORA) += videocc-chora.o
+
+# Myron SM8850 vendor ports
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += camcc-chora.o gpucc-chora.o debugcc-alor.o debugcc-chora.o debugcc-sm4450.o

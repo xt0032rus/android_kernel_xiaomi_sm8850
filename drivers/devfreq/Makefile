@@ -19,3 +19,6 @@ obj-$(CONFIG_ARM_TEGRA_DEVFREQ)		+= tegra30-devfreq.o
 
 # DEVFREQ Event Drivers
 obj-$(CONFIG_PM_DEVFREQ_EVENT)		+= event/
+
+# Myron SM8850 vendor ports
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += governor_gpubw_mon.o governor_msm_adreno_ro.o governor_msm_adreno_tz.o

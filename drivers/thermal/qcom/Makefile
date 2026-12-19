@@ -20,3 +20,6 @@ obj-$(CONFIG_QTI_USERSPACE_CDEV) += qti_userspace_cdev.o
 
 # Myron SM8850 vendor ports
 obj-$(CONFIG_MYRON_VENDOR_PORTS) += ddr_cdev.o
+
+# Myron SM8850 vendor ports
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += thermal_config.o
