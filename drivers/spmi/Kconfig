@@ -11,6 +11,15 @@ menuconfig SPMI
 
 if SPMI
 
+config SPMI_MSM_PMIC_ARB_DEBUG
+	tristate "Qualcomm SPMI PMIC arbiter debug controller"
+	depends on ARCH_QCOM || COMPILE_TEST
+	depends on HAS_IOMEM
+	help
+	  Register the hardware debug SPMI buses described by the device tree.
+	  Access to these buses can modify PMIC registers.
+
+
 config SPMI_APPLE
 	tristate "Apple SoC SPMI Controller platform driver"
 	depends on ARCH_APPLE || COMPILE_TEST
