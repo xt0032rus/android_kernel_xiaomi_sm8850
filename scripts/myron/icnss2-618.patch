@@ -1,0 +1,20 @@
+--- a/wlan/platform/icnss2/main.c
++++ b/wlan/platform/icnss2/main.c
+@@ -3680,7 +3680,7 @@
+ 	if (IS_ERR_OR_NULL(priv->wpss_early_notify_handler))
+ 		return;
+ 
+-	qcom_unregister_early_ssr_notifier(priv->wpss_early_notify_handler,
++	qcom_unregister_ssr_notifier(priv->wpss_early_notify_handler,
+ 					   &priv->wpss_early_ssr_nb);
+ 	priv->wpss_early_notify_handler = NULL;
+ }
+@@ -6167,7 +6167,7 @@
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0))
+ static void icnss_set_smmu_fault_handler(struct icnss_priv *priv)
+ {
+-	qcom_iommu_set_fault_handler(priv->iommu_domain,
++	iommu_set_fault_handler(priv->iommu_domain,
+ 				     icnss_smmu_fault_handler, priv);
+ }
+ #else

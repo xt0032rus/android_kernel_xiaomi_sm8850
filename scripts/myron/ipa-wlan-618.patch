@@ -1,0 +1,23 @@
+--- a/dataipa/Kbuild.canoe
++++ b/dataipa/Kbuild.canoe
+@@ -136,3 +136,9 @@
+ CFLAGS_drivers/platform/msm/ipa/ipa_rm_resource.o += -DCONFIG_GSI_MODULE=1 -DCONFIG_IPA_CLIENTS_MANAGER_MODULE=1 -DCONFIG_IPA_WDI_UNIFIED_API=1 -DCONFIG_RMNET_IPA3=1 -DCONFIG_RNDIS_IPA_MODULE=1 -DCONFIG_IPA3_REGDUMP=1 -DCONFIG_IPA3_REGDUMP_IPA_5_5=1 -DCONFIG_IPA_KERNEL_TESTS_MODULE_MODULE=1 -DCONFIG_IPA3_MODULE=1 -DCONFIG_NCM_IPA_MODULE=1 -DGSI_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/gsi -DIPA_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/ipa/ipa_v3 -DRNDIS_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/ipa/ipa_clients -DNCM_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/ipa/ipa_clients -DCONFIG_IPA_RMNET_MEM=y
+ CFLAGS_drivers/platform/msm/ipa/ipa_clients/rndis_ipa.o += -DCONFIG_GSI_MODULE=1 -DCONFIG_IPA_CLIENTS_MANAGER_MODULE=1 -DCONFIG_IPA_WDI_UNIFIED_API=1 -DCONFIG_RMNET_IPA3=1 -DCONFIG_RNDIS_IPA_MODULE=1 -DCONFIG_IPA3_REGDUMP=1 -DCONFIG_IPA3_REGDUMP_IPA_5_5=1 -DCONFIG_IPA_KERNEL_TESTS_MODULE_MODULE=1 -DCONFIG_IPA3_MODULE=1 -DCONFIG_NCM_IPA_MODULE=1 -DGSI_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/gsi -DIPA_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/ipa/ipa_v3 -DRNDIS_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/ipa/ipa_clients -DNCM_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/ipa/ipa_clients -DCONFIG_IPA_RMNET_MEM=y
+ CFLAGS_drivers/platform/msm/ipa/ipa_clients/ncm_ipa.o += -DCONFIG_GSI_MODULE=1 -DCONFIG_IPA_CLIENTS_MANAGER_MODULE=1 -DCONFIG_IPA_WDI_UNIFIED_API=1 -DCONFIG_RMNET_IPA3=1 -DCONFIG_RNDIS_IPA_MODULE=1 -DCONFIG_IPA3_REGDUMP=1 -DCONFIG_IPA3_REGDUMP_IPA_5_5=1 -DCONFIG_IPA_KERNEL_TESTS_MODULE_MODULE=1 -DCONFIG_IPA3_MODULE=1 -DCONFIG_NCM_IPA_MODULE=1 -DGSI_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/gsi -DIPA_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/ipa/ipa_v3 -DRNDIS_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/ipa/ipa_clients -DNCM_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/ipa/ipa_clients -DCONFIG_IPA_RMNET_MEM=y
++
++# Myron IPA network interface
++obj-m += ipanetm.o
++ipanetm-y := drivers/platform/msm/ipa/ipa_v3/ipa_net.o
++
++CFLAGS_drivers/platform/msm/ipa/ipa_v3/ipa_net.o += -DCONFIG_GSI_MODULE=1 -DCONFIG_IPA_CLIENTS_MANAGER_MODULE=1 -DCONFIG_IPA_WDI_UNIFIED_API=1 -DCONFIG_RMNET_IPA3=1 -DCONFIG_RNDIS_IPA_MODULE=1 -DCONFIG_IPA3_REGDUMP=1 -DCONFIG_IPA3_REGDUMP_IPA_5_5=1 -DCONFIG_IPA_KERNEL_TESTS_MODULE_MODULE=1 -DCONFIG_IPA3_MODULE=1 -DCONFIG_NCM_IPA_MODULE=1 -DGSI_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/gsi -DIPA_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/ipa/ipa_v3 -DRNDIS_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/ipa/ipa_clients -DNCM_TRACE_INCLUDE_PATH=$(src)/drivers/platform/msm/ipa/ipa_clients -DCONFIG_IPA_RMNET_MEM=y
+--- a/wlan/platform/Kbuild.canoe
++++ b/wlan/platform/Kbuild.canoe
+@@ -68,3 +68,8 @@
+ CFLAGS_cnss_utils/cnss_plat_ipc_service_v01.o += -include $(src)/config/canoe/cnss_plat_ipc_qmi_svc.h
+ 
+ endif
++
++# Myron integrated WLAN platform driver
++obj-m += icnss2.o
++icnss2-y := icnss2/main.o icnss2/debug.o icnss2/power.o icnss2/genl.o icnss2/qmi.o
++$(foreach o,$(icnss2-y),$(eval CFLAGS_$(o) += -DCONFIG_ICNSS2_MODULE=1 -DCONFIG_ICNSS2_QMI=1 -include $(src)/config/canoe/cnss_utils.h))
