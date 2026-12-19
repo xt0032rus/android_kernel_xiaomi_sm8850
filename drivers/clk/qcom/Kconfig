@@ -1655,3 +1655,8 @@ config QCOM_CLK_DUMMY
 	depends on COMMON_CLK && RESET_CONTROLLER && OF
 	help
 	  Provide the vendor dummy clock and reset controller.
+
+config SM_DEBUGCC_CANOE
+	tristate "CANOE debug clock controller"
+	depends on COMMON_CLK_QCOM && OF && DEBUG_FS
+	select QCOM_CLK_DUMMY
