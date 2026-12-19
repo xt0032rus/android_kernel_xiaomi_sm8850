@@ -244,6 +244,14 @@ config CORESIGHT_TPDM
 	  To compile this driver as a module, choose M here: the module will be
 	  called coresight-tpdm.
 
+config CORESIGHT_STATIC_TPDM
+	bool "Qualcomm static TPDM support"
+	depends on CORESIGHT_TPDM && CORESIGHT_CSR
+	depends on CORESIGHT_CSR=y || CORESIGHT_TPDM=m
+	help
+	  Register the Qualcomm static TPDM platform source alongside the
+	  generic TPDM driver. The source requires a trace ID from the path.
+
 config CORESIGHT_TPDA
 	tristate "CoreSight Trace, Profiling & Diagnostics Aggregator driver"
 	help

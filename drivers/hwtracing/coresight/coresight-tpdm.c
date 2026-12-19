@@ -15,9 +15,14 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/platform_device.h>
 
 #include "coresight-priv.h"
 #include "coresight-tpdm.h"
+#if IS_ENABLED(CONFIG_CORESIGHT_STATIC_TPDM)
+#include "coresight-common.h"
+#include "coresight-trace-id.h"
+#endif
 
 DEFINE_CORESIGHT_DEVLIST(tpdm_devs, "tpdm");
 
@@ -1433,7 +1438,153 @@ static struct amba_driver tpdm_driver = {
 	.remove		= tpdm_remove,
 };
 
+#if IS_ENABLED(CONFIG_CORESIGHT_STATIC_TPDM)
+/*
+ * Static TPDMs have no programmable local registers. The downstream
+ * aggregator supplies the trace ID through the CoreSight path.
+ */
+struct static_tpdm_data {
+	struct coresight_device *csdev;
+	/* Borrowed from the sysfs session until its source is disabled. */
+	struct coresight_path *path;
+	u8 traceid;
+};
+
+static int static_tpdm_enable(struct coresight_device *csdev,
+		struct perf_event *event, enum cs_mode mode,
+		struct coresight_path *path)
+{
+	struct static_tpdm_data *data = dev_get_drvdata(csdev->dev.parent);
+	int ret;
+
+	if (mode != CS_MODE_SYSFS || !path ||
+	    !IS_VALID_CS_TRACE_ID(path->trace_id))
+		return -EINVAL;
+	if (!coresight_take_mode(csdev, mode))
+		return -EBUSY;
+
+	ret = coresight_csr_set_etr_atid(csdev, path->trace_id, true, path);
+	if (ret) {
+		coresight_set_mode(csdev, CS_MODE_DISABLED);
+		return ret;
+	}
+	data->path = path;
+	data->traceid = path->trace_id;
+	return 0;
+}
+
+static void static_tpdm_disable(struct coresight_device *csdev,
+		struct perf_event *event)
+{
+	struct static_tpdm_data *data = dev_get_drvdata(csdev->dev.parent);
+
+	if (!data->path)
+		return;
+	coresight_csr_set_etr_atid(csdev, data->traceid, false, data->path);
+	data->path = NULL;
+	data->traceid = 0;
+	coresight_set_mode(csdev, CS_MODE_DISABLED);
+}
+
+static ssize_t traceid_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct static_tpdm_data *data = dev_get_drvdata(dev->parent);
+
+	return sysfs_emit(buf, "%#x\n", READ_ONCE(data->traceid));
+}
+static DEVICE_ATTR_RO(traceid);
+
+static struct attribute *static_tpdm_attrs[] = {
+	&dev_attr_traceid.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(static_tpdm);
+
+static const struct coresight_ops_source static_tpdm_source_ops = {
+	.enable = static_tpdm_enable,
+	.disable = static_tpdm_disable,
+};
+
+static const struct coresight_ops static_tpdm_ops = {
+	.source_ops = &static_tpdm_source_ops,
+};
+
+static int static_tpdm_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct coresight_platform_data *pdata;
+	struct coresight_desc desc = {};
+	struct static_tpdm_data *data;
+
+	pdata = coresight_get_platform_data(dev);
+	if (IS_ERR(pdata))
+		return PTR_ERR(pdata);
+	dev->platform_data = pdata;
+	data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
+	if (!data)
+		return -ENOMEM;
+	platform_set_drvdata(pdev, data);
+
+	desc.name = coresight_alloc_device_name(&tpdm_devs, dev);
+	if (!desc.name)
+		return -ENOMEM;
+	desc.type = CORESIGHT_DEV_TYPE_SOURCE;
+	desc.subtype.source_subtype = CORESIGHT_DEV_SUBTYPE_SOURCE_TPDM;
+	desc.ops = &static_tpdm_ops;
+	desc.groups = static_tpdm_groups;
+	desc.pdata = pdata;
+	desc.dev = dev;
+	data->csdev = coresight_register(&desc);
+	return PTR_ERR_OR_ZERO(data->csdev);
+}
+
+static void static_tpdm_remove(struct platform_device *pdev)
+{
+	struct static_tpdm_data *data = platform_get_drvdata(pdev);
+
+	coresight_unregister(data->csdev);
+}
+
+static const struct of_device_id static_tpdm_match[] = {
+	{ .compatible = "qcom,coresight-static-tpdm" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, static_tpdm_match);
+
+static struct platform_driver static_tpdm_driver = {
+	.probe = static_tpdm_probe,
+	.remove = static_tpdm_remove,
+	.driver = {
+		.name = "coresight-static-tpdm",
+		.of_match_table = static_tpdm_match,
+		.suppress_bind_attrs = true,
+	},
+};
+
+static int __init tpdm_init(void)
+{
+	int ret;
+
+	ret = platform_driver_register(&static_tpdm_driver);
+	if (ret)
+		return ret;
+	ret = amba_driver_register(&tpdm_driver);
+	if (ret)
+		platform_driver_unregister(&static_tpdm_driver);
+	return ret;
+}
+
+static void __exit tpdm_exit(void)
+{
+	amba_driver_unregister(&tpdm_driver);
+	platform_driver_unregister(&static_tpdm_driver);
+}
+module_init(tpdm_init);
+module_exit(tpdm_exit);
+#else
 module_amba_driver(tpdm_driver);
+#endif
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Trace, Profiling & Diagnostic Monitor driver");

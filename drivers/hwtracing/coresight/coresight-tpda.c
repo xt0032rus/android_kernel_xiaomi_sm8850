@@ -66,7 +66,25 @@ static int tpdm_read_element_size(struct tpda_drvdata *drvdata,
 				  struct coresight_device *csdev)
 {
 	int rc = -EINVAL;
-	struct tpdm_drvdata *tpdm_data = dev_get_drvdata(csdev->dev.parent);
+	struct tpdm_drvdata *tpdm_data;
+
+#if IS_ENABLED(CONFIG_CORESIGHT_STATIC_TPDM)
+	/*
+	 * Static sources have no tpdm_drvdata register datasets. Their sizes
+	 * are described directly in DT for the downstream aggregator.
+	 */
+	if (of_device_is_compatible(csdev->dev.parent->of_node,
+				    "qcom,coresight-static-tpdm")) {
+		bool dsb, cmb;
+
+		dsb = !of_property_read_u32(csdev->dev.parent->of_node,
+					    "qcom,dsb-element-bits", &drvdata->dsb_esize);
+		cmb = !of_property_read_u32(csdev->dev.parent->of_node,
+					    "qcom,cmb-element-bits", &drvdata->cmb_esize);
+		return dsb || cmb ? 0 : -EINVAL;
+	}
+#endif
+	tpdm_data = dev_get_drvdata(csdev->dev.parent);
 
 	if (tpdm_data->dsb) {
 		rc = fwnode_property_read_u32(dev_fwnode(csdev->dev.parent),
