@@ -104,6 +104,7 @@ static DEFINE_IDA(port_ida);
 
 struct qcom_geni_device_data {
 	bool console;
+	bool legacy_fifo;
 	enum geni_se_xfer_mode mode;
 };
 
@@ -564,6 +565,9 @@ static void qcom_geni_serial_console_write(struct console *co, const char *s,
 		uart_port_unlock_irqrestore(uport, flags);
 }
 
+#endif /* CONFIG_SERIAL_QCOM_GENI_CONSOLE */
+
+#if defined(CONFIG_SERIAL_QCOM_GENI_CONSOLE) || defined(CONFIG_SERIAL_QCOM_GENI_LEGACY_HS)
 static void handle_rx_console(struct uart_port *uport, u32 bytes, bool drop)
 {
 	u32 i;
@@ -605,7 +609,7 @@ static void handle_rx_console(struct uart_port *uport, u32 bytes, bool drop)
 {
 
 }
-#endif /* CONFIG_SERIAL_QCOM_GENI_CONSOLE */
+#endif /* console or legacy FIFO */
 
 static void handle_rx_uart(struct uart_port *uport, u32 bytes)
 {
@@ -1608,7 +1612,9 @@ static int geni_serial_resource_init(struct qcom_geni_serial_port *port)
 {
 	int ret;
 
-	port->se.clk = devm_clk_get(port->se.dev, "se");
+	const char *clkname = port->dev_data->legacy_fifo ? "se-clk" : "se";
+
+	port->se.clk = devm_clk_get(port->se.dev, clkname);
 	if (IS_ERR(port->se.clk)) {
 		ret = PTR_ERR(port->se.clk);
 		dev_err(port->se.dev, "Err getting SE Core clk %d\n", ret);
@@ -1627,7 +1633,7 @@ static int geni_serial_resource_init(struct qcom_geni_serial_port *port)
 	if (ret)
 		return ret;
 
-	ret = devm_pm_opp_set_clkname(port->se.dev, "se");
+	ret = devm_pm_opp_set_clkname(port->se.dev, clkname);
 	if (ret)
 		return ret;
 
@@ -1715,6 +1721,25 @@ static const struct uart_ops qcom_geni_uart_pops = {
 	.pm = qcom_geni_serial_pm,
 };
 
+#if IS_ENABLED(CONFIG_SERIAL_QCOM_GENI_LEGACY_HS)
+static const struct uart_ops qcom_geni_legacy_fifo_pops = {
+	.tx_empty = qcom_geni_serial_tx_empty,
+	.stop_tx = qcom_geni_serial_stop_tx_fifo,
+	.start_tx = qcom_geni_serial_start_tx_fifo,
+	.start_rx = qcom_geni_serial_start_rx_fifo,
+	.stop_rx = qcom_geni_serial_stop_rx_fifo,
+	.set_termios = qcom_geni_serial_set_termios,
+	.startup = qcom_geni_serial_startup,
+	.request_port = qcom_geni_serial_request_port,
+	.config_port = qcom_geni_serial_config_port,
+	.shutdown = qcom_geni_serial_shutdown,
+	.type = qcom_geni_serial_get_type,
+	.set_mctrl = qcom_geni_serial_set_mctrl,
+	.get_mctrl = qcom_geni_serial_get_mctrl,
+	.pm = qcom_geni_serial_pm,
+};
+#endif
+
 static int qcom_geni_serial_probe(struct platform_device *pdev)
 {
 	int ret = 0;
@@ -1753,6 +1778,10 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 
 	uport->dev = &pdev->dev;
 	port->dev_data = data;
+#if IS_ENABLED(CONFIG_SERIAL_QCOM_GENI_LEGACY_HS)
+	if (data->legacy_fifo)
+		uport->ops = &qcom_geni_legacy_fifo_pops;
+#endif
 	port->se.dev = &pdev->dev;
 	port->se.wrapper = dev_get_drvdata(pdev->dev.parent);
 
@@ -1888,6 +1917,13 @@ static const struct qcom_geni_device_data qcom_geni_uart_data = {
 	.mode = GENI_SE_DMA,
 };
 
+#if IS_ENABLED(CONFIG_SERIAL_QCOM_GENI_LEGACY_HS)
+static const struct qcom_geni_device_data qcom_geni_legacy_hs_data = {
+	.legacy_fifo = true,
+	.mode = GENI_SE_FIFO,
+};
+#endif
+
 static const struct dev_pm_ops qcom_geni_serial_pm_ops = {
 	SYSTEM_SLEEP_PM_OPS(qcom_geni_serial_suspend, qcom_geni_serial_resume)
 };
@@ -1901,6 +1937,12 @@ static const struct of_device_id qcom_geni_serial_match_table[] = {
 		.compatible = "qcom,geni-uart",
 		.data = &qcom_geni_uart_data,
 	},
+#if IS_ENABLED(CONFIG_SERIAL_QCOM_GENI_LEGACY_HS)
+	{
+		.compatible = "qcom,msm-geni-serial-hs",
+		.data = &qcom_geni_legacy_hs_data,
+	},
+#endif
 	{}
 };
 MODULE_DEVICE_TABLE(of, qcom_geni_serial_match_table);

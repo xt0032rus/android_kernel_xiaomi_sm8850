@@ -918,6 +918,14 @@ config SERIAL_QCOM_GENI
 	depends on QCOM_GENI_SE
 	select SERIAL_CORE
 
+config SERIAL_QCOM_GENI_LEGACY_HS
+	bool "Experimental legacy Qualcomm GENI high-speed UART"
+	depends on SERIAL_QCOM_GENI=y
+	help
+	  Bind qcom,msm-geni-serial-hs using the GENI FIFO path.
+	  Legacy vendor wakeup-byte and suspend properties are not supported.
+	  Hardware validation is required before deployment.
+
 config SERIAL_QCOM_GENI_CONSOLE
 	bool "QCOM GENI Serial Console support"
 	depends on SERIAL_QCOM_GENI
