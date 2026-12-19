@@ -330,5 +330,4 @@ void qcom_io_pgtable_alloc_exit(void)
 	shrinker_free(io_pgtable_alloc_shrinker);
 }
 
-/* The page pool must be registered before any SMMU domains use it. */
-subsys_initcall(qcom_io_pgtable_alloc_init);
+/* Initialized by qcom_iommu_util before clients can use the pool. */

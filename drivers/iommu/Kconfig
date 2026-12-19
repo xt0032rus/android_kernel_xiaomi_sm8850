@@ -404,3 +404,11 @@ endif # IOMMU_SUPPORT
 config QCOM_LAZY_MAPPING
 	tristate "Qualcomm reference counted IOMMU mappings"
 	depends on IOMMU_API && DMA_SHARED_BUFFER
+
+config IOMMU_IO_PGTABLE_FAST
+	bool "Qualcomm fast ARM page tables"
+	depends on ARM64 && IOMMU_DMA
+
+config QCOM_IOMMU_UTIL
+	bool "Qualcomm IOMMU extensions"
+	depends on IOMMU_API
