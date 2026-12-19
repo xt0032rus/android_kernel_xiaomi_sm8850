@@ -569,8 +569,16 @@ struct tsens_context {
  * @debug: pointer to debugfs dentry for tsens controller
  * @sensor: list of sensors attached to this device
  */
+struct tsens_wake_irq {
+	int irq;
+	bool enabled;
+	bool suspended;
+};
+
 struct tsens_priv {
 	struct device			*dev;
+	struct tsens_wake_irq wake_irqs[3];
+	unsigned int num_wake_irqs;
 	u32				num_sensors;
 	struct regmap			*tm_map;
 	struct regmap			*srot_map;

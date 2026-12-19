@@ -30,3 +30,5 @@ qti_qmi_sensor_v2-y := qmi_sensors_v2.o thermal_sensor_service_v02.o
 
 # Myron vendor and recovery modules
 obj-$(CONFIG_MYRON_VENDOR_PORTS) += lmh_stats.o
+
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += qti_thermal_vendor_hooks.o

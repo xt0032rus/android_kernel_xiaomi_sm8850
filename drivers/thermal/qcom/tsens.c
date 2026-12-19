@@ -19,6 +19,7 @@
 #include <linux/slab.h>
 #include <linux/suspend.h>
 #include <linux/thermal.h>
+#include <trace/hooks/thermal.h>
 #include "../thermal_hwmon.h"
 #include "tsens.h"
 
@@ -1084,24 +1085,53 @@ static int tsens_get_temp(struct thermal_zone_device *tz, int *temp)
 	return priv->ops->get_temp(s, temp);
 }
 
+static void tsens_restore_wake_irqs(struct tsens_priv *priv)
+{
+	int i;
+
+	for (i = 0; i < priv->num_wake_irqs; i++) {
+		struct tsens_wake_irq *wake = &priv->wake_irqs[i];
+
+		if (wake->suspended && !enable_irq_wake(wake->irq)) {
+			wake->enabled = true;
+			wake->suspended = false;
+		}
+	}
+}
+
 static int  __maybe_unused tsens_suspend(struct device *dev)
 {
 	struct tsens_priv *priv = dev_get_drvdata(dev);
+	int i, wakeable = 1, ret = 0;
 
+	trace_android_vh_thermal_pm_notify_suspend(NULL, &wakeable);
+	if (!wakeable) {
+		for (i = 0; i < priv->num_wake_irqs; i++) {
+			struct tsens_wake_irq *wake = &priv->wake_irqs[i];
+
+			if (wake->enabled && !disable_irq_wake(wake->irq)) {
+				wake->enabled = false;
+				wake->suspended = true;
+			}
+		}
+	}
 	if (priv->ops && priv->ops->suspend)
-		return priv->ops->suspend(priv);
-
-	return 0;
+		ret = priv->ops->suspend(priv);
+	if (ret)
+		tsens_restore_wake_irqs(priv);
+	return ret;
 }
 
 static int __maybe_unused tsens_resume(struct device *dev)
 {
 	struct tsens_priv *priv = dev_get_drvdata(dev);
 
-	if (priv->ops && priv->ops->resume)
-		return priv->ops->resume(priv);
+	int ret = 0;
 
-	return 0;
+	if (priv->ops && priv->ops->resume)
+		ret = priv->ops->resume(priv);
+	tsens_restore_wake_irqs(priv);
+	return ret;
 }
 
 static SIMPLE_DEV_PM_OPS(tsens_pm_ops, tsens_suspend, tsens_resume);
@@ -1171,6 +1201,14 @@ static const struct thermal_zone_device_ops tsens_of_ops = {
 	.set_trips = tsens_set_trips,
 };
 
+static void tsens_release_wake_irq(void *data)
+{
+	struct tsens_wake_irq *wake = data;
+
+	if (wake->enabled)
+		disable_irq_wake(wake->irq);
+}
+
 static int tsens_register_irq(struct tsens_priv *priv, char *irqname,
 			      irq_handler_t thread_fn)
 {
@@ -1204,8 +1242,16 @@ static int tsens_register_irq(struct tsens_priv *priv, char *irqname,
 		if (ret)
 			dev_err(&pdev->dev, "%s: failed to get irq\n",
 				__func__);
-		else
-			enable_irq_wake(irq);
+		else if (priv->num_wake_irqs < ARRAY_SIZE(priv->wake_irqs) &&
+			 !enable_irq_wake(irq)) {
+			struct tsens_wake_irq *wake = &priv->wake_irqs[priv->num_wake_irqs++];
+
+			wake->irq = irq;
+			wake->enabled = true;
+			ret = devm_add_action_or_reset(priv->dev, tsens_release_wake_irq, wake);
+			if (ret)
+				wake->enabled = false;
+		}
 	}
 
 	put_device(&pdev->dev);
