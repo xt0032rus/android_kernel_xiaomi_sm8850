@@ -52,3 +52,8 @@ obj-$(CONFIG_QCOM_SECURE_BUFFER) += secure_buffer.o
 obj-y += mem_buf/
 
 obj-$(CONFIG_MEM_PROT) += mem-prot.o
+
+obj-$(CONFIG_QCOM_WCD_USBSS_I2C) += wcd_usbss_i2c.o
+wcd_usbss_i2c-y := wcd-usbss-regmap.o wcd-usbss-tables.o wcd-usbss-utils.o wcd939x-i2c.o
+obj-$(CONFIG_QCOM_FSA4480_I2C) += fsa4480_i2c.o
+fsa4480_i2c-y := fsa4480-i2c.o

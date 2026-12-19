@@ -366,3 +366,13 @@ config MEM_PROT
 	depends on ARCH_QCOM && QCOM_SCM
 	help
 	  Manage dynamically protected DDR pools for Qualcomm clients.
+
+config QCOM_WCD_USBSS_I2C
+	tristate "Qualcomm WCD USB switch"
+	depends on TYPEC && I2C
+	select REGMAP_I2C
+
+config QCOM_FSA4480_I2C
+	tristate "FSA4480 USB switch"
+	depends on TYPEC && I2C
+	select REGMAP_I2C

@@ -201,3 +201,7 @@ config USB_DWC3_GENERIC_PLAT
 	  Say 'Y' or 'M' here if your platform integrates DWC3 in a similar way.
 
 endif
+
+config USB_DWC3_MSM
+	tristate "Qualcomm MSM DWC3 glue"
+	depends on USB_DWC3 && ARCH_QCOM
