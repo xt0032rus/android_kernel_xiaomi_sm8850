@@ -12,6 +12,7 @@
 #include <linux/slab.h>
 #include <linux/soc/qcom/smem.h>
 #include <linux/soc/qcom/socinfo.h>
+#include <soc/qcom/socinfo.h>
 #include <linux/string.h>
 #include <linux/stringify.h>
 #include <linux/sys_soc.h>
@@ -782,6 +783,52 @@ static void socinfo_debugfs_init(struct qcom_socinfo *qcom_socinfo,
 }
 static void socinfo_debugfs_exit(struct qcom_socinfo *qcom_socinfo) {  }
 #endif /* CONFIG_DEBUG_FS */
+
+/* Subpart data is stored in the socinfo SMEM item. */
+int socinfo_get_part_count(enum subset_part_type part)
+{
+	if (part <= PART_UNKNOWN || part >= NUM_PARTS_MAX)
+		return -EINVAL;
+	/* The legacy interface exposes one entry per part. */
+	return 1;
+}
+EXPORT_SYMBOL_GPL(socinfo_get_part_count);
+
+int socinfo_get_subpart_info(enum subset_part_type part, u32 *part_info,
+			     u32 num_parts)
+{
+	struct socinfo *info;
+	size_t size, offset;
+	u32 count, fmt;
+
+	if (!part_info || !num_parts || socinfo_get_part_count(part) < 0)
+		return -EINVAL;
+
+	info = qcom_smem_get(QCOM_SMEM_HOST_ANY, SMEM_HW_SW_BUILD_ID, &size);
+	if (IS_ERR(info))
+		return PTR_ERR(info);
+	if (size < offsetofend(struct socinfo, nsubset_parts_array_offset))
+		return -EINVAL;
+
+	fmt = le32_to_cpu(info->fmt);
+	if (fmt < SOCINFO_VERSION(0, 14))
+		return -EOPNOTSUPP;
+	count = le32_to_cpu(info->num_subset_parts);
+	if (part >= count)
+		return -EINVAL;
+	if (fmt >= SOCINFO_VERSION(0, 21)) {
+		if (size < offsetofend(struct socinfo, nsubpart_feat_array_offset))
+			return -EINVAL;
+		offset = le32_to_cpu(info->nsubpart_feat_array_offset);
+	} else {
+		offset = le32_to_cpu(info->nsubset_parts_array_offset);
+	}
+	if (!offset || offset > size || (size - offset) / sizeof(u32) <= part)
+		return -EINVAL;
+	*part_info = get_unaligned_le32((u8 *)info + offset + part * sizeof(u32));
+	return 0;
+}
+EXPORT_SYMBOL_GPL(socinfo_get_subpart_info);
 
 static int qcom_socinfo_probe(struct platform_device *pdev)
 {
