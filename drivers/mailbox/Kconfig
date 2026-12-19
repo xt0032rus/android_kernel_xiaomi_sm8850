@@ -391,3 +391,10 @@ config RISCV_SBI_MPXY_MBOX
 	  If unsure say N.
 
 endif
+
+config MSM_QMP_MYRON
+	tristate "Qualcomm MSM QMP mailbox"
+	depends on MAILBOX && QCOM_SMEM && OF
+	help
+	  Shared-memory QMP mailbox controller for Myron. The AOSS shim
+	  variant is not supported by this adaptation.
