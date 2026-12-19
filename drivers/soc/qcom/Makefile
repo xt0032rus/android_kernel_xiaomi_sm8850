@@ -71,6 +71,7 @@ obj-$(CONFIG_QCOM_PMIC_ECID) += qcom-pmic-ecid.o
 obj-$(CONFIG_QCOM_VADJ) += qcom_voltage_adj.o
 
 obj-$(CONFIG_QCOM_DEBUG_SYMBOL) += debug_symbol.o
+obj-$(CONFIG_QCOM_CDSPRM) += cdsprm.o
 obj-$(CONFIG_QCOM_VA_MINIDUMP) += qcom_va_minidump.o
 obj-$(CONFIG_QCOM_MINIDUMP) += minidump.o
 minidump-objs += minidump_log.o msm_minidump.o

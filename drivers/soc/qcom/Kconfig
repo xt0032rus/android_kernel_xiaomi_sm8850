@@ -419,6 +419,12 @@ config QCOM_DEBUG_SYMBOL
 	tristate "Qualcomm debug symbol lookup"
 	depends on ANDROID_DEBUG_KINFO && KALLSYMS
 
+config QCOM_CDSPRM
+	tristate "Qualcomm CDSP request manager"
+	depends on RPMSG && THERMAL && PM && OF && ARM64
+	help
+	  Handle CDSP resource requests over RPMsg.
+
 config QCOM_MINIDUMP
 	tristate "Qualcomm minidump support"
 	depends on QCOM_SMEM || GUNYAH
