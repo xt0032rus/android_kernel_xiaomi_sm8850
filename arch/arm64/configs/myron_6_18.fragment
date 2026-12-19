@@ -129,3 +129,7 @@ CONFIG_QCOM_SPSS=m
 # Qualcomm watchdog event handling
 CONFIG_ARM_SDE_INTERFACE=y
 CONFIG_QCOM_SDEI=m
+
+# Gunyah IPC Router and PCIe wake controller
+CONFIG_QRTR_GUNYAH=m
+CONFIG_QCOM_PCIE_PDC=m
