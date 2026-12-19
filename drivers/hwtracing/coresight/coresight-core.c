@@ -624,6 +624,8 @@ struct coresight_device *coresight_get_sink_by_id(u32 id)
 	return dev ? to_coresight_device(dev) : NULL;
 }
 
+EXPORT_SYMBOL_GPL(coresight_get_sink_by_id);
+
 /**
  * coresight_get_ref- Helper function to increase reference count to module
  * and device.

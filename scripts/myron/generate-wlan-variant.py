@@ -38,9 +38,15 @@ template = template.replace("qca_cld3_peach_v2", name)
 chipdir, apidir = ("kiwi", "kiwi/v2") if args.chip == "kiwi-v2" else ("wcn7750", "wcn7750/v1")
 template = template.replace("api/hw/peach/v2", "api/hw/" + apidir)
 template = template.replace("-I$(src)/cmn/hal/wifi3.0/peach", "-I$(src)/cmn/hal/wifi3.0/" + chipdir)
-for source in sorted(removed):
-    obj = source[:-2] + ".o"
-    template = re.sub(r"(?m)^[ \t]*" + re.escape(obj) + r" \\\n", "", template)
+pattern = r"(?m)^" + name + r"-y := ([\s\S]*?)(?=\n\n)"
+match = re.search(pattern, template)
+if not match:
+    raise ValueError("Missing module source list")
+objects = re.findall(r"[\w./+-]+\.o", match.group(1))
+removed_objects = {source[:-2] + ".o" for source in removed}
+objects = [obj for obj in objects if obj not in removed_objects]
+replacement = name + "-y := " + (" " + chr(92) + "\n\t").join(objects)
+template = template[:match.start()] + replacement + template[match.end():]
 marker = "\nquiet_cmd_canoe_features"
 extra = "".join("\n" + name + "-y += " + src[:-2] + ".o" for src in sorted(added))
 assert marker in template

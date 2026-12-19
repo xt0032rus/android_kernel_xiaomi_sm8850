@@ -1250,6 +1250,10 @@ static struct etr_buf *tmc_etr_get_sysfs_buffer(struct coresight_device *csdev)
 	 * with the lock released.
 	 */
 	raw_spin_lock_irqsave(&drvdata->spinlock, flags);
+	if (drvdata->secure_busy) {
+		raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
+		return ERR_PTR(-EBUSY);
+	}
 
 	/*
 	 * If the ETR is already enabled, continue with the existing buffer.
@@ -1270,7 +1274,7 @@ static struct etr_buf *tmc_etr_get_sysfs_buffer(struct coresight_device *csdev)
 		raw_spin_lock_irqsave(&drvdata->spinlock, flags);
 	}
 
-	if (drvdata->reading || coresight_get_mode(csdev) == CS_MODE_PERF) {
+	if (drvdata->secure_busy || drvdata->reading || coresight_get_mode(csdev) == CS_MODE_PERF) {
 		ret = -EBUSY;
 		goto out;
 	}
@@ -1310,7 +1314,7 @@ static int tmc_enable_etr_sink_sysfs(struct coresight_device *csdev)
 	 * Since the sysfs buffer allocation and the hardware enablement is not
 	 * in the same critical region, it's possible to race with the perf.
 	 */
-	if (coresight_get_mode(csdev) == CS_MODE_PERF) {
+	if (drvdata->secure_busy || coresight_get_mode(csdev) == CS_MODE_PERF) {
 		drvdata->sysfs_buf = NULL;
 		raw_spin_unlock_irqrestore(&drvdata->spinlock, flags);
 
@@ -1756,8 +1760,8 @@ static int tmc_enable_etr_sink_perf(struct coresight_device *csdev, void *data)
 	struct etr_perf_buffer *etr_perf = etm_perf_sink_config(handle);
 
 	raw_spin_lock_irqsave(&drvdata->spinlock, flags);
-	 /* Don't use this sink if it is already claimed by sysFS */
-	if (coresight_get_mode(csdev) == CS_MODE_SYSFS) {
+	/* Secure ETR owns the hardware while its reservation is active. */
+	if (drvdata->secure_busy || coresight_get_mode(csdev) == CS_MODE_SYSFS) {
 		rc = -EBUSY;
 		goto unlock_out;
 	}

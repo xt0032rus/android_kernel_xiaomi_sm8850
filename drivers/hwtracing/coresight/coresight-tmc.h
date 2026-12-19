@@ -254,6 +254,7 @@ struct tmc_drvdata {
 	raw_spinlock_t		spinlock;
 	pid_t			pid;
 	bool			reading;
+	bool			secure_busy;
 	bool			stop_on_flush;
 	union {
 		char		*buf;		/* TMC ETB */
