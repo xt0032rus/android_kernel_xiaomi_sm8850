@@ -92,3 +92,5 @@ obj-$(CONFIG_QCOM_RAMDUMP) += qcom_ramdump.o
 obj-$(CONFIG_QTI_PMIC_GLINK_DEBUG) += pmic-glink-debug.o
 
 obj-$(CONFIG_QCOM_LOGBUF_BOOTLOG) += qcom_logbuf_boot_log.o
+
+obj-$(CONFIG_QCOM_MSM_EUD) += eud.o

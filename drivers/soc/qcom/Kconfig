@@ -472,3 +472,10 @@ config QCOM_LOGBUF_BOOTLOG
 	depends on QCOM_MINIDUMP
 	help
 	  Retain a bounded copy of the kernel boot log for minidump.
+
+config QCOM_MSM_EUD
+	tristate "Qualcomm MSM embedded USB debugger"
+	depends on ARCH_QCOM && QCOM_SCM && EXTCON && SERIAL_CORE && GENERIC_PHY
+	help
+	  Support the vendor qcom,msm-eud device and its UART interface.
+	  This driver uses the vendor extcon binding.
