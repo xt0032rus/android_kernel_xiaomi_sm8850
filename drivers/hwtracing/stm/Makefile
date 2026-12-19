@@ -18,3 +18,6 @@ obj-$(CONFIG_STM_SOURCE_FTRACE)		+= stm_ftrace.o
 stm_console-y		:= console.o
 stm_heartbeat-y		:= heartbeat.o
 stm_ftrace-y		:= ftrace.o
+
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += stm_p_ost.o
+stm_p_ost-y := p_ost.o
