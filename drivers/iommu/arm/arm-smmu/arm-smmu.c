@@ -29,6 +29,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/qcom-iommu-util.h>
+#include <linux/qcom-io-pgtable.h>
 #include <linux/of_address.h>
 #include <linux/pci.h>
 #include <linux/platform_device.h>
@@ -703,6 +704,14 @@ void arm_smmu_write_context_bank(struct arm_smmu_device *smmu, int idx)
 	if (smmu->myron_splash && cfg == &smmu->myron_splash->domain.cfg)
 		reg &= ~ARM_SMMU_SCTLR_CFIE;
 #endif
+	if (cfg->myron_fault_model >= 0) {
+		if (cfg->myron_fault_model & QCOM_IOMMU_FAULT_MODEL_NO_CFRE)
+			reg &= ~ARM_SMMU_SCTLR_CFRE;
+		if (stage1 && !(cfg->myron_fault_model & QCOM_IOMMU_FAULT_MODEL_NO_STALL))
+			reg |= ARM_SMMU_SCTLR_CFCFG;
+		if (cfg->myron_fault_model & QCOM_IOMMU_FAULT_MODEL_HUPCF)
+			reg |= ARM_SMMU_SCTLR_HUPCF;
+	}
 	if (stage1)
 		reg |= ARM_SMMU_SCTLR_S1_ASIDPNE;
 	if (IS_ENABLED(CONFIG_CPU_BIG_ENDIAN))
@@ -874,7 +883,23 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 	if (smmu_domain->pgtbl_quirks)
 		pgtbl_cfg.quirks |= smmu_domain->pgtbl_quirks;
 
-	pgtbl_ops = alloc_io_pgtable_ops(fmt, &pgtbl_cfg, smmu_domain);
+	if (smmu_domain->secure_vmid != VMID_INVAL) {
+		struct qcom_io_pgtable_info info = {
+			.cfg = pgtbl_cfg,
+			.vmid = smmu_domain->secure_vmid,
+			.iommu_tlb_ops = &qcom_adreno_tlb_ops,
+		};
+
+		if (fmt != ARM_64_LPAE_S1) {
+			ret = -EOPNOTSUPP;
+			goto out_clear_smmu;
+		}
+		pgtbl_ops = qcom_alloc_io_pgtable_ops(QCOM_ARM_64_LPAE_S1,
+						     &info, smmu_domain);
+		pgtbl_cfg = info.cfg;
+	} else {
+		pgtbl_ops = alloc_io_pgtable_ops(fmt, &pgtbl_cfg, smmu_domain);
+	}
 	if (!pgtbl_ops) {
 		ret = -ENOMEM;
 		goto out_clear_smmu;
@@ -889,7 +914,10 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 		else
 			ret = myron_map_scanout(pgtbl_ops);
 		if (ret) {
-			free_io_pgtable_ops(pgtbl_ops);
+			if (smmu_domain->secure_vmid != VMID_INVAL)
+				qcom_free_io_pgtable_ops(pgtbl_ops);
+			else
+				free_io_pgtable_ops(pgtbl_ops);
 			goto out_clear_smmu;
 		}
 	}
@@ -976,7 +1004,10 @@ static void arm_smmu_destroy_domain_context(struct arm_smmu_domain *smmu_domain)
 		devm_free_irq(smmu->dev, irq, smmu_domain);
 	}
 
-	free_io_pgtable_ops(smmu_domain->pgtbl_ops);
+	if (smmu_domain->secure_vmid != VMID_INVAL)
+		qcom_free_io_pgtable_ops(smmu_domain->pgtbl_ops);
+	else
+		free_io_pgtable_ops(smmu_domain->pgtbl_ops);
 	__arm_smmu_free_bitmap(smmu->context_map, cfg->cbndx);
 
 	arm_smmu_rpm_put(smmu);
@@ -1010,7 +1041,11 @@ static struct iommu_domain *arm_smmu_domain_alloc_paging(struct device *dev)
 	}
 
 	mutex_init(&smmu_domain->init_mutex);
+	smmu_domain->cfg.myron_fault_model = -1;
+	smmu_domain->secure_vmid = VMID_INVAL;
 	spin_lock_init(&smmu_domain->cb_lock);
+	spin_lock_init(&smmu_domain->iopt_free_lock);
+	INIT_LIST_HEAD(&smmu_domain->iopt_free_pages);
 	smmu_domain->domain.pgsize_bitmap = smmu->pgsize_bitmap;
 
 	return &smmu_domain->domain;
@@ -1390,11 +1425,33 @@ static void arm_smmu_flush_iotlb_all(struct iommu_domain *domain)
 {
 	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
 	struct arm_smmu_device *smmu = smmu_domain->smmu;
+	struct page *page, *tmp;
+	unsigned long flags;
+	LIST_HEAD(pages);
 
-	if (smmu_domain->flush_ops) {
+	if (READ_ONCE(smmu_domain->skip_tlb_management))
+		return;
+
+	/* Pages queued before this invalidation can be released after it. */
+	spin_lock_irqsave(&smmu_domain->iopt_free_lock, flags);
+	list_splice_init(&smmu_domain->iopt_free_pages, &pages);
+	spin_unlock_irqrestore(&smmu_domain->iopt_free_lock, flags);
+
+	if (smmu_domain->flush_ops && smmu) {
 		arm_smmu_rpm_get(smmu);
 		smmu_domain->flush_ops->tlb_flush_all(smmu_domain);
 		arm_smmu_rpm_put(smmu);
+	} else if (!list_empty(&pages)) {
+		/* Do not free page tables while the hardware may still use them. */
+		spin_lock_irqsave(&smmu_domain->iopt_free_lock, flags);
+		list_splice(&pages, &smmu_domain->iopt_free_pages);
+		spin_unlock_irqrestore(&smmu_domain->iopt_free_lock, flags);
+		return;
+	}
+
+	list_for_each_entry_safe(page, tmp, &pages, lru) {
+		list_del(&page->lru);
+		qcom_io_pgtable_free_page(page);
 	}
 }
 
@@ -1403,6 +1460,11 @@ static void arm_smmu_iotlb_sync(struct iommu_domain *domain,
 {
 	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
 	struct arm_smmu_device *smmu = smmu_domain->smmu;
+
+	if (smmu_domain->secure_vmid != VMID_INVAL) {
+		arm_smmu_flush_iotlb_all(domain);
+		return;
+	}
 
 	if (!smmu)
 		return;
@@ -1796,6 +1858,85 @@ int qcom_iommu_enable_s1_translation(struct iommu_domain *domain)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(qcom_iommu_enable_s1_translation);
+
+static int myron_smmu_domain_number(struct iommu_domain *domain, bool asid)
+{
+	struct arm_smmu_domain *smmu_domain;
+	int ret;
+
+	if (!domain || domain->ops != arm_smmu_ops.default_domain_ops)
+		return -EOPNOTSUPP;
+	smmu_domain = to_smmu_domain(domain);
+	mutex_lock(&smmu_domain->init_mutex);
+	ret = !smmu_domain->smmu ? -EINVAL :
+		(asid ? smmu_domain->cfg.asid : smmu_domain->cfg.cbndx);
+	mutex_unlock(&smmu_domain->init_mutex);
+	return ret;
+}
+
+int qcom_iommu_get_context_bank_nr(struct iommu_domain *domain)
+{
+	return myron_smmu_domain_number(domain, false);
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_get_context_bank_nr);
+
+int qcom_iommu_get_asid_nr(struct iommu_domain *domain)
+{
+	return myron_smmu_domain_number(domain, true);
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_get_asid_nr);
+
+int qcom_iommu_set_secure_vmid(struct iommu_domain *domain, enum vmid vmid)
+{
+	struct arm_smmu_domain *smmu_domain;
+	int ret = 0;
+
+	if (!domain || domain->ops != arm_smmu_ops.default_domain_ops)
+		return -EOPNOTSUPP;
+	if (vmid <= 0 || vmid >= VMID_LAST || vmid == VMID_HLOS)
+		return -EINVAL;
+	smmu_domain = to_smmu_domain(domain);
+	mutex_lock(&smmu_domain->init_mutex);
+	if (smmu_domain->smmu || smmu_domain->secure_vmid != VMID_INVAL)
+		ret = -EPERM;
+	else
+		smmu_domain->secure_vmid = vmid;
+	mutex_unlock(&smmu_domain->init_mutex);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_set_secure_vmid);
+
+int qcom_skip_tlb_management(struct device *dev, bool skip)
+{
+	struct iommu_domain *domain = iommu_get_domain_for_dev(dev);
+
+	if (!domain || domain->ops != arm_smmu_ops.default_domain_ops)
+		return -EOPNOTSUPP;
+	WRITE_ONCE(to_smmu_domain(domain)->skip_tlb_management, skip);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(qcom_skip_tlb_management);
+
+int qcom_iommu_set_fault_model(struct iommu_domain *domain, int model)
+{
+	struct arm_smmu_domain *smmu_domain;
+	int ret = 0;
+
+	if (!domain || domain->ops != arm_smmu_ops.default_domain_ops)
+		return -EOPNOTSUPP;
+	if (model & ~(QCOM_IOMMU_FAULT_MODEL_NON_FATAL | QCOM_IOMMU_FAULT_MODEL_NO_CFRE |
+		      QCOM_IOMMU_FAULT_MODEL_NO_STALL | QCOM_IOMMU_FAULT_MODEL_HUPCF))
+		return -EINVAL;
+	smmu_domain = to_smmu_domain(domain);
+	mutex_lock(&smmu_domain->init_mutex);
+	if (smmu_domain->smmu)
+		ret = -EPERM;
+	else
+		smmu_domain->cfg.myron_fault_model = model;
+	mutex_unlock(&smmu_domain->init_mutex);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_set_fault_model);
 
 int qcom_iommu_get_fault_ids(struct iommu_domain *domain,
 			    struct qcom_iommu_fault_ids *ids)

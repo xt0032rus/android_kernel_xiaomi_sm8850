@@ -356,6 +356,7 @@ enum arm_smmu_context_fmt {
 };
 
 struct arm_smmu_cfg {
+	int myron_fault_model;
 	u8				cbndx;
 	u8				irptndx;
 	union {
@@ -382,6 +383,10 @@ enum arm_smmu_domain_stage {
 };
 
 struct arm_smmu_domain {
+	int secure_vmid;
+	bool skip_tlb_management;
+	spinlock_t			iopt_free_lock;
+	struct list_head			iopt_free_pages;
 	/* Vendor mapping modes require additional SMMU support. */
 	bool myron_mapping_unsupported;
 	struct arm_smmu_device		*smmu;
@@ -394,6 +399,8 @@ struct arm_smmu_domain {
 	spinlock_t			cb_lock; /* Serialises ATS1* ops and TLB syncs */
 	struct iommu_domain		domain;
 };
+
+extern const struct qcom_iommu_flush_ops qcom_adreno_tlb_ops;
 
 struct arm_smmu_master_cfg {
 	struct arm_smmu_device		*smmu;
