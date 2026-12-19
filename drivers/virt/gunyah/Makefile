@@ -14,3 +14,11 @@ obj-$(CONFIG_GUNYAH_IOEVENTFD) += gunyah_ioeventfd.o
 obj-$(CONFIG_GH_DBL) += gh_dbl.o
 
 obj-$(CONFIG_GH_MEM_NOTIFIER) += gh_mem_notifier.o
+
+# Vendor clients use the upstream Gunyah resource manager.
+ccflags-y += -I$(srctree)
+obj-$(CONFIG_GH_MSGQ) += gh_msgq.o
+obj-$(CONFIG_GH_RM_DRV) += gh_rm_drv.o
+gh_rm_drv-y := gh_rm_core.o gh_rm_iface.o gh_devices.o
+obj-$(CONFIG_GH_ARM64_DRV) += gh_arm_drv.o
+gh_arm_drv-y := myron_arm_gh_arm.o myron_arm_irq.o myron_arm_reset.o

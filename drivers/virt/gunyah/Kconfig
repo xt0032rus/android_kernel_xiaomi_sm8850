@@ -74,3 +74,16 @@ config GH_DBL
 config GH_MEM_NOTIFIER
 	tristate "Qualcomm Gunyah memory notifier"
 	depends on GUNYAH
+
+config GH_MSGQ
+	tristate "Qualcomm vendor Gunyah message queue"
+	depends on ARM64 && GUNYAH_HYPERCALLS && GH_DBL
+
+config GH_RM_DRV
+	tristate "Qualcomm vendor Gunyah resource manager"
+	depends on GUNYAH && GH_MSGQ
+	depends on QCOM_SCM && QCOM_SECURE_BUFFER
+
+config GH_ARM64_DRV
+	tristate "Qualcomm vendor Gunyah ARM64 support"
+	depends on ARM64 && GH_RM_DRV
