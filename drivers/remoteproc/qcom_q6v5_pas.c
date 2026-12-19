@@ -46,6 +46,7 @@ struct qcom_pas_data {
 	unsigned int minidump_id;
 	bool auto_boot;
 	bool decrypt_shutdown;
+	bool named_supplies;
 
 	char **proxy_pd_names;
 
@@ -61,6 +62,12 @@ struct qcom_pas_data {
 	int region_assign_vmid;
 };
 
+struct qcom_pas_supply {
+	struct regulator *reg;
+	u32 voltage;
+	u32 load;
+};
+
 struct qcom_pas {
 	struct device *dev;
 	struct rproc *rproc;
@@ -72,6 +79,9 @@ struct qcom_pas {
 
 	struct regulator *cx_supply;
 	struct regulator *px_supply;
+	struct qcom_pas_supply *supplies;
+	int supply_count;
+	int supplies_enabled;
 
 	struct device *proxy_pds[3];
 
@@ -263,6 +273,88 @@ release_dtb_firmware:
 	return ret;
 }
 
+/* Canoe describes proxy votes with reg-names and <name>-uV-uA. */
+static int qcom_pas_init_named_supplies(struct qcom_pas *pas)
+{
+	struct device_node *np = pas->dev->of_node;
+	int count, i;
+
+	count = of_property_count_strings(np, "reg-names");
+	if (count <= 0)
+		return count ? count : -EINVAL;
+	pas->supplies = devm_kcalloc(pas->dev, count, sizeof(*pas->supplies),
+				      GFP_KERNEL);
+	if (!pas->supplies)
+		return -ENOMEM;
+	pas->supply_count = count;
+	for (i = 0; i < count; i++) {
+		struct qcom_pas_supply *supply = &pas->supplies[i];
+		const char *name;
+		char property[64];
+		u32 values[2];
+		int ret;
+
+		ret = of_property_read_string_index(np, "reg-names", i, &name);
+		if (ret)
+			return ret;
+		supply->reg = devm_regulator_get(pas->dev, name);
+		if (IS_ERR(supply->reg))
+			return PTR_ERR(supply->reg);
+		if (snprintf(property, sizeof(property), "%s-uV-uA", name) >=
+		    sizeof(property))
+			return -EINVAL;
+		if (!of_find_property(np, property, NULL))
+			continue;
+		ret = of_property_read_u32_array(np, property, values, ARRAY_SIZE(values));
+		if (ret)
+			return ret;
+		supply->voltage = values[0];
+		supply->load = values[1];
+	}
+	return 0;
+}
+
+static void qcom_pas_disable_named_supplies(struct qcom_pas *pas)
+{
+	while (pas->supplies_enabled) {
+		struct qcom_pas_supply *supply = &pas->supplies[--pas->supplies_enabled];
+
+		regulator_disable(supply->reg);
+		regulator_set_voltage(supply->reg, 0, INT_MAX);
+		regulator_set_load(supply->reg, 0);
+	}
+}
+
+static int qcom_pas_enable_named_supplies(struct qcom_pas *pas)
+{
+	int i, ret;
+
+	for (i = 0; i < pas->supply_count; i++) {
+		struct qcom_pas_supply *supply = &pas->supplies[i];
+
+		if (supply->voltage) {
+			ret = regulator_set_voltage(supply->reg, supply->voltage, INT_MAX);
+			if (ret)
+				goto unwind;
+		}
+		ret = regulator_set_load(supply->reg, supply->load);
+		if (ret < 0)
+			goto reset_vote;
+		ret = regulator_enable(supply->reg);
+		if (ret)
+			goto reset_vote;
+		pas->supplies_enabled++;
+	}
+	return 0;
+
+reset_vote:
+	regulator_set_voltage(pas->supplies[i].reg, 0, INT_MAX);
+	regulator_set_load(pas->supplies[i].reg, 0);
+unwind:
+	qcom_pas_disable_named_supplies(pas);
+	return ret;
+}
+
 static int qcom_pas_start(struct rproc *rproc)
 {
 	struct qcom_pas *pas = rproc->priv;
@@ -295,6 +387,10 @@ static int qcom_pas_start(struct rproc *rproc)
 		if (ret)
 			goto disable_cx_supply;
 	}
+
+	ret = qcom_pas_enable_named_supplies(pas);
+	if (ret)
+		goto disable_px_supply;
 
 	if (pas->dtb_pas_id) {
 		ret = qcom_scm_pas_auth_and_reset(pas->dtb_pas_id);
@@ -346,6 +442,7 @@ release_pas_metadata:
 	if (pas->dtb_pas_id)
 		qcom_scm_pas_metadata_release(&pas->dtb_pas_metadata);
 disable_px_supply:
+	qcom_pas_disable_named_supplies(pas);
 	if (pas->px_supply)
 		regulator_disable(pas->px_supply);
 disable_cx_supply:
@@ -370,6 +467,7 @@ static void qcom_pas_handover(struct qcom_q6v5 *q6v5)
 {
 	struct qcom_pas *pas = container_of(q6v5, struct qcom_pas, q6v5);
 
+	qcom_pas_disable_named_supplies(pas);
 	if (pas->px_supply)
 		regulator_disable(pas->px_supply);
 	if (pas->cx_supply)
@@ -755,7 +853,10 @@ static int qcom_pas_probe(struct platform_device *pdev)
 	if (ret)
 		goto unassign_mem;
 
-	ret = qcom_pas_init_regulator(pas);
+	if (desc->named_supplies)
+		ret = qcom_pas_init_named_supplies(pas);
+	else
+		ret = qcom_pas_init_regulator(pas);
 	if (ret)
 		goto unassign_mem;
 
@@ -1454,7 +1555,41 @@ static const struct qcom_pas_data sm8750_mpss_resource = {
 	.region_assign_vmid = QCOM_SCM_VMID_MSS_MSA,
 };
 
+static const struct qcom_pas_data canoe_adsp_resource = {
+	.crash_reason_smem = 423,
+	.firmware_name = "adsp.mdt",
+	.dtb_firmware_name = "adsp_dtb.mdt",
+	.pas_id = 1,
+	.dtb_pas_id = 0x24,
+	.minidump_id = 5,
+	.auto_boot = true,
+	.named_supplies = true,
+	.load_state = "adsp",
+	.ssr_name = "lpass",
+	.sysmon_name = "adsp",
+	.ssctl_id = 0x14,
+	.smem_host_id = 2,
+};
+
+static const struct qcom_pas_data canoe_cdsp_resource = {
+	.crash_reason_smem = 601,
+	.firmware_name = "cdsp.mdt",
+	.dtb_firmware_name = "cdsp_dtb.mdt",
+	.pas_id = 18,
+	.dtb_pas_id = 0x25,
+	.minidump_id = 7,
+	.auto_boot = true,
+	.named_supplies = true,
+	.load_state = "cdsp",
+	.ssr_name = "cdsp",
+	.sysmon_name = "cdsp",
+	.ssctl_id = 0x17,
+	.smem_host_id = 5,
+};
+
 static const struct of_device_id qcom_pas_of_match[] = {
+	{ .compatible = "qcom,canoe-adsp-pas", .data = &canoe_adsp_resource },
+	{ .compatible = "qcom,canoe-cdsp-pas", .data = &canoe_cdsp_resource },
 	{ .compatible = "qcom,milos-adsp-pas", .data = &sm8550_adsp_resource},
 	{ .compatible = "qcom,milos-cdsp-pas", .data = &milos_cdsp_resource},
 	{ .compatible = "qcom,milos-mpss-pas", .data = &sm8450_mpss_resource},
