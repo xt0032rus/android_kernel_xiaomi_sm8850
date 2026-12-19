@@ -478,7 +478,7 @@ int qcom_scm_set_remote_state(u32 state, u32 id)
 }
 EXPORT_SYMBOL_GPL(qcom_scm_set_remote_state);
 
-static int qcom_scm_disable_sdi(void)
+int qcom_scm_disable_sdi(void)
 {
 	int ret;
 	struct qcom_scm_desc desc = {
@@ -500,6 +500,7 @@ static int qcom_scm_disable_sdi(void)
 
 	return ret ? : res.result[0];
 }
+EXPORT_SYMBOL_GPL(qcom_scm_disable_sdi);
 
 static int __qcom_scm_set_dload_mode(struct device *dev, bool enable)
 {
@@ -531,9 +532,12 @@ static int qcom_scm_io_rmw(phys_addr_t addr, unsigned int mask, unsigned int val
 	return qcom_scm_io_writel(addr, new);
 }
 
-static void qcom_scm_set_download_mode(u32 dload_mode)
+static int qcom_scm_set_download_mode(u32 dload_mode)
 {
 	int ret = 0;
+
+	if (!__scm)
+		return -EPROBE_DEFER;
 
 	if (__scm->dload_mode_addr) {
 		ret = qcom_scm_io_rmw(__scm->dload_mode_addr, QCOM_DLOAD_MASK,
@@ -542,13 +546,42 @@ static void qcom_scm_set_download_mode(u32 dload_mode)
 						QCOM_SCM_BOOT_SET_DLOAD_MODE)) {
 		ret = __qcom_scm_set_dload_mode(__scm->dev, !!dload_mode);
 	} else if (dload_mode) {
+		ret = -EOPNOTSUPP;
 		dev_err(__scm->dev,
 			"No available mechanism for setting download mode\n");
 	}
 
 	if (ret)
 		dev_err(__scm->dev, "failed to set download mode: %d\n", ret);
+	return ret;
 }
+
+int qcom_scm_configure_download_mode(u32 mode)
+{
+	int ret;
+
+	if (mode & ~0x30U || (mode & 0xf))
+		return -EINVAL;
+	ret = qcom_scm_set_download_mode(mode >> 4);
+	if (!ret)
+		WRITE_ONCE(download_mode, mode >> 4);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_configure_download_mode);
+
+int qcom_scm_read_download_mode(u32 *mode)
+{
+	u32 val;
+	int ret;
+
+	if (!mode || !__scm || !__scm->dload_mode_addr)
+		return -EOPNOTSUPP;
+	ret = qcom_scm_io_readl(__scm->dload_mode_addr, &val);
+	if (!ret)
+		*mode = FIELD_GET(QCOM_DLOAD_MASK, val) << 4;
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_read_download_mode);
 
 /**
  * qcom_scm_pas_init_image() - Initialize peripheral authentication service

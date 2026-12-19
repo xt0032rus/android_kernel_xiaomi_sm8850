@@ -154,3 +154,7 @@ config PINCTRL_ALOR
 config PINCTRL_CHORA
 	tristate "Qualcomm pinctrl-chora controller"
 	depends on PINCTRL_MSM && OF
+
+config PINCTRL_RAVELIN_MYRON
+	tristate "Qualcomm RAVELIN TLMM"
+	depends on PINCTRL_MSM && OF

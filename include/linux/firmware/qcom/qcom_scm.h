@@ -144,6 +144,9 @@ int qcom_scm_pas_auth_and_reset(u32 peripheral);
 int qcom_scm_pas_shutdown(u32 peripheral);
 bool qcom_scm_pas_supported(u32 peripheral);
 
+int qcom_scm_disable_sdi(void);
+int qcom_scm_configure_download_mode(u32 mode);
+int qcom_scm_read_download_mode(u32 *mode);
 int qcom_scm_io_readl(phys_addr_t addr, unsigned int *val);
 int qcom_scm_io_writel(phys_addr_t addr, unsigned int val);
 

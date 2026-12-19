@@ -353,3 +353,7 @@ config POWER_MLXBF
 	  This driver supports reset or low power mode handling for Mellanox BlueField.
 
 endif
+
+config POWER_RESET_QCOM_DOWNLOAD_MODE_MYRON
+	tristate "Qualcomm download mode controller"
+	depends on QCOM_SCM && OF && QCOM_MINIDUMP
