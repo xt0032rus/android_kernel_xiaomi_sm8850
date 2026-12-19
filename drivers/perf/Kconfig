@@ -316,3 +316,9 @@ endmenu
 config ARM_SMMU_PMU
 	tristate "Arm SMMU performance monitor"
 	depends on ARM_SMMU && PERF_EVENTS
+
+config QCOM_LLCC_PMU_MYRON
+	tristate "Qualcomm Myron LLCC PMU v3"
+	depends on ARCH_QCOM && OF && PERF_EVENTS
+	help
+	  Experimental support for the Myron version 3 LLCC performance monitor.

@@ -37,3 +37,4 @@ obj-$(CONFIG_MESON_DDR_PMU) += amlogic/
 obj-$(CONFIG_CXL_PMU) += cxl_pmu.o
 
 obj-$(CONFIG_ARM_SMMU_PMU) += arm_smmu_pmu.o
+obj-$(CONFIG_QCOM_LLCC_PMU_MYRON) += qcom_llcc_pmu.o
