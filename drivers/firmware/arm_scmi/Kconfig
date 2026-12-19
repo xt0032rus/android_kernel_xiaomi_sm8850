@@ -85,6 +85,11 @@ config ARM_SCMI_QUIRKS
 source "drivers/firmware/arm_scmi/transports/Kconfig"
 source "drivers/firmware/arm_scmi/vendors/imx/Kconfig"
 
+config QCOM_SCMI_VENDOR_PROTOCOL
+	tristate "Qualcomm SCMI vendor protocol"
+	help
+	  Support Qualcomm vendor protocol 0x80 over SCMI.
+
 endif #ARM_SCMI_PROTOCOL
 
 config ARM_SCMI_POWER_CONTROL
