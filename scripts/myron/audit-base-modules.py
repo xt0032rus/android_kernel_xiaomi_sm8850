@@ -31,6 +31,8 @@ def main():
                         help='Directory containing extracted ramdisk, vendor_dlkm and system_dlkm')
     parser.add_argument('--module-makefile', type=Path,
                         help='Android makefile with Myron module lists')
+    parser.add_argument('--load-lists', action='store_true',
+                        help='Use boot and vendor load lists instead of all module lists')
     parser.add_argument('--kernel-out', type=Path, required=True)
     parser.add_argument('--external', type=Path, action='append', default=[])
     parser.add_argument('--output', type=Path, required=True)
@@ -50,14 +52,20 @@ def main():
 
     report = {'kernel_release': release, 'scope': 'name and release matching only',
               'rejected_modules': rejected, 'partitions': {}}
+    if args.load_lists and not args.module_makefile:
+        parser.error('--load-lists requires --module-makefile')
     if bool(args.base_inspect) == bool(args.module_makefile):
         parser.error('Specify exactly one of --base-inspect and --module-makefile')
     partitions = {}
     if args.module_makefile:
         source = args.module_makefile.read_text()
-        for part, variable in (('ramdisk', 'MYRON_RAMDISK_MODULES'),
-                               ('vendor_dlkm', 'MYRON_VENDOR_MODULES'),
-                               ('system_dlkm', 'MYRON_SYSTEM_MODULES')):
+        variables = (('ramdisk', 'MYRON_BOOT_LOAD_MODULES'),
+                     ('vendor_dlkm', 'MYRON_VENDOR_LOAD_MODULES'),
+                     ('system_dlkm', 'MYRON_SYSTEM_MODULES')) if args.load_lists else (
+                         ('ramdisk', 'MYRON_RAMDISK_MODULES'),
+                         ('vendor_dlkm', 'MYRON_VENDOR_MODULES'),
+                         ('system_dlkm', 'MYRON_SYSTEM_MODULES'))
+        for part, variable in variables:
             match = re.search(r'^' + variable + r'\s*:=\s*(.*)$', source, re.M)
             if not match:
                 raise SystemExit(f'Missing {variable}')
