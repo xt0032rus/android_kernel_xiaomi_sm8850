@@ -141,6 +141,17 @@ int cmd_db_ready(void)
 }
 EXPORT_SYMBOL_GPL(cmd_db_ready);
 
+/* Qualcomm command DB reserved bit indicating standalone RPMh mode. */
+bool cmd_db_is_standalone(void)
+{
+	if (cmd_db_ready())
+		return false;
+
+	return le32_to_cpu(cmd_db_header->reserved) & BIT(0);
+}
+EXPORT_SYMBOL_GPL(cmd_db_is_standalone);
+
+
 static int cmd_db_get_header(const char *id, const struct entry_header **eh,
 			     const struct rsc_hdr **rh)
 {
