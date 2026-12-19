@@ -426,3 +426,7 @@ config MINIDUMP_MAX_ENTRIES
 config QCOM_CPU_VENDOR_HOOKS
 	tristate "Qualcomm CPU vendor hooks"
 	depends on ARCH_QCOM && ANDROID_VENDOR_HOOKS && QCOM_DEBUG_SYMBOL
+
+config QCOM_LOGBUF_VENDOR_HOOKS
+	tristate "Qualcomm log buffer minidump support"
+	depends on ARCH_QCOM && QCOM_MINIDUMP && QCOM_DEBUG_SYMBOL

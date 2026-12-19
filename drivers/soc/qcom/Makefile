@@ -79,3 +79,5 @@ minidump-$(CONFIG_QCOM_MINIDUMP_SMEM) += minidump_smem.o
 ccflags-y += -I$(srctree)
 
 obj-$(CONFIG_QCOM_CPU_VENDOR_HOOKS) += qcom_cpu_vendor_hooks.o
+
+obj-$(CONFIG_QCOM_LOGBUF_VENDOR_HOOKS) += qcom_logbuf_vendor_hooks.o
