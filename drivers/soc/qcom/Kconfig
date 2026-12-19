@@ -422,3 +422,7 @@ config MINIDUMP_MAX_ENTRIES
 	int "Maximum minidump entries"
 	depends on QCOM_MINIDUMP
 	default 200
+
+config QCOM_CPU_VENDOR_HOOKS
+	tristate "Qualcomm CPU vendor hooks"
+	depends on ARCH_QCOM && ANDROID_VENDOR_HOOKS && QCOM_DEBUG_SYMBOL
