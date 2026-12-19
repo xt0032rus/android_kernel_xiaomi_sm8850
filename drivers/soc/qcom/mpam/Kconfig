@@ -32,3 +32,10 @@ config QTI_SLC_MPAM_INTERFACE
 	select QTI_MPAM_CONFIGFS
 	help
 	  Expose SLC partition and monitor controls through configfs.
+
+config QTI_PLATFORM_MPAM_INTERFACE
+	tristate "Qualcomm platform MPAM configfs interface"
+	depends on QTI_MPAM && CONFIGFS_FS && OF
+	select QTI_MPAM_CONFIGFS
+	help
+	  Expose platform bandwidth control and monitoring through configfs.
