@@ -15,6 +15,7 @@
 #include <linux/regmap.h>
 #include <linux/rpmsg.h>
 #include <linux/sizes.h>
+#include <linux/termios.h>
 #include <linux/slab.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
@@ -81,6 +82,9 @@ struct glink_core_rx_intent {
 	u32 offset;
 
 	struct list_head node;
+	struct list_head defer_node;
+	void *defer_data;
+	struct qcom_glink_mem_entry *mem_entry;
 };
 
 /**
@@ -179,6 +183,10 @@ struct glink_channel {
 	struct idr riids;
 	struct work_struct intent_work;
 	struct list_head done_intents;
+	struct list_head defer_intents;
+	u32 local_signals;
+	u32 remote_signals;
+	int (*signals_cb)(struct rpmsg_device *, void *, u32, u32);
 
 	struct glink_core_rx_intent *buf;
 	int buf_offset;
@@ -220,6 +228,8 @@ static const struct rpmsg_endpoint_ops glink_endpoint_ops;
 #define NATIVE_DSR_SIG			BIT(31)
 #define NATIVE_RTS_SIG			NATIVE_CTS_SIG
 #define NATIVE_CTS_SIG			BIT(30)
+#define NATIVE_CD_SIG BIT(29)
+#define NATIVE_RI_SIG BIT(28)
 
 static void qcom_glink_rx_done_work(struct work_struct *work);
 
@@ -249,6 +259,7 @@ static struct glink_channel *qcom_glink_alloc_channel(struct qcom_glink *glink,
 	init_waitqueue_head(&channel->intent_req_wq);
 
 	INIT_LIST_HEAD(&channel->done_intents);
+	INIT_LIST_HEAD(&channel->defer_intents);
 	INIT_WORK(&channel->intent_work, qcom_glink_rx_done_work);
 
 	idr_init(&channel->liids);
@@ -274,12 +285,14 @@ static void qcom_glink_channel_release(struct kref *ref)
 	/* Free all non-reuse intents pending rx_done work */
 	list_for_each_entry_safe(intent, tmp, &channel->done_intents, node) {
 		if (!intent->reuse) {
+			qcom_glink_mem_put(intent->mem_entry);
 			kfree(intent->data);
 			kfree(intent);
 		}
 	}
 
 	idr_for_each_entry(&channel->liids, tmp, iid) {
+		qcom_glink_mem_put(tmp->mem_entry);
 		kfree(tmp->data);
 		kfree(tmp);
 	}
@@ -584,6 +597,8 @@ static void qcom_glink_rx_done_work(struct work_struct *work)
 						channel->lcid, channel->rcid, cmd.liid, reuse);
 
 		qcom_glink_tx(glink, &cmd, sizeof(cmd), NULL, 0, true);
+		qcom_glink_mem_put(intent->mem_entry);
+		intent->mem_entry = NULL;
 		if (!reuse) {
 			kfree(intent->data);
 			kfree(intent);
@@ -593,7 +608,7 @@ static void qcom_glink_rx_done_work(struct work_struct *work)
 	spin_unlock_irqrestore(&channel->intent_lock, flags);
 }
 
-static void qcom_glink_rx_done(struct qcom_glink *glink,
+static void qcom_glink_complete_rx(struct qcom_glink *glink,
 			       struct glink_channel *channel,
 			       struct glink_core_rx_intent *intent)
 {
@@ -617,6 +632,73 @@ static void qcom_glink_rx_done(struct qcom_glink *glink,
 	spin_unlock(&channel->intent_lock);
 
 	schedule_work(&channel->intent_work);
+}
+
+bool qcom_glink_rx_done_supported(struct rpmsg_endpoint *ept)
+{
+	return ept && ept->ops == &glink_endpoint_ops &&
+	       (to_glink_channel(ept)->glink->features & GLINK_FEATURE_ZERO_COPY) &&
+	       !to_glink_channel(ept)->glink->intentless;
+}
+EXPORT_SYMBOL_GPL(qcom_glink_rx_done_supported);
+
+int qcom_glink_rx_done(struct rpmsg_endpoint *ept, void *data)
+{
+	struct glink_core_rx_intent *intent;
+	struct glink_channel *channel;
+	unsigned long flags;
+
+	if (!qcom_glink_rx_done_supported(ept))
+		return -EINVAL;
+	channel = to_glink_channel(ept);
+	spin_lock_irqsave(&channel->intent_lock, flags);
+	list_for_each_entry(intent, &channel->defer_intents, defer_node) {
+		if (intent->defer_data == data) {
+			list_del_init(&intent->defer_node);
+			intent->defer_data = NULL;
+			intent->offset = 0;
+			spin_unlock_irqrestore(&channel->intent_lock, flags);
+			qcom_glink_complete_rx(channel->glink, channel, intent);
+			return 0;
+		}
+	}
+	spin_unlock_irqrestore(&channel->intent_lock, flags);
+	return -EINVAL;
+}
+EXPORT_SYMBOL_GPL(qcom_glink_rx_done);
+
+static void qcom_glink_deliver(struct glink_channel *channel,
+			       struct glink_core_rx_intent *intent,
+			       void *data, size_t len)
+{
+	struct qcom_glink *glink = channel->glink;
+	bool defer = qcom_glink_rx_done_supported(&channel->ept);
+	unsigned long flags;
+	int ret = 0;
+
+	if (defer) {
+		spin_lock_irqsave(&channel->intent_lock, flags);
+		intent->defer_data = data;
+		list_add_tail(&intent->defer_node, &channel->defer_intents);
+		spin_unlock_irqrestore(&channel->intent_lock, flags);
+	}
+	spin_lock(&channel->recv_lock);
+	if (channel->ept.cb)
+		ret = channel->ept.cb(channel->ept.rpdev, data, len,
+				      channel->ept.priv, RPMSG_ADDR_ANY);
+	spin_unlock(&channel->recv_lock);
+
+	/* A consumer may already have returned the buffer after its callback. */
+	if (defer && ret == RPMSG_DEFER)
+		return;
+	if (defer) {
+		spin_lock_irqsave(&channel->intent_lock, flags);
+		list_del_init(&intent->defer_node);
+		intent->defer_data = NULL;
+		spin_unlock_irqrestore(&channel->intent_lock, flags);
+	}
+	intent->offset = 0;
+	qcom_glink_complete_rx(glink, channel, intent);
 }
 
 /**
@@ -992,20 +1074,10 @@ static int qcom_glink_rx_data(struct qcom_glink *glink, size_t avail)
 
 	/* Handle message when no fragments remain to be received */
 	if (!left_size) {
-		spin_lock(&channel->recv_lock);
-		if (channel->ept.cb) {
-			channel->ept.cb(channel->ept.rpdev,
-					intent->data,
-					intent->offset,
-					channel->ept.priv,
-					RPMSG_ADDR_ANY);
-		}
-		spin_unlock(&channel->recv_lock);
+		size_t len = intent->offset;
 
-		intent->offset = 0;
 		channel->buf = NULL;
-
-		qcom_glink_rx_done(glink, channel, intent);
+		qcom_glink_deliver(channel, intent, intent->data, len);
 	}
 
 advance_rx:
@@ -1062,22 +1134,15 @@ static int qcom_glink_rx_zero_copy(struct qcom_glink *glink, size_t avail)
 	intent->offset = len ?: 1;
 	spin_unlock_irqrestore(&channel->intent_lock, flags);
 
-	rcu_read_lock();
-	data = qcom_glink_mem_lookup(le64_to_cpu(hdr.addr), len);
+	data = qcom_glink_mem_get(le64_to_cpu(hdr.addr), len, &intent->mem_entry);
 	if (data) {
 		dma_rmb();
-		spin_lock(&channel->recv_lock);
-		if (channel->ept.cb)
-			channel->ept.cb(channel->ept.rpdev, data, len,
-					channel->ept.priv, RPMSG_ADDR_ANY);
-		spin_unlock(&channel->recv_lock);
+		qcom_glink_deliver(channel, intent, data, len);
 	} else {
 		dev_warn_ratelimited(glink->dev, "Unregistered zero-copy buffer\n");
+		intent->offset = 0;
+		qcom_glink_complete_rx(glink, channel, intent);
 	}
-	rcu_read_unlock();
-
-	intent->offset = 0;
-	qcom_glink_rx_done(glink, channel, intent);
 	return 0;
 }
 
@@ -1231,10 +1296,25 @@ static void qcom_glink_handle_signals(struct qcom_glink *glink,
 		return;
 	}
 
-	enable = sigs & NATIVE_DSR_SIG || sigs & NATIVE_CTS_SIG;
+	{
+		u32 old = channel->remote_signals;
+		u32 signals = sigs & 0x0fff;
 
-	if (channel->ept.flow_cb)
-		channel->ept.flow_cb(channel->ept.rpdev, channel->ept.priv, enable);
+		if (sigs & NATIVE_DSR_SIG)
+			signals |= TIOCM_DSR;
+		if (sigs & NATIVE_CTS_SIG)
+			signals |= TIOCM_CTS;
+		if (sigs & NATIVE_CD_SIG)
+			signals |= TIOCM_CD;
+		if (sigs & NATIVE_RI_SIG)
+			signals |= TIOCM_RI;
+		channel->remote_signals = signals;
+		if (channel->signals_cb)
+			channel->signals_cb(channel->ept.rpdev, channel->ept.priv, old, signals);
+		enable = sigs & (NATIVE_DSR_SIG | NATIVE_CTS_SIG);
+		if (channel->ept.flow_cb)
+			channel->ept.flow_cb(channel->ept.rpdev, channel->ept.priv, enable);
+	}
 }
 
 void qcom_glink_native_rx(struct qcom_glink *glink)
@@ -2068,3 +2148,51 @@ EXPORT_SYMBOL_GPL(qcom_glink_native_remove);
 
 MODULE_DESCRIPTION("Qualcomm GLINK driver");
 MODULE_LICENSE("GPL v2");
+
+int qcom_glink_get_signals(struct rpmsg_endpoint *ept)
+{
+	if (!ept || ept->ops != &glink_endpoint_ops)
+		return -EINVAL;
+	return to_glink_channel(ept)->remote_signals;
+}
+EXPORT_SYMBOL_GPL(qcom_glink_get_signals);
+
+int qcom_glink_set_signals(struct rpmsg_endpoint *ept, u32 set, u32 clear)
+{
+	struct glink_channel *channel;
+	struct glink_msg msg;
+	u32 signals, wire;
+
+	if (!ept || ept->ops != &glink_endpoint_ops)
+		return -EINVAL;
+	channel = to_glink_channel(ept);
+	signals = (channel->local_signals | set) & ~clear;
+	signals &= TIOCM_DTR | TIOCM_RTS | TIOCM_CD | TIOCM_RI;
+	wire = signals;
+	if (signals & TIOCM_DTR)
+		wire |= NATIVE_DTR_SIG;
+	if (signals & TIOCM_RTS)
+		wire |= NATIVE_RTS_SIG;
+	if (signals & TIOCM_CD)
+		wire |= NATIVE_CD_SIG;
+	if (signals & TIOCM_RI)
+		wire |= NATIVE_RI_SIG;
+	msg.cmd = cpu_to_le16(GLINK_CMD_SIGNALS);
+	msg.param1 = cpu_to_le16(channel->lcid);
+	msg.param2 = cpu_to_le32(wire);
+	if (qcom_glink_tx(channel->glink, &msg, sizeof(msg), NULL, 0, true))
+		return -EIO;
+	channel->local_signals = signals;
+	return 0;
+}
+EXPORT_SYMBOL_GPL(qcom_glink_set_signals);
+
+int qcom_glink_register_signals_cb(struct rpmsg_endpoint *ept,
+		int (*cb)(struct rpmsg_device *, void *, u32, u32))
+{
+	if (!ept || ept->ops != &glink_endpoint_ops || !cb)
+		return -EINVAL;
+	to_glink_channel(ept)->signals_cb = cb;
+	return 0;
+}
+EXPORT_SYMBOL_GPL(qcom_glink_register_signals_cb);

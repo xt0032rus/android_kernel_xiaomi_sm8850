@@ -10,6 +10,7 @@
 
 #define GLINK_FEATURE_INTENT_REUSE	BIT(0)
 #define GLINK_FEATURE_MIGRATION		BIT(1)
+#define GLINK_FEATURE_ZERO_COPY BIT(3)
 #define GLINK_FEATURE_TRACER_PKT	BIT(2)
 
 struct qcom_glink_pipe {
@@ -26,6 +27,19 @@ struct qcom_glink_pipe {
 		      const void *data, size_t dlen);
 	void (*kick)(struct qcom_glink_pipe *glink_pipe);
 };
+
+struct qcom_glink_mem_entry;
+void *qcom_glink_mem_get(u64 da, size_t len, struct qcom_glink_mem_entry **out);
+void qcom_glink_mem_put(struct qcom_glink_mem_entry *entry);
+#define RPMSG_DEFER 1
+struct rpmsg_endpoint;
+struct rpmsg_device;
+bool qcom_glink_rx_done_supported(struct rpmsg_endpoint *ept);
+int qcom_glink_rx_done(struct rpmsg_endpoint *ept, void *data);
+int qcom_glink_get_signals(struct rpmsg_endpoint *ept);
+int qcom_glink_set_signals(struct rpmsg_endpoint *ept, u32 set, u32 clear);
+int qcom_glink_register_signals_cb(struct rpmsg_endpoint *ept,
+		int (*cb)(struct rpmsg_device *, void *, u32, u32));
 
 void *qcom_glink_mem_lookup(u64 da, size_t len);
 
