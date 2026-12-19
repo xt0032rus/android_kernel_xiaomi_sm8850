@@ -5,6 +5,13 @@ config IRQCHIP
 	def_bool y
 	depends on (OF_IRQ || ACPI_GENERIC_GSI)
 
+config QCOM_SHOW_RESUME_IRQ
+	tristate "Qualcomm resume interrupt diagnostics"
+	depends on ARCH_QCOM && PM_SLEEP && ARM_GIC_V3
+	help
+	  Log pending enabled GIC distributor interrupts on resume.
+	  This read-only diagnostic does not restore GIC state.
+
 config ARM_GIC
 	bool
 	depends on OF
