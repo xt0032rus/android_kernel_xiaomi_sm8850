@@ -423,6 +423,12 @@ config QCOM_MINIDUMP
 	tristate "Qualcomm minidump support"
 	depends on QCOM_SMEM || GUNYAH
 
+config QCOM_VA_MINIDUMP
+	tristate "Qualcomm virtual address minidump"
+	depends on QCOM_MINIDUMP && OF_RESERVED_MEM
+	help
+	  Register virtual memory regions for Qualcomm minidump collection.
+
 config QCOM_MINIDUMP_SMEM
 	bool "Minidump SMEM transport"
 	depends on QCOM_MINIDUMP && QCOM_SMEM
