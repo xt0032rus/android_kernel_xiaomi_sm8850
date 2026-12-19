@@ -785,8 +785,8 @@ static ssize_t dynamic_size_show(struct kobject *kobj, struct kobj_attribute *at
 {
 	struct memshare_child *client = NULL;
 
-	for (int i = 0; i < MAX_CLIENTS; i++) {
-		if (memsh_child[i]->client_kobject == kobj) {
+	for (int i = 0; i < num_clients; i++) {
+		if (memsh_child[i] && memsh_child[i]->client_kobject == kobj) {
 			client = memsh_child[i];
 			dev_dbg(memsh_drv->dev, "memshare: client match with id: %d\n",
 				client->client_id);
@@ -806,10 +806,11 @@ static ssize_t dynamic_size_store(struct kobject *kobj, struct kobj_attribute *a
 		const char *buf, size_t size_count)
 {
 	struct memshare_child *client = NULL;
+	u32 value;
 	int ret;
 
-	for (int i = 0; i < MAX_CLIENTS; i++) {
-		if (memsh_child[i]->client_kobject == kobj) {
+	for (int i = 0; i < num_clients; i++) {
+		if (memsh_child[i] && memsh_child[i]->client_kobject == kobj) {
 			client = memsh_child[i];
 			dev_dbg(memsh_drv->dev, "memshare: client match with id: %d\n",
 				client->client_id);
@@ -822,13 +823,14 @@ static ssize_t dynamic_size_store(struct kobject *kobj, struct kobj_attribute *a
 		return -EINVAL;
 	}
 
-	ret = kstrtou32(buf, 0, &client->dynamic_size);
+	ret = kstrtou32(buf, 0, &value);
 	if (ret < 0) {
 		dev_err(memsh_drv->dev,
 			"memshare: Failure to store dynamic size (error: %d)\n", ret);
 		return ret;
 	}
 
+	WRITE_ONCE(client->dynamic_size, value);
 	return size_count;
 }
 
