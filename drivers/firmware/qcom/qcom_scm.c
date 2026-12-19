@@ -3125,3 +3125,19 @@ int qcom_scm_cfg_pddr_protected_region(struct ppddr_region *region)
 	}
 }
 EXPORT_SYMBOL_GPL(qcom_scm_cfg_pddr_protected_region);
+
+int qcom_scm_set_gic_cpuclass(u32 mpidr, u32 clss)
+{
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_GIC,
+		.cmd = QCOM_SCM_GIC_SET_CPUCLASS,
+		.arginfo = QCOM_SCM_ARGS(2),
+		.args = { mpidr, clss },
+		.owner = ARM_SMCCC_OWNER_SIP,
+	};
+
+	if (!__scm)
+		return -EPROBE_DEFER;
+	return qcom_scm_call_atomic(__scm->dev, &desc, NULL);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_set_gic_cpuclass);

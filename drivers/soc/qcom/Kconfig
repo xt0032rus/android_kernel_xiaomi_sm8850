@@ -430,3 +430,11 @@ config QCOM_CPU_VENDOR_HOOKS
 config QCOM_LOGBUF_VENDOR_HOOKS
 	tristate "Qualcomm log buffer minidump support"
 	depends on ARCH_QCOM && QCOM_MINIDUMP && QCOM_DEBUG_SYMBOL
+
+config QCOM_CPU_PHYS_LOG_MAP
+	tristate "Qualcomm CPU physical/logical mapping"
+	depends on ARCH_QCOM && OF
+
+config GIC_INTERRUPT_ROUTING
+	tristate "Qualcomm GIC interrupt routing"
+	depends on ARM_GIC_V3 && QCOM_SCM && QCOM_CPU_PHYS_LOG_MAP && ANDROID_VENDOR_HOOKS
