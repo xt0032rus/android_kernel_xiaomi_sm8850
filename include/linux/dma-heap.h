@@ -24,6 +24,7 @@ struct dma_heap_ops {
 				    unsigned long len,
 				    u32 fd_flags,
 				    u64 heap_flags);
+	long (*get_pool_size)(struct dma_heap *heap);
 };
 
 /**
