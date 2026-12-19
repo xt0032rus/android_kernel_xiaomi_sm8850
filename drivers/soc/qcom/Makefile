@@ -67,3 +67,5 @@ obj-$(CONFIG_QCOM_SDEI) += qcom_sdei.o
 obj-$(CONFIG_QCOM_PCIE_PDC) += pcie-pdc.o
 
 obj-$(CONFIG_QCOM_PMIC_ECID) += qcom-pmic-ecid.o
+
+obj-$(CONFIG_QCOM_VADJ) += qcom_voltage_adj.o

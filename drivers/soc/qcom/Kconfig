@@ -401,3 +401,7 @@ config QCOM_PCIE_PDC
 config QCOM_PMIC_ECID
 	tristate "Qualcomm PMIC ECID"
 	depends on OF && REGMAP
+
+config QCOM_VADJ
+	tristate "Qualcomm voltage adjustment"
+	depends on OF && REGMAP && DEBUG_FS
