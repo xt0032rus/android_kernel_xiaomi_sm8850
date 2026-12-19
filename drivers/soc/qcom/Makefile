@@ -141,3 +141,5 @@ CFLAGS_qcom_lpm_monitor_main.o += -DCONFIG_QCOM_LPM_MONITOR_MODULE=1
 obj-$(CONFIG_MYRON_VENDOR_PORTS) += qpnp-pbs.o
 CFLAGS_qpnp-pbs.o += -DCONFIG_QPNP_PBS_MODULE=1
 obj-$(CONFIG_MYRON_VENDOR_PORTS) += adsp_sleepmon.o
+
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += sys_pm_vx.o

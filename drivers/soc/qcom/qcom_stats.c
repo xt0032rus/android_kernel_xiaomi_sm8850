@@ -9,6 +9,8 @@
 #include <linux/device.h>
 #include <linux/io.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
+#include <soc/qcom/qcom_stats.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/seq_file.h>
@@ -94,6 +96,135 @@ struct appended_stats {
 	u32 client_votes;
 	u32 reserved[3];
 };
+
+/* Suspend snapshots used by the system power violator monitor. */
+struct sleep_snapshot {
+	struct dentry *root;
+	bool before_valid;
+	struct stats_data *records;
+	const struct stats_config *config;
+	struct sleep_stats *before;
+	struct sleep_stats *after;
+	struct sleep_stats sub_before[ARRAY_SIZE(subsystems)];
+	struct sleep_stats sub_after[ARRAY_SIZE(subsystems)];
+	bool present[ARRAY_SIZE(subsystems)];
+	bool valid;
+};
+
+static DEFINE_MUTEX(snapshot_lock);
+static struct sleep_snapshot *snapshot;
+static bool snapshot_enabled;
+
+void subsystem_sleep_debug_enable(bool enable)
+{
+	mutex_lock(&snapshot_lock);
+	snapshot_enabled = enable;
+	if (!enable && snapshot)
+		snapshot->valid = false;
+	if (!enable && snapshot)
+		snapshot->before_valid = false;
+	mutex_unlock(&snapshot_lock);
+}
+EXPORT_SYMBOL_GPL(subsystem_sleep_debug_enable);
+
+bool has_system_slept(bool *debug_aoss)
+{
+	bool slept = false, cxsd = false, aosd = false;
+	int i;
+
+	*debug_aoss = false;
+	mutex_lock(&snapshot_lock);
+	if (!snapshot || !snapshot->valid)
+		goto out;
+	slept = true;
+	for (i = 0; i < snapshot->config->num_records; i++) {
+		u32 type = snapshot->before[i].stat_type;
+		bool changed = snapshot->before[i].count != snapshot->after[i].count;
+
+		if (!changed) {
+			pr_warn("qcom_stats: system %p4cc did not sleep\n", &type);
+			slept = false;
+		} else if (type == 0x64737863) { /* cxsd */
+			cxsd = true;
+		} else if (type == 0x64736f61) { /* aosd */
+			aosd = true;
+		}
+	}
+	*debug_aoss = cxsd && !aosd;
+out:
+	mutex_unlock(&snapshot_lock);
+	return slept;
+}
+EXPORT_SYMBOL_GPL(has_system_slept);
+
+bool has_subsystem_slept(void)
+{
+	bool slept = false;
+	int i;
+
+	mutex_lock(&snapshot_lock);
+	if (!snapshot || !snapshot->valid)
+		goto out;
+	slept = true;
+	for (i = 0; i < ARRAY_SIZE(subsystems); i++) {
+		if (snapshot->present[i] &&
+		    snapshot->sub_before[i].count == snapshot->sub_after[i].count &&
+		    snapshot->sub_after[i].last_exited_at >
+		    snapshot->sub_before[i].last_entered_at) {
+			pr_warn("qcom_stats: subsystem %s did not sleep\n", subsystems[i].name);
+			slept = false;
+		}
+	}
+out:
+	mutex_unlock(&snapshot_lock);
+	return slept;
+}
+EXPORT_SYMBOL_GPL(has_subsystem_slept);
+
+static void take_sleep_snapshot(struct sleep_snapshot *s, bool after)
+{
+	struct sleep_stats *system = after ? s->after : s->before;
+	struct sleep_stats *sub = after ? s->sub_after : s->sub_before;
+	int i;
+
+	for (i = 0; i < s->config->num_records; i++)
+		memcpy_fromio(&system[i], s->records[i].base, sizeof(system[i]));
+	for (i = 0; i < ARRAY_SIZE(subsystems); i++) {
+		size_t size;
+		void *ptr = qcom_smem_get(subsystems[i].pid, subsystems[i].smem_item, &size);
+
+		if (!after)
+			s->present[i] = !IS_ERR(ptr) && size >= sizeof(sub[i]);
+		if (s->present[i] && !IS_ERR(ptr) && size >= sizeof(sub[i]))
+			memcpy(&sub[i], ptr, sizeof(sub[i]));
+		else
+			s->present[i] = false;
+	}
+}
+
+static int qcom_stats_suspend_late(struct device *dev)
+{
+	mutex_lock(&snapshot_lock);
+	if (snapshot && snapshot_enabled) {
+		take_sleep_snapshot(snapshot, false);
+		snapshot->valid = false;
+		snapshot->before_valid = true;
+	}
+	mutex_unlock(&snapshot_lock);
+	return 0;
+}
+
+static int qcom_stats_resume_early(struct device *dev)
+{
+	mutex_lock(&snapshot_lock);
+	if (snapshot && snapshot_enabled && snapshot->before_valid) {
+		take_sleep_snapshot(snapshot, true);
+		snapshot->before_valid = false;
+		snapshot->valid = true;
+	}
+	mutex_unlock(&snapshot_lock);
+	return 0;
+}
 
 static void qcom_print_stats(struct seq_file *s, const struct sleep_stats *stat)
 {
@@ -306,6 +437,7 @@ static int qcom_stats_probe(struct platform_device *pdev)
 	struct dentry *root;
 	const struct stats_config *config;
 	struct stats_data *d;
+	struct sleep_snapshot *s;
 	int i;
 
 	config = device_get_match_data(&pdev->dev);
@@ -345,18 +477,39 @@ static int qcom_stats_probe(struct platform_device *pdev)
 	qcom_create_soc_sleep_stat_files(root, reg, d, config);
 	qcom_create_ddr_stat_files(root, reg, config);
 
-	platform_set_drvdata(pdev, root);
+	s = devm_kzalloc(&pdev->dev, sizeof(*s), GFP_KERNEL);
+	if (!s) {
+		debugfs_remove_recursive(root);
+		return -ENOMEM;
+	}
+	s->before = devm_kcalloc(&pdev->dev, config->num_records, sizeof(*s->before), GFP_KERNEL);
+	s->after = devm_kcalloc(&pdev->dev, config->num_records, sizeof(*s->after), GFP_KERNEL);
+	if (!s->before || !s->after) {
+		debugfs_remove_recursive(root);
+		return -ENOMEM;
+	}
+	s->root = root;
+	s->records = d;
+	s->config = config;
+	mutex_lock(&snapshot_lock);
+	if (!snapshot)
+		snapshot = s;
+	mutex_unlock(&snapshot_lock);
+	platform_set_drvdata(pdev, s);
 
-	device_set_pm_not_required(&pdev->dev);
 
 	return 0;
 }
 
 static void qcom_stats_remove(struct platform_device *pdev)
 {
-	struct dentry *root = platform_get_drvdata(pdev);
+	struct sleep_snapshot *s = platform_get_drvdata(pdev);
 
-	debugfs_remove_recursive(root);
+	mutex_lock(&snapshot_lock);
+	if (snapshot == s)
+		snapshot = NULL;
+	mutex_unlock(&snapshot_lock);
+	debugfs_remove_recursive(s->root);
 }
 
 static const struct stats_config rpm_data = {
@@ -405,12 +558,18 @@ static const struct of_device_id qcom_stats_table[] = {
 };
 MODULE_DEVICE_TABLE(of, qcom_stats_table);
 
+static const struct dev_pm_ops qcom_stats_pm_ops = {
+	.suspend_late = qcom_stats_suspend_late,
+	.resume_early = qcom_stats_resume_early,
+};
+
 static struct platform_driver qcom_stats = {
 	.probe = qcom_stats_probe,
 	.remove = qcom_stats_remove,
 	.driver = {
 		.name = "qcom_stats",
 		.of_match_table = qcom_stats_table,
+		.pm = &qcom_stats_pm_ops,
 	},
 };
 
