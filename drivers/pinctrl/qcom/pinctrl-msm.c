@@ -7,6 +7,8 @@
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/gpio/driver.h>
+#include <linux/gpio/consumer.h>
+#include <linux/pinctrl/qcom-pinctrl.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/log2.h>
@@ -610,6 +612,54 @@ static int msm_gpio_get(struct gpio_chip *chip, unsigned offset)
 	val = msm_readl_io(pctrl, g);
 	return !!(val & BIT(g->in_bit));
 }
+
+/*
+ * Enable the TLMM wake bit for clients using the legacy GPIO-number API.
+ * Controllers without an advertised wake bit need their own wake handling.
+ */
+int msm_gpio_mpm_wake_set(unsigned int gpio, bool enable)
+{
+	struct gpio_desc *desc = gpio_to_desc(gpio);
+	struct gpio_chip *chip;
+	struct msm_pinctrl *pctrl;
+	const struct msm_pingroup *g;
+	unsigned long flags;
+	unsigned int offset;
+	u32 val;
+	int ret = 0;
+
+	if (!desc)
+		return -EINVAL;
+	chip = gpiod_to_chip(desc);
+	if (!chip || chip->get != msm_gpio_get || chip->base < 0 ||
+	    gpio < chip->base)
+		return -EINVAL;
+
+	offset = gpio - chip->base;
+	pctrl = gpiochip_get_data(chip);
+	if (!pctrl || offset >= chip->ngpio || offset >= pctrl->soc->ngroups)
+		return -EINVAL;
+
+	g = &pctrl->soc->groups[offset];
+	if (!g->intr_wakeup_present_bit)
+		return -EOPNOTSUPP;
+
+	raw_spin_lock_irqsave(&pctrl->lock, flags);
+	val = msm_readl_intr_cfg(pctrl, g);
+	if (!(val & BIT(g->intr_wakeup_present_bit))) {
+		ret = -EOPNOTSUPP;
+	} else {
+		if (enable)
+			val |= BIT(g->intr_wakeup_enable_bit);
+		else
+			val &= ~BIT(g->intr_wakeup_enable_bit);
+		msm_writel_intr_cfg(val, pctrl, g);
+	}
+	raw_spin_unlock_irqrestore(&pctrl->lock, flags);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(msm_gpio_mpm_wake_set);
 
 static int msm_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
 {

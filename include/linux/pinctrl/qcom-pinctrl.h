@@ -6,6 +6,8 @@
 
 struct resource;
 
+int msm_gpio_mpm_wake_set(unsigned int gpio, bool enable);
+
 bool msm_gpio_get_pin_address(unsigned int gpio, struct resource *res);
 
 #endif
