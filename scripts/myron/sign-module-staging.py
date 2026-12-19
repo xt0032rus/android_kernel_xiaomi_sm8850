@@ -26,10 +26,16 @@ def main():
     if args.output.exists() or args.output.resolve().is_relative_to(args.staging.resolve()):
         parser.error('Output must be a new directory outside the input staging')
     out = args.kernel_out.resolve()
-    key = out / 'certs/signing_key.pem'
     cert = out / 'certs/signing_key.x509'
     sign = out / 'scripts/sign-file'
     config = (out / '.config').read_text().splitlines()
+    keys = [line.split('=', 1)[1].strip('"') for line in config
+            if line.startswith('CONFIG_MODULE_SIG_KEY=')]
+    if len(keys) != 1 or not keys[0]:
+        parser.error('Kernel signature key not found')
+    key = Path(keys[0])
+    if not key.is_absolute():
+        key = out / key
     hashes = [line.split('=', 1)[1].strip('"') for line in config
               if line.startswith('CONFIG_MODULE_SIG_HASH=')]
     if len(hashes) != 1:
