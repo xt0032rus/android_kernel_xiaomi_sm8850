@@ -129,6 +129,8 @@ struct rsc_drv {
 	struct tcs_group tcs[TCS_TYPE_NR];
 	DECLARE_BITMAP(tcs_in_use, MAX_TCS_NR);
 	spinlock_t lock;
+	bool solver_supported;
+	bool in_solver_mode;
 	wait_queue_head_t tcs_wait;
 	struct rpmh_ctrlr client;
 	struct device *dev;
@@ -144,5 +146,7 @@ void rpmh_rsc_write_next_wakeup(struct rsc_drv *drv);
 
 void rpmh_tx_done(const struct tcs_request *msg);
 int rpmh_flush(struct rpmh_ctrlr *ctrlr);
+int rpmh_rsc_set_solver(struct rsc_drv *drv, bool enable);
+int rpmh_rsc_flush(struct rsc_drv *drv);
 
 #endif /* __RPM_INTERNAL_H__ */
