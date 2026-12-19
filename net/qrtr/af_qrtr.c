@@ -73,6 +73,33 @@ struct qrtr_hdr_v2 {
 
 #define QRTR_FLAGS_CONFIRM_RX	BIT(0)
 
+/* Return the padded wire length from a complete QRTR header. */
+int qrtr_peek_pkt_size(const void *data)
+{
+	const struct qrtr_hdr_v1 *v1;
+	const struct qrtr_hdr_v2 *v2;
+	unsigned int hdrlen, size;
+
+	switch (*(const u8 *)data) {
+	case QRTR_PROTO_VER_1:
+		v1 = data;
+		hdrlen = sizeof(*v1);
+		size = le32_to_cpu(v1->size);
+		break;
+	case QRTR_PROTO_VER_2:
+		v2 = data;
+		hdrlen = sizeof(*v2) + v2->optlen;
+		size = le32_to_cpu(v2->size);
+		break;
+	default:
+		return -EINVAL;
+	}
+	if (size > INT_MAX - hdrlen - 3)
+		return -EINVAL;
+	return ALIGN(size, 4) + hdrlen;
+}
+EXPORT_SYMBOL_GPL(qrtr_peek_pkt_size);
+
 struct qrtr_cb {
 	u32 src_node;
 	u32 src_port;
