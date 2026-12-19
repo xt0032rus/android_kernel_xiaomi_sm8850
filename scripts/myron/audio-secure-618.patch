@@ -1,0 +1,11 @@
+--- a/securemsm-kernel/Kbuild.canoe
++++ b/securemsm-kernel/Kbuild.canoe
+@@ -46,3 +46,8 @@
+ CFLAGS_smcinvoke/si_core_xts/smci.o += -DCONFIG_QSEECOM_PROXY_MODULE=1
+ 
+ CFLAGS_smcinvoke/si_core_xts/smci_kernel.o += -DCONFIG_QSEECOM_PROXY_MODULE=1
++
++# Additional SM8850 vendor and recovery modules
++obj-m += qcrypto-msm_dlkm.o qrng_dlkm.o
++qcrypto-msm_dlkm-y := crypto-qti/qcrypto.o
++qrng_dlkm-y := qrng/msm_rng.o

@@ -11,12 +11,14 @@ external=$(realpath "$3")
 mkdir -p "$4"
 logs=$(realpath "$4")
 shift 4
-groups=(spu aps offload perf_tether sch wlan slimbus spi rtc6226)
+groups=(spu aps offload perf_tether sch wlan slimbus spi rtc6226 audio secure)
 if (( $# )); then groups=("$@"); fi
 for group in "${groups[@]}"; do
   options=()
   extra_flags=
   case "$group" in
+    audio) dir="$external/audio-kernel"; options+=(CONFIG_ARCH_CANOE=y) ;;
+    secure) dir="$external/securemsm-kernel"; options+=(CONFIG_ARCH_CANOE=y) ;;
     spu) dir="$external/spu-kernel"; options+=(CONFIG_ARCH_CANOE=y) ;;
     aps|offload|perf_tether|sch|wlan)
       dir="$external/datarmnet-ext/$group"
