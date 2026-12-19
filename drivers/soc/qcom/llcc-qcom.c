@@ -4027,6 +4027,73 @@ EXPORT_SYMBOL_GPL(llcc_slice_deactivate);
  * llcc_get_slice_id - return the slice id
  * @desc: Pointer to llcc slice descriptor
  */
+/* Notification-based staling registers are available starting with LLCC v5. */
+#define LLCC_STAL_ATTR0(sid)	(0xc + SZ_4K * (sid))
+#define LLCC_STAL_ATTR1(sid)	(0x10 + SZ_4K * (sid))
+#define LLCC_STAL_TRIGGER	BIT(0)
+#define LLCC_STAL_ENABLE_MASK	0x1001
+#define LLCC_STAL_DISTANCE_MASK	GENMASK(6, 4)
+
+int llcc_configure_staling_mode(struct llcc_slice_desc *desc,
+				struct llcc_staling_mode_params *params)
+{
+	u32 config, reg;
+	int ret;
+
+	if (IS_ERR(drv_data))
+		return PTR_ERR(drv_data);
+	if (drv_data->version < 0x05000000)
+		return -EOPNOTSUPP;
+	if (IS_ERR_OR_NULL(desc) || !params ||
+	    desc->slice_id >= drv_data->max_slices)
+		return -EINVAL;
+
+	reg = LLCC_STAL_ATTR1(desc->slice_id);
+	switch (params->staling_mode) {
+	case LLCC_STALING_MODE_CAPACITY:
+		return regmap_update_bits(drv_data->bcast_regmap, reg,
+					  LLCC_STAL_ENABLE_MASK, 0);
+	case LLCC_STALING_MODE_NOTIFY:
+		if (params->notify_params.op >= LLCC_NOTIFY_STALING_OPS_MAX ||
+		    params->notify_params.staling_distance > 7)
+			return -EINVAL;
+		config = LLCC_STALING_MODE_NOTIFY;
+		if (drv_data->version >= LLCC_VERSION_6_0_0_0)
+			config |= params->notify_params.op << 12;
+		ret = regmap_update_bits(drv_data->bcast_regmap, reg,
+					 LLCC_STAL_ENABLE_MASK, config);
+		if (ret)
+			return ret;
+		return regmap_update_bits(drv_data->bcast_regmap, reg,
+				LLCC_STAL_DISTANCE_MASK,
+				params->notify_params.staling_distance << 4);
+	default:
+		return -EINVAL;
+	}
+}
+EXPORT_SYMBOL_GPL(llcc_configure_staling_mode);
+
+int llcc_notif_staling_inc_counter(struct llcc_slice_desc *desc)
+{
+	u32 reg, value;
+	int ret;
+
+	if (IS_ERR(drv_data))
+		return PTR_ERR(drv_data);
+	if (drv_data->version < 0x05000000)
+		return -EOPNOTSUPP;
+	if (IS_ERR_OR_NULL(desc) || desc->slice_id >= drv_data->max_slices)
+		return -EINVAL;
+
+	reg = LLCC_STAL_ATTR0(desc->slice_id);
+	ret = regmap_update_bits(drv_data->bcast_regmap, reg,
+				 LLCC_STAL_TRIGGER, LLCC_STAL_TRIGGER);
+	if (ret)
+		return ret;
+	return regmap_read(drv_data->bcast_regmap, reg, &value);
+}
+EXPORT_SYMBOL_GPL(llcc_notif_staling_inc_counter);
+
 int llcc_get_slice_id(struct llcc_slice_desc *desc)
 {
 	if (IS_ERR_OR_NULL(desc))
