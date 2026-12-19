@@ -1649,3 +1649,9 @@ config QCOM_GDSC_REGULATOR_EXPERIMENTAL
 	help
 	  Vendor-style GDSC regulator driver for Myron bring-up.
 	  Hardware power sequencing requires validation before deployment.
+
+config QCOM_CLK_DUMMY
+	tristate "Qualcomm dummy clock controller"
+	depends on COMMON_CLK && RESET_CONTROLLER && OF
+	help
+	  Provide the vendor dummy clock and reset controller.

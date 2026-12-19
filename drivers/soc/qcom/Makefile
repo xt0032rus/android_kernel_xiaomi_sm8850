@@ -101,3 +101,5 @@ obj-$(CONFIG_QCOM_SLC_PERFMON) += slc_perfmon.o
 
 obj-y += mpam/
 obj-$(CONFIG_QCOM_SWINFO_MYRON) += swinfo.o
+obj-$(CONFIG_QCOM_DCVS_FP) += dcvs/
+obj-$(CONFIG_QCOM_DCVS) += dcvs/

@@ -412,3 +412,9 @@ config IOMMU_IO_PGTABLE_FAST
 config QCOM_IOMMU_UTIL
 	bool "Qualcomm IOMMU extensions"
 	depends on IOMMU_API
+
+config QCOM_IOMMU_LOGGER
+	tristate "Qualcomm IOMMU page table logger"
+	depends on IOMMU_API
+	help
+	  Provide vendor page table diagnostic registration.

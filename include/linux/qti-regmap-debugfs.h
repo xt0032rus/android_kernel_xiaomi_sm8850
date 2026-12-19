@@ -10,7 +10,7 @@
 #include <linux/device.h>
 #include <linux/regmap.h>
 
-#if IS_ENABLED(CONFIG_REGMAP_QTI_DEBUGFS)
+#if IS_REACHABLE(CONFIG_REGMAP_QTI_DEBUGFS)
 
 int regmap_qti_debugfs_register(struct device *dev, struct regmap *regmap);
 void regmap_qti_debugfs_unregister(struct regmap *regmap);

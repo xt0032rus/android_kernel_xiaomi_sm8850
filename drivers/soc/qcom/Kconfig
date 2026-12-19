@@ -507,3 +507,17 @@ config QCOM_SWINFO_MYRON
 	help
 	  Provide the build fingerprint parameter and minidump entry used
 	  by the Myron ROM. The vendor interface requires device validation.
+
+config QCOM_DCVS_FP
+	tristate "Qualcomm DCVS fast path"
+	depends on QCOM_RPMH && QCOM_COMMAND_DB && OF
+	help
+	  Provide the vendor DDR and LLCC fast-path vote implementation.
+	  Hardware and firmware compatibility require device validation.
+
+config QCOM_DCVS
+	tristate "Qualcomm DCVS vote manager"
+	depends on OF && INTERCONNECT && QCOM_DCVS_FP
+	help
+	  Provide the vendor DCVS vote manager and its fast and slow paths.
+	  The firmware interfaces require validation on the target device.

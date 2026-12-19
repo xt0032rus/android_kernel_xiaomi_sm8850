@@ -91,3 +91,9 @@ config REGMAP_SPI_AVMM
 config REGMAP_FSI
 	tristate
 	depends on FSI
+
+config REGMAP_QTI_DEBUGFS
+	tristate "Qualcomm regmap debugfs library"
+	depends on REGMAP && DEBUG_FS
+	help
+	  Provide additional read-only regmap diagnostics for vendor drivers.

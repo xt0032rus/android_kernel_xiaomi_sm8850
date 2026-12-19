@@ -52,3 +52,15 @@ config QCOM_DYNAMIC_HW_THERMAL_TRIP
 	depends on QCOM_SCMI_CLIENT && THERMAL
 	help
 	  Configure CPU hardware thermal trip thresholds through SCMI.
+
+config QCOM_BCL_SOC_MYRON
+	tristate "Qualcomm battery state-of-charge thermal sensor"
+	depends on THERMAL_OF && POWER_SUPPLY
+	help
+	  Report battery depletion as a thermal sensor for Myron.
+
+config QCOM_CPU_HOTPLUG_MYRON
+	tristate "Qualcomm CPU hotplug cooling device"
+	depends on THERMAL_OF && HOTPLUG_CPU
+	help
+	  Provide the vendor CPU hotplug cooling device for Myron.

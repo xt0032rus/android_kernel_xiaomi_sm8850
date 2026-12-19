@@ -386,3 +386,9 @@ config INTERCONNECT_QCOM_X1E80100
 
 config INTERCONNECT_QCOM_SMD_RPM
 	tristate
+
+config QCOM_ICC_DEBUG
+	tristate "Qualcomm interconnect debug library"
+	depends on INTERCONNECT && DEBUG_FS && TRACEPOINTS
+	help
+	  Provide vendor interconnect diagnostic registration and debugfs.

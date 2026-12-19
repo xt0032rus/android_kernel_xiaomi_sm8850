@@ -201,3 +201,4 @@ obj-$(CONFIG_SM_VIDEOCC_CANOE) += videocc-canoe.o
 obj-$(CONFIG_SM_EVACC_CANOE) += evacc-canoe.o
 obj-$(CONFIG_SM_CAMBISTMCLKCC_CANOE) += cambistmclkcc-canoe.o
 obj-$(CONFIG_QCOM_GDSC_REGULATOR_EXPERIMENTAL) += gdsc-regulator.o
+obj-$(CONFIG_QCOM_CLK_DUMMY) += clk-dummy.o
