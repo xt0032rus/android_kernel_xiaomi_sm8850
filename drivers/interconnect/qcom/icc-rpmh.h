@@ -171,4 +171,6 @@ void qcom_icc_pre_aggregate(struct icc_node *node);
 int qcom_icc_rpmh_probe(struct platform_device *pdev);
 void qcom_icc_rpmh_remove(struct platform_device *pdev);
 
+int qcom_icc_set_qos(struct qcom_icc_provider *qp, struct qcom_icc_node *node);
+
 #endif

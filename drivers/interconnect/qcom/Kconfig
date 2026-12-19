@@ -167,6 +167,10 @@ config INTERCONNECT_QCOM_RPMH_POSSIBLE
 
 config INTERCONNECT_QCOM_RPMH
 	tristate
+	select INTERCONNECT_QCOM_QNOC_QOS
+
+config INTERCONNECT_QCOM_QNOC_QOS
+	tristate
 
 config INTERCONNECT_QCOM_SA8775P
 	tristate "Qualcomm SA8775P interconnect driver"
