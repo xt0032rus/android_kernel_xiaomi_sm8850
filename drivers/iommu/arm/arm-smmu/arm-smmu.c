@@ -515,6 +515,11 @@ static irqreturn_t arm_smmu_context_fault(int irq, void *dev)
 	if (!(cfi.fsr & ARM_SMMU_CB_FSR_FAULT))
 		return IRQ_NONE;
 
+	/* Some clients must wake their device before the fault is acknowledged. */
+	if (smp_load_acquire(&smmu_domain->fault_handler_irq))
+		smmu_domain->fault_handler_irq(&smmu_domain->domain,
+					      smmu_domain->fault_handler_irq_token);
+
 	ret = report_iommu_fault(&smmu_domain->domain, NULL, cfi.iova,
 		cfi.fsynr & ARM_SMMU_CB_FSYNR0_WNR ? IOMMU_FAULT_WRITE : IOMMU_FAULT_READ);
 
@@ -1916,6 +1921,26 @@ int qcom_skip_tlb_management(struct device *dev, bool skip)
 	return 0;
 }
 EXPORT_SYMBOL_GPL(qcom_skip_tlb_management);
+
+int qcom_iommu_set_fault_handler_irq(struct iommu_domain *domain,
+				     fault_handler_irq_t handler, void *token)
+{
+	struct arm_smmu_domain *smmu_domain;
+
+	if (!domain || domain->ops != arm_smmu_ops.default_domain_ops)
+		return -EOPNOTSUPP;
+	smmu_domain = to_smmu_domain(domain);
+	mutex_lock(&smmu_domain->init_mutex);
+	if (smmu_domain->fault_handler_irq) {
+		mutex_unlock(&smmu_domain->init_mutex);
+		return -EBUSY;
+	}
+	smmu_domain->fault_handler_irq_token = token;
+	smp_store_release(&smmu_domain->fault_handler_irq, handler);
+	mutex_unlock(&smmu_domain->init_mutex);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_set_fault_handler_irq);
 
 int qcom_iommu_set_fault_model(struct iommu_domain *domain, int model)
 {
