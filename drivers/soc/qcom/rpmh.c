@@ -76,6 +76,22 @@ static struct rpmh_ctrlr *get_rpmh_ctrlr(const struct device *dev)
 	return &drv->client;
 }
 
+int rpmh_mode_solver_set(const struct device *dev, bool enable)
+{
+	if (!dev || !dev->parent || !dev_get_drvdata(dev->parent))
+		return -ENODEV;
+	return rpmh_rsc_set_solver(ctrlr_to_drv(get_rpmh_ctrlr(dev)), enable);
+}
+EXPORT_SYMBOL_GPL(rpmh_mode_solver_set);
+
+int rpmh_write_sleep_and_wake(const struct device *dev)
+{
+	if (!dev || !dev->parent || !dev_get_drvdata(dev->parent))
+		return -ENODEV;
+	return rpmh_rsc_flush(ctrlr_to_drv(get_rpmh_ctrlr(dev)));
+}
+EXPORT_SYMBOL_GPL(rpmh_write_sleep_and_wake);
+
 void rpmh_tx_done(const struct tcs_request *msg)
 {
 	struct rpmh_request *rpm_msg = container_of(msg, struct rpmh_request,

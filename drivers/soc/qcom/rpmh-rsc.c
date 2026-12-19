@@ -654,8 +654,13 @@ int rpmh_rsc_send_data(struct rsc_drv *drv, const struct tcs_request *msg)
 
 	/* Wait forever for a free tcs. It better be there eventually! */
 	wait_event_lock_irq(drv->tcs_wait,
+			    drv->in_solver_mode ||
 			    (tcs_id = claim_tcs_for_req(drv, tcs, msg)) >= 0,
 			    drv->lock);
+	if (drv->in_solver_mode) {
+		spin_unlock_irq(&drv->lock);
+		return -EBUSY;
+	}
 
 	tcs->req[tcs_id - tcs->offset] = msg;
 	set_bit(tcs_id, drv->tcs_in_use);
@@ -788,6 +793,37 @@ static bool rpmh_rsc_ctrlr_is_busy(struct rsc_drv *drv)
 	set = find_next_bit(drv->tcs_in_use, max, tcs->offset);
 
 	return set < max;
+}
+
+int rpmh_rsc_set_solver(struct rsc_drv *drv, bool enable)
+{
+	unsigned long flags;
+	int ret = 0;
+
+	if (!drv->solver_supported)
+		return -EOPNOTSUPP;
+	spin_lock_irqsave(&drv->lock, flags);
+	if (enable && rpmh_rsc_ctrlr_is_busy(drv))
+		ret = -EBUSY;
+	else
+		drv->in_solver_mode = enable;
+	spin_unlock_irqrestore(&drv->lock, flags);
+	if (!ret)
+		wake_up_all(&drv->tcs_wait);
+	return ret;
+}
+
+int rpmh_rsc_flush(struct rsc_drv *drv)
+{
+	unsigned long flags;
+	int ret;
+
+	if (!drv->solver_supported)
+		return -EOPNOTSUPP;
+	spin_lock_irqsave(&drv->lock, flags);
+	ret = rpmh_rsc_ctrlr_is_busy(drv) ? -EBUSY : rpmh_flush(&drv->client);
+	spin_unlock_irqrestore(&drv->lock, flags);
+	return ret;
 }
 
 /**
@@ -1114,6 +1150,8 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 	solver_config = readl_relaxed(drv->base + drv->regs[DRV_SOLVER_CONFIG]);
 	solver_config &= DRV_HW_SOLVER_MASK << DRV_HW_SOLVER_SHIFT;
 	solver_config = solver_config >> DRV_HW_SOLVER_SHIFT;
+	drv->solver_supported = solver_config &&
+		!of_property_read_bool(pdev->dev.of_node, "qcom,hw-channel");
 	if (!solver_config) {
 		if (pdev->dev.pm_domain) {
 			ret = rpmh_rsc_pd_attach(drv, &pdev->dev);
