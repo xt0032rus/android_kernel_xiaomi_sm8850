@@ -497,3 +497,8 @@ config BACKLIGHT_LED
 endif # BACKLIGHT_CLASS_DEVICE
 
 endmenu
+
+config BACKLIGHT_QCOM_SPMI_WLED
+	tristate "Qualcomm SPMI WLED"
+	depends on BACKLIGHT_CLASS_DEVICE && QTI_BATTERY_CHARGER
+	select REGMAP
