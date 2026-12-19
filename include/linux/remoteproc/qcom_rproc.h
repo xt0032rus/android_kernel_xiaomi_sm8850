@@ -2,6 +2,10 @@
 #define __QCOM_RPROC_H__
 
 struct notifier_block;
+struct rproc;
+
+/* Qualcomm SOCCP power-state control, provided by the vendor PAS driver. */
+int rproc_set_state(struct rproc *rproc, bool state);
 
 /**
  * enum qcom_ssr_notify_type - Startup/Shutdown events related to a remoteproc
