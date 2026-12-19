@@ -1660,3 +1660,11 @@ config SM_DEBUGCC_CANOE
 	tristate "CANOE debug clock controller"
 	depends on COMMON_CLK_QCOM && OF && DEBUG_FS
 	select QCOM_CLK_DUMMY
+
+config SM_CAMCC_ALOR
+	tristate "Qualcomm camcc-alor controller"
+	depends on COMMON_CLK_QCOM && OF
+
+config SM_GCC_ALOR
+	tristate "Qualcomm gcc-alor controller"
+	depends on COMMON_CLK_QCOM && OF

@@ -418,3 +418,7 @@ config QCOM_IOMMU_LOGGER
 	depends on IOMMU_API
 	help
 	  Provide vendor page table diagnostic registration.
+
+config QCOM_IOMMU_DEBUG_MYRON
+	tristate "Qualcomm IOMMU debug tests"
+	depends on ARM_SMMU_QCOM && QCOM_IOMMU_UTIL && DEBUG_FS

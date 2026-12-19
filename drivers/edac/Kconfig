@@ -593,3 +593,7 @@ config EDAC_VERSALNET
 	  HNICX, PL on the AMD Versal NET DDR memory controller.
 
 endif # EDAC
+
+config EDAC_KRYO_MYRON
+	tristate "Qualcomm Kryo ARM64 EDAC"
+	depends on ARM64 && EDAC && OF

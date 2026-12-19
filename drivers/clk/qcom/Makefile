@@ -205,3 +205,5 @@ obj-$(CONFIG_QCOM_CLK_DUMMY) += clk-dummy.o
 
 clk-qcom-y += clk-debug.o
 obj-$(CONFIG_SM_DEBUGCC_CANOE) += debugcc-canoe.o
+obj-$(CONFIG_SM_CAMCC_ALOR) += camcc-alor.o
+obj-$(CONFIG_SM_GCC_ALOR) += gcc-alor.o

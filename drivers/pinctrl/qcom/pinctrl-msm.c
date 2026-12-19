@@ -641,10 +641,23 @@ int msm_gpio_mpm_wake_set(unsigned int gpio, bool enable)
 		return -EINVAL;
 
 	g = &pctrl->soc->groups[offset];
-	if (!g->intr_wakeup_present_bit)
+	if (!g->intr_wakeup_present_bit &&
+	    (!g->wake_reg || g->wake_bit < 0 || g->wake_bit >= 32))
 		return -EOPNOTSUPP;
 
 	raw_spin_lock_irqsave(&pctrl->lock, flags);
+	if (!g->intr_wakeup_present_bit) {
+		void __iomem *reg = pctrl->regs[g->tile] + g->wake_reg;
+
+		val = readl_relaxed(reg);
+		if (enable)
+			val |= BIT(g->wake_bit);
+		else
+			val &= ~BIT(g->wake_bit);
+		writel_relaxed(val, reg);
+		raw_spin_unlock_irqrestore(&pctrl->lock, flags);
+		return 0;
+	}
 	val = msm_readl_intr_cfg(pctrl, g);
 	if (!(val & BIT(g->intr_wakeup_present_bit))) {
 		ret = -EOPNOTSUPP;
@@ -1575,6 +1588,67 @@ SIMPLE_DEV_PM_OPS(msm_pinctrl_dev_pm_ops, msm_pinctrl_suspend,
 
 EXPORT_SYMBOL(msm_pinctrl_dev_pm_ops);
 
+/* Legacy QUP mode API for controllers with a dedicated QUP register map. */
+static DEFINE_RAW_SPINLOCK(msm_qup_lock);
+static struct msm_pinctrl *msm_qup_pctrl;
+
+static void msm_qup_release(void *data)
+{
+	unsigned long flags;
+
+	raw_spin_lock_irqsave(&msm_qup_lock, flags);
+	if (msm_qup_pctrl == data)
+		msm_qup_pctrl = NULL;
+	raw_spin_unlock_irqrestore(&msm_qup_lock, flags);
+}
+
+static int msm_qup_access(unsigned int mode, u32 *value, bool write)
+{
+	struct msm_pinctrl *pctrl;
+	unsigned long flags;
+	unsigned int i;
+	int ret = -ENOENT;
+
+	raw_spin_lock_irqsave(&msm_qup_lock, flags);
+	pctrl = msm_qup_pctrl;
+	if (!pctrl) {
+		ret = -ENODEV;
+		goto out;
+	}
+	for (i = 0; i < pctrl->soc->nqup_regs; i++) {
+		struct pinctrl_qup *reg = &pctrl->soc->qup_regs[i];
+
+		if (reg->mode != mode)
+			continue;
+		if (write)
+			writel_relaxed(*value & GENMASK(5, 0), pctrl->regs[0] + reg->offset);
+		else
+			*value = readl_relaxed(pctrl->regs[0] + reg->offset) & GENMASK(5, 0);
+		ret = 0;
+		break;
+	}
+out:
+	raw_spin_unlock_irqrestore(&msm_qup_lock, flags);
+	return ret;
+}
+
+int msm_qup_write(u32 mode, u32 value)
+{
+	return msm_qup_access(mode, &value, true);
+}
+EXPORT_SYMBOL_GPL(msm_qup_write);
+
+int msm_qup_read(unsigned int mode)
+{
+	u32 value;
+	int ret = msm_qup_access(mode, &value, false);
+
+	if (ret)
+		return ret;
+	return value;
+}
+EXPORT_SYMBOL_GPL(msm_qup_read);
+
 int msm_pinctrl_probe(struct platform_device *pdev,
 		      const struct msm_pinctrl_soc_data *soc_data)
 {
@@ -1645,6 +1719,20 @@ int msm_pinctrl_probe(struct platform_device *pdev,
 	if (ret)
 		return ret;
 
+	if (soc_data->nqup_regs) {
+		unsigned long flags;
+
+		raw_spin_lock_irqsave(&msm_qup_lock, flags);
+		if (msm_qup_pctrl) {
+			raw_spin_unlock_irqrestore(&msm_qup_lock, flags);
+			return -EBUSY;
+		}
+		msm_qup_pctrl = pctrl;
+		raw_spin_unlock_irqrestore(&msm_qup_lock, flags);
+		ret = devm_add_action_or_reset(&pdev->dev, msm_qup_release, pctrl);
+		if (ret)
+			return ret;
+	}
 	platform_set_drvdata(pdev, pctrl);
 
 	dev_dbg(&pdev->dev, "Probed Qualcomm pinctrl driver\n");

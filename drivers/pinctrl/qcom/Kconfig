@@ -146,3 +146,11 @@ config PINCTRL_SM8650_LPASS_LPI
 	  platform.
 
 endif
+
+config PINCTRL_ALOR
+	tristate "Qualcomm pinctrl-alor controller"
+	depends on PINCTRL_MSM && OF
+
+config PINCTRL_CHORA
+	tristate "Qualcomm pinctrl-chora controller"
+	depends on PINCTRL_MSM && OF
