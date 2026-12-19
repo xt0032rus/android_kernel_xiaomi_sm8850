@@ -1641,3 +1641,11 @@ config SM_VIDEOCC_CANOE
 	  Canoe devices.
 	  Say Y if you want to support video devices and functionality such as
 	  video encode/decode.
+
+config QCOM_GDSC_REGULATOR_EXPERIMENTAL
+	tristate "Qualcomm GDSC regulator (experimental)"
+	depends on OF && REGULATOR && REGMAP_MMIO
+	depends on REGULATOR_PROXY_CONSUMER && REGULATOR_DEBUG_CONTROL
+	help
+	  Vendor-style GDSC regulator driver for Myron bring-up.
+	  Hardware power sequencing requires validation before deployment.
