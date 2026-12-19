@@ -47,6 +47,12 @@ def main():
         parser.error('manifest device must be myron')
     if not manifest.get('kernel_release', '').startswith('6.18.'):
         parser.error('manifest must identify a 6.18 kernel release')
+    base_hashes = manifest.get('base_sha256', {})
+    if set(base_hashes) != {'boot', 'vendor_boot'} or any(
+            not isinstance(value, str) or len(value) != 64 or
+            any(c not in '0123456789abcdef' for c in value)
+            for value in base_hashes.values()):
+        parser.error('base_sha256 must contain boot and vendor_boot SHA-256 hashes')
     images = manifest.get('images', {})
     if set(images) != set(PARTS):
         parser.error('manifest must contain exactly the four kernel partitions')
@@ -79,6 +85,8 @@ def main():
             for part, (path, size, digest) in entries.items():
                 archive.write(path, f'kernel/{part}.img')
                 archive.writestr(f'kernel/{part}.meta', f'{size} {digest}\n')
+            for part, digest in base_hashes.items():
+                archive.writestr(f'kernel/{part}.base-sha256', digest + '\n')
             archive.writestr('kernel/manifest.json', json.dumps(manifest, indent=2) + '\n')
         # Check the archived bytes, including files changed during packaging.
         with zipfile.ZipFile(temporary) as archive:

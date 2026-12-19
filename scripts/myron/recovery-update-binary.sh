@@ -48,6 +48,16 @@ for part in $parts; do
     [ "$capacity" = "$size" ] || fail "Partition size mismatch for $part"
     bytes=$(wc -c < "$tmp/$part.img") || fail "Cannot size $part"
     [ "$bytes" -eq "$size" ] || fail "Image size mismatch for $part"
+    case "$part" in
+        boot|vendor_boot)
+            unzip -p "$zip" "kernel/$part.base-sha256" > "$tmp/$part.base-sha256" || fail "Cannot read base hash"
+            IFS= read -r base_hash < "$tmp/$part.base-sha256" || fail "Invalid base hash"
+            case "$base_hash" in *[!0-9a-f]*|'') fail "Invalid base hash" ;; esac
+            [ "${#base_hash}" -eq 64 ] || fail "Invalid base hash length"
+            current=$(sha256sum "$target") || fail "Cannot hash current $part"
+            [ "${current%% *}" = "$base_hash" ] || fail "Current $part does not match supported ROM"
+            ;;
+    esac
     resolved=$(readlink -f "$target") || fail "Cannot resolve $part"
     for previous in "$tmp"/*.target; do
         [ -f "$previous" ] || continue
