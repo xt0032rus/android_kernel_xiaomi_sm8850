@@ -68,6 +68,7 @@ int qcom_scm_invoke_callback_response(phys_addr_t out_buf,
 		unsigned int *data);
 int qcom_scm_get_sec_dump_state(u32 *dump_state);
 int qcom_scm_mem_protect_region_id(phys_addr_t paddr, size_t size);
+int qcom_scm_mem_protect_sd_ctrl(u32 devid, phys_addr_t mem_addr, u64 mem_size, u32 vmid);
 
 int qcom_scm_set_cold_boot_addr(void *entry);
 int qcom_scm_set_warm_boot_addr(void *entry);

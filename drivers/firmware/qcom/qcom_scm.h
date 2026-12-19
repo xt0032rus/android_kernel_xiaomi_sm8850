@@ -121,6 +121,7 @@ int qcom_scm_shm_bridge_enable(struct device *scm_dev);
 
 #define QCOM_SCM_SVC_MP				0x0c
 #define QCOM_SCM_MP_MEM_PROTECT_REGION_ID		0x10
+#define QCOM_SCM_MP_CMD_SD_CTRL				0x18
 #define QCOM_SCM_MP_RESTORE_SEC_CFG		0x02
 #define QCOM_SCM_MP_IOMMU_SECURE_PTBL_SIZE	0x03
 #define QCOM_SCM_MP_IOMMU_SECURE_PTBL_INIT	0x04
