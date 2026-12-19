@@ -60,3 +60,5 @@ coresight-ctcu-y := coresight-ctcu-core.o
 obj-$(CONFIG_CORESIGHT_KUNIT_TESTS) += coresight-kunit-tests.o
 
 obj-$(CONFIG_MYRON_VENDOR_PORTS) += coresight-tgu.o
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += coresight-qmi.o
+CFLAGS_coresight-qmi.o += -DCONFIG_CORESIGHT_QMI_MODULE=1
