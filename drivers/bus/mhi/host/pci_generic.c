@@ -1113,6 +1113,7 @@ static int mhi_pci_claim(struct mhi_controller *mhi_cntrl,
 		dev_err(&pdev->dev, "failed to map pci region: %d\n", err);
 		return err;
 	}
+	mhi_cntrl->phys_base = pci_resource_start(pdev, bar_num);
 	mhi_cntrl->reg_len = pci_resource_len(pdev, bar_num);
 
 	err = dma_set_mask_and_coherent(&pdev->dev, dma_mask);
