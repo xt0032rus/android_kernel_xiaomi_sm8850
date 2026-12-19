@@ -53,3 +53,5 @@ source "drivers/virt/geniezone/Kconfig"
 
 source "drivers/virt/gunyah/Kconfig"
 endif
+
+source "drivers/virt/halla/Kconfig"
