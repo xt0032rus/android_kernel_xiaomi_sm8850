@@ -30,7 +30,8 @@ class PackagingTest(unittest.TestCase):
             images[part] = {'path': path.name, 'partition_size': len(data),
                             'sha256': hashlib.sha256(data).hexdigest()}
         self.manifest = {'device': 'myron', 'kernel_release': '6.18.32-test',
-                         'images': images}
+                         'images': images, 'base_sha256': {
+            'boot': 'a' * 64, 'vendor_boot': 'b' * 64}}
 
     def run_tool(self):
         manifest = self.root / 'manifest.json'
@@ -52,6 +53,10 @@ class PackagingTest(unittest.TestCase):
         self.manifest['images']['boot']['sha256'] = '0' * 64
         self.assertNotEqual(self.run_tool().returncode, 0)
         self.assertFalse((self.root / 'test.zip').exists())
+
+    def test_rejects_missing_base_hashes(self):
+        del self.manifest['base_sha256']
+        self.assertNotEqual(self.run_tool().returncode, 0)
 
     def test_rejects_wrong_device(self):
         self.manifest['device'] = 'other'
