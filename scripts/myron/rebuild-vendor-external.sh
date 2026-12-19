@@ -11,12 +11,13 @@ external=$(realpath "$3")
 mkdir -p "$4"
 logs=$(realpath "$4")
 shift 4
-groups=(spu aps offload perf_tether sch wlan slimbus spi rtc6226 audio secure ipa platform)
+groups=(spu aps offload perf_tether sch wlan slimbus spi rtc6226 audio secure ipa platform synx)
 if (( $# )); then groups=("$@"); fi
 for group in "${groups[@]}"; do
   options=()
   extra_flags=
   case "$group" in
+    synx) dir="$external/synx-kernel"; options+=(CONFIG_ARCH_CANOE=y) ;;
     ipa) dir="$external/dataipa"; options+=(CONFIG_ARCH_CANOE=y) ;;
     platform) dir="$external/wlan/platform"; options+=(CONFIG_ARCH_CANOE=y) ;;
     audio) dir="$external/audio-kernel"; options+=(CONFIG_ARCH_CANOE=y) ;;

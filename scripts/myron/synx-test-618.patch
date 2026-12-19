@@ -1,0 +1,11 @@
+--- a/synx-kernel/Kbuild.canoe
++++ b/synx-kernel/Kbuild.canoe
+@@ -28,3 +28,8 @@
+ obj-m += ipclite.o
+ ipclite-y := msm/synx/ipclite.o
+ CFLAGS_msm/synx/ipclite.o += -DTARGET_SYNX_ENABLE -DCONFIG_QTI_HW_FENCE -DCONFIG_EXTENSIBLE_GLCOREDATA
++
++# IPCLite test module from the Canoe DDK selection.
++obj-m += ipclite_test.o
++ipclite_test-y := msm/synx/test/ipclite_test.o
++CFLAGS_msm/synx/test/ipclite_test.o += -DTARGET_SYNX_ENABLE -DCONFIG_QTI_HW_FENCE -DCONFIG_EXTENSIBLE_GLCOREDATA
