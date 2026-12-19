@@ -548,3 +548,7 @@ config QCOM_CPUCP_FAST_MYRON
 config QCOM_PMU_LIB
 	tristate "Qualcomm CPU PMU library"
 	depends on ARM64 && OF && PERF_EVENTS && QCOM_SCMI_VENDOR_PROTOCOL
+
+config QCOM_MEMORY_DUMP_V2
+	tristate "Qualcomm memory dump v2"
+	depends on QCOM_SCM && QCOM_TZMEM && QCOM_MINIDUMP && OF_RESERVED_MEM
