@@ -405,3 +405,20 @@ config QCOM_PMIC_ECID
 config QCOM_VADJ
 	tristate "Qualcomm voltage adjustment"
 	depends on OF && REGMAP && DEBUG_FS
+
+config QCOM_DEBUG_SYMBOL
+	tristate "Qualcomm debug symbol lookup"
+	depends on ANDROID_DEBUG_KINFO && KALLSYMS
+
+config QCOM_MINIDUMP
+	tristate "Qualcomm minidump support"
+	depends on QCOM_SMEM || GUNYAH
+
+config QCOM_MINIDUMP_SMEM
+	bool "Minidump SMEM transport"
+	depends on QCOM_MINIDUMP && QCOM_SMEM
+
+config MINIDUMP_MAX_ENTRIES
+	int "Maximum minidump entries"
+	depends on QCOM_MINIDUMP
+	default 200
