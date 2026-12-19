@@ -27,7 +27,7 @@ typedef void (*gh_irq_handle_fn)(void *req, enum gh_irq_label label);
 typedef void (*gh_irq_handle_fn_v2)(void *req, unsigned long notif_type,
 						enum gh_irq_label label);
 
-#if IS_ENABLED(CONFIG_GH_IRQ_LEND)
+#if IS_ENABLED(CONFIG_GH_IRQ_LEND) || IS_ENABLED(CONFIG_MYRON_VENDOR_PORTS)
 int gh_irq_lend(enum gh_irq_label label, enum gh_vm_names name,
 		int hw_irq, gh_irq_handle_fn cb_handle, void *data);
 int gh_irq_lend_v2(enum gh_irq_label label, enum gh_vm_names name,

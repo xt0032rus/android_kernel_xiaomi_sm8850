@@ -49,3 +49,6 @@ obj-y += analogix/
 obj-y += cadence/
 obj-y += imx/
 obj-y += synopsys/
+
+# Myron SM8850 vendor ports
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += lt9611uxc.o

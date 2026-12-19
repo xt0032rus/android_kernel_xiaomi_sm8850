@@ -24,3 +24,6 @@ obj-$(CONFIG_USB_ULPI_VIEWPORT)		+= phy-ulpi-viewport.o
 obj-$(CONFIG_KEYSTONE_USB_PHY)		+= phy-keystone.o
 obj-$(CONFIG_USB_M31_MSM_EUSB2_PHY) += phy-msm-m31-eusb2.o
 obj-$(CONFIG_USB_MSM_SSPHY_QMP) += phy-msm-ssusb-qmp.o
+
+# Myron SM8850 vendor ports
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += phy-msm-snps-eusb2.o phy-msm-snps-hs.o phy-qcom-emu.o

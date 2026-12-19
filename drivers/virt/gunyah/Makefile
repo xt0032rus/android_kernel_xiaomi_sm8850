@@ -26,3 +26,6 @@ gh_arm_drv-y := myron_arm_gh_arm.o myron_arm_irq.o myron_arm_reset.o
 obj-$(CONFIG_GH_RM_HEAP_MANAGER) += gh_rm_heap_manager.o
 
 obj-$(CONFIG_GH_VCPU_MGR) += gh_vcpu_mgr.o
+
+# Myron SM8850 vendor ports
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += gh_panic_notifier.o gh_irq_lend.o gh_ctrl.o

@@ -130,3 +130,6 @@ obj-$(CONFIG_MYRON_VENDOR_PORTS) += qcom_dynamic_ramoops.o altmode-glink.o
 
 # Myron SM8850 vendor ports
 obj-$(CONFIG_MYRON_VENDOR_PORTS) += core_hang_detect.o glink_probe.o hung_task_enh.o mem-hooks.o mem-offline.o microdump_collector.o msm_performance.o msm_show_epoch.o qsee_ipc_irq_bridge.o spmi-pmic-err-debug.o
+
+# Myron SM8850 vendor ports
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += charger-ulog-glink.o cpucp_log.o dmesg_dumper.o
