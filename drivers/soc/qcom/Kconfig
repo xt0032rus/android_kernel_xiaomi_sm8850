@@ -465,3 +465,10 @@ config QTI_PMIC_GLINK_DEBUG
 	  Register PMIC register-dump buses exposed by the vendor Glink service.
 	  This interface permits register writes and is intended for devices
 	  explicitly described by the corresponding device-tree nodes.
+
+
+config QCOM_LOGBUF_BOOTLOG
+	tristate "Qualcomm boot log minidump"
+	depends on QCOM_MINIDUMP
+	help
+	  Retain a bounded copy of the kernel boot log for minidump.
