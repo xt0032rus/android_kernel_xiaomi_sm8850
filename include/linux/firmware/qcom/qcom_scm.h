@@ -60,6 +60,12 @@ enum qcom_scm_ice_cipher {
 #define QCOM_SCM_PERM_RWX (QCOM_SCM_PERM_RW | QCOM_SCM_PERM_EXEC)
 
 bool qcom_scm_is_available(void);
+int qcom_scm_invoke_smc(phys_addr_t in_buf, size_t in_buf_size,
+		phys_addr_t out_buf, size_t out_buf_size, int32_t *result,
+		u64 *response_type, unsigned int *data);
+int qcom_scm_invoke_callback_response(phys_addr_t out_buf,
+		size_t out_buf_size, int32_t *result, u64 *response_type,
+		unsigned int *data);
 int qcom_scm_get_sec_dump_state(u32 *dump_state);
 int qcom_scm_mem_protect_region_id(phys_addr_t paddr, size_t size);
 

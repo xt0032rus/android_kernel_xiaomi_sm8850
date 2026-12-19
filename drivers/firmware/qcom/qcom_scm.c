@@ -254,7 +254,7 @@ static enum qcom_scm_convention __get_convention(void)
 	 * needed to dma_map_single to secure world
 	 */
 	probed_convention = SMC_CONVENTION_ARM_64;
-	ret = __scm_smc_call(NULL, &desc, probed_convention, &res, true);
+	ret = __scm_smc_call(NULL, &desc, probed_convention, &res, true, false);
 	if (!ret && res.result[0] == 1)
 		goto found;
 
@@ -272,7 +272,7 @@ static enum qcom_scm_convention __get_convention(void)
 #endif
 
 	probed_convention = SMC_CONVENTION_ARM_32;
-	ret = __scm_smc_call(NULL, &desc, probed_convention, &res, true);
+	ret = __scm_smc_call(NULL, &desc, probed_convention, &res, true, false);
 	if (!ret && res.result[0] == 1)
 		goto found;
 
@@ -2568,6 +2568,75 @@ int qcom_scm_mem_protect_region_id(phys_addr_t paddr, size_t size)
 	return qcom_scm_call(__scm->dev, &desc, NULL);
 }
 EXPORT_SYMBOL(qcom_scm_mem_protect_region_id);
+
+/* SI Core must receive busy responses without the generic SCM retry loop. */
+static int qcom_scm_invoke_noretry(const struct qcom_scm_desc *desc,
+				  struct qcom_scm_res *res)
+{
+	if (!__scm)
+		return -ENODEV;
+
+	switch (__get_convention()) {
+	case SMC_CONVENTION_ARM_32:
+	case SMC_CONVENTION_ARM_64:
+		return scm_smc_call_noretry(__scm->dev, desc, res);
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
+int qcom_scm_invoke_smc(phys_addr_t in_buf, size_t in_buf_size,
+		phys_addr_t out_buf, size_t out_buf_size, int32_t *result,
+		u64 *response_type, unsigned int *data)
+{
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_SMCINVOKE,
+		.cmd = QCOM_SCM_SMCINVOKE_INVOKE,
+		.owner = ARM_SMCCC_OWNER_TRUSTED_OS,
+		.args = { in_buf, in_buf_size, out_buf, out_buf_size },
+		.arginfo = QCOM_SCM_ARGS(4, QCOM_SCM_RW, QCOM_SCM_VAL,
+					QCOM_SCM_RW, QCOM_SCM_VAL),
+	};
+	struct qcom_scm_res res = {};
+	int ret = qcom_scm_invoke_noretry(&desc, &res);
+
+	if (!ret) {
+		if (result)
+			*result = res.result[1];
+		if (response_type)
+			*response_type = res.result[0];
+		if (data)
+			*data = res.result[2];
+	}
+	return ret;
+}
+EXPORT_SYMBOL(qcom_scm_invoke_smc);
+
+int qcom_scm_invoke_callback_response(phys_addr_t out_buf,
+		size_t out_buf_size, int32_t *result, u64 *response_type,
+		unsigned int *data)
+{
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_SMCINVOKE,
+		.cmd = QCOM_SCM_SMCINVOKE_CB_RSP,
+		.owner = ARM_SMCCC_OWNER_TRUSTED_OS,
+		.args = { out_buf, out_buf_size },
+		.arginfo = QCOM_SCM_ARGS(2, QCOM_SCM_RW, QCOM_SCM_VAL),
+	};
+	struct qcom_scm_res res = {};
+	int ret = qcom_scm_invoke_noretry(&desc, &res);
+
+	if (!ret) {
+		if (result)
+			*result = res.result[1];
+		if (response_type)
+			*response_type = res.result[0];
+		if (data)
+			*data = res.result[2];
+	}
+	return ret;
+}
+EXPORT_SYMBOL(qcom_scm_invoke_callback_response);
 
 static int __init qcom_scm_init(void)
 {
