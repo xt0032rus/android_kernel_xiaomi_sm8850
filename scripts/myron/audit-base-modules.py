@@ -7,6 +7,7 @@ symbol ABI compatibility, hardware applicability, or successful boot.
 import argparse
 import collections
 import json
+import re
 from pathlib import Path
 import subprocess
 
@@ -26,8 +27,10 @@ def modinfo(path, field):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--base-inspect', type=Path, required=True,
+    parser.add_argument('--base-inspect', type=Path,
                         help='Directory containing extracted ramdisk, vendor_dlkm and system_dlkm')
+    parser.add_argument('--module-makefile', type=Path,
+                        help='Android makefile with Myron module lists')
     parser.add_argument('--kernel-out', type=Path, required=True)
     parser.add_argument('--external', type=Path, action='append', default=[])
     parser.add_argument('--output', type=Path, required=True)
@@ -47,13 +50,27 @@ def main():
 
     report = {'kernel_release': release, 'scope': 'name and release matching only',
               'rejected_modules': rejected, 'partitions': {}}
-    for part in ('ramdisk', 'vendor_dlkm', 'system_dlkm'):
-        root = args.base_inspect / part
-        lists = sorted(root.rglob('modules.load'))
-        if len(lists) != 1:
-            raise SystemExit(f'Expected one modules.load in {root}, found {len(lists)}')
-        entries = [line.strip() for line in lists[0].read_text().splitlines()
-                   if line.strip() and not line.lstrip().startswith('#')]
+    if bool(args.base_inspect) == bool(args.module_makefile):
+        parser.error('Specify exactly one of --base-inspect and --module-makefile')
+    partitions = {}
+    if args.module_makefile:
+        source = args.module_makefile.read_text()
+        for part, variable in (('ramdisk', 'MYRON_RAMDISK_MODULES'),
+                               ('vendor_dlkm', 'MYRON_VENDOR_MODULES'),
+                               ('system_dlkm', 'MYRON_SYSTEM_MODULES')):
+            match = re.search(r'^' + variable + r'\s*:=\s*(.*)$', source, re.M)
+            if not match:
+                raise SystemExit(f'Missing {variable}')
+            partitions[part] = list(dict.fromkeys(match.group(1).split()))
+    else:
+        for part in ('ramdisk', 'vendor_dlkm', 'system_dlkm'):
+            root = args.base_inspect / part
+            lists = sorted(root.rglob('modules.load'))
+            if len(lists) != 1:
+                raise SystemExit(f'Expected one modules.load in {root}, found {len(lists)}')
+            partitions[part] = [line.strip() for line in lists[0].read_text().splitlines()
+                                if line.strip() and not line.lstrip().startswith('#')]
+    for part, entries in partitions.items():
         result = {'candidate': {}, 'builtin': [], 'missing': [], 'ambiguous': {}}
         for entry in entries:
             name = module_name(entry)
