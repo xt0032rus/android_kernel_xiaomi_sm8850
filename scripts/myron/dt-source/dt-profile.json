@@ -1,0 +1,620 @@
+{
+  "schema": 1,
+  "device": "Redmi K90PM / myron",
+  "dts_commit": "4f509d86dd21f05119c789dda9bd4b57f6ef3e7b",
+  "bases": [
+    {
+      "file": "canoe-tp-v2.dtb",
+      "msm_id": [
+        16777876,
+        131072
+      ],
+      "board_id": [
+        0,
+        0
+      ],
+      "overlays": [
+        "canoe-audio.dtbo",
+        "canoe-camera-v2.dtbo",
+        "canoe-dsp_v2.dtbo",
+        "canoe-eva.dtbo",
+        "canoe-v2-gpu.dtbo",
+        "canoe-hfi-core.dtbo",
+        "canoe-ipa.dtbo",
+        "canoe-sde.dtbo",
+        "canoe-vidc-v2.dtbo",
+        "canoe-mmrm.dtbo",
+        "canoe-hw-fence.dtbo",
+        "canoe-synx.dtbo",
+        "canoe-smem-mailbox.dtbo",
+        "canoe-fingerprint.dtbo"
+      ],
+      "required_compatible": [
+        "qcom,adreno-gpu-gen8-2-1",
+        "qcom,smem_mailbox",
+        "qcom,qbt-handler"
+      ]
+    },
+    {
+      "file": "canoe-tp.dtb",
+      "msm_id": [
+        16777876,
+        65536
+      ],
+      "board_id": [
+        0,
+        0
+      ],
+      "overlays": [
+        "canoe-audio.dtbo",
+        "canoe-camera.dtbo",
+        "canoe-dsp.dtbo",
+        "canoe-eva.dtbo",
+        "canoe-gpu.dtbo",
+        "canoe-hfi-core.dtbo",
+        "canoe-ipa.dtbo",
+        "canoe-sde.dtbo",
+        "canoe-vidc.dtbo",
+        "canoe-mmrm.dtbo",
+        "canoe-hw-fence.dtbo",
+        "canoe-synx.dtbo",
+        "canoe-smem-mailbox.dtbo",
+        "canoe-fingerprint.dtbo"
+      ],
+      "required_compatible": [
+        "qcom,adreno-gpu-gen8-2-0",
+        "qcom,smem_mailbox",
+        "qcom,qbt-handler"
+      ]
+    },
+    {
+      "file": "canoe-v2.dtb",
+      "msm_id": [
+        660,
+        131072
+      ],
+      "board_id": [
+        0,
+        0
+      ],
+      "overlays": [
+        "canoe-audio.dtbo",
+        "canoe-camera-v2.dtbo",
+        "canoe-dsp_v2.dtbo",
+        "canoe-eva.dtbo",
+        "canoe-v2-gpu.dtbo",
+        "canoe-hfi-core.dtbo",
+        "canoe-ipa.dtbo",
+        "canoe-sde.dtbo",
+        "canoe-vidc-v2.dtbo",
+        "canoe-mmrm.dtbo",
+        "canoe-hw-fence.dtbo",
+        "canoe-synx.dtbo",
+        "canoe-smem-mailbox.dtbo",
+        "canoe-fingerprint.dtbo"
+      ],
+      "required_compatible": [
+        "qcom,adreno-gpu-gen8-2-1",
+        "qcom,smem_mailbox",
+        "qcom,qbt-handler"
+      ]
+    },
+    {
+      "file": "canoe.dtb",
+      "msm_id": [
+        660,
+        65536
+      ],
+      "board_id": [
+        0,
+        0
+      ],
+      "overlays": [
+        "canoe-audio.dtbo",
+        "canoe-camera.dtbo",
+        "canoe-dsp.dtbo",
+        "canoe-eva.dtbo",
+        "canoe-gpu.dtbo",
+        "canoe-hfi-core.dtbo",
+        "canoe-ipa.dtbo",
+        "canoe-sde.dtbo",
+        "canoe-vidc.dtbo",
+        "canoe-mmrm.dtbo",
+        "canoe-hw-fence.dtbo",
+        "canoe-synx.dtbo",
+        "canoe-smem-mailbox.dtbo",
+        "canoe-fingerprint.dtbo"
+      ],
+      "required_compatible": [
+        "qcom,adreno-gpu-gen8-2-0",
+        "qcom,smem_mailbox",
+        "qcom,qbt-handler"
+      ]
+    },
+    {
+      "file": "canoep-tp-v2.dtb",
+      "msm_id": [
+        16843413,
+        131072
+      ],
+      "board_id": [
+        0,
+        0
+      ],
+      "overlays": [
+        "canoe-audio.dtbo",
+        "canoe-camera-v2.dtbo",
+        "canoe-dsp_v2.dtbo",
+        "canoe-eva.dtbo",
+        "canoe-v2-gpu.dtbo",
+        "canoe-hfi-core.dtbo",
+        "canoe-sde.dtbo",
+        "canoe-vidc-v2.dtbo",
+        "canoe-mmrm.dtbo",
+        "canoe-hw-fence.dtbo",
+        "canoe-synx.dtbo"
+      ],
+      "required_compatible": [
+        "qcom,adreno-gpu-gen8-2-1"
+      ]
+    },
+    {
+      "file": "canoep-tp.dtb",
+      "msm_id": [
+        16843413,
+        65536
+      ],
+      "board_id": [
+        0,
+        0
+      ],
+      "overlays": [
+        "canoe-audio.dtbo",
+        "canoe-camera.dtbo",
+        "canoe-dsp.dtbo",
+        "canoe-eva.dtbo",
+        "canoe-gpu.dtbo",
+        "canoe-hfi-core.dtbo",
+        "canoe-sde.dtbo",
+        "canoe-vidc.dtbo",
+        "canoe-mmrm.dtbo",
+        "canoe-hw-fence.dtbo",
+        "canoe-synx.dtbo"
+      ],
+      "required_compatible": [
+        "qcom,adreno-gpu-gen8-2-0"
+      ]
+    },
+    {
+      "file": "canoep-v2.dtb",
+      "msm_id": [
+        661,
+        131072
+      ],
+      "board_id": [
+        0,
+        0
+      ],
+      "overlays": [
+        "canoe-audio.dtbo",
+        "canoe-camera-v2.dtbo",
+        "canoe-dsp_v2.dtbo",
+        "canoe-eva.dtbo",
+        "canoe-v2-gpu.dtbo",
+        "canoe-hfi-core.dtbo",
+        "canoe-sde.dtbo",
+        "canoe-vidc-v2.dtbo",
+        "canoe-mmrm.dtbo",
+        "canoe-hw-fence.dtbo",
+        "canoe-synx.dtbo"
+      ],
+      "required_compatible": [
+        "qcom,adreno-gpu-gen8-2-1"
+      ]
+    },
+    {
+      "file": "canoep.dtb",
+      "msm_id": [
+        661,
+        65536
+      ],
+      "board_id": [
+        0,
+        0
+      ],
+      "overlays": [
+        "canoe-audio.dtbo",
+        "canoe-camera.dtbo",
+        "canoe-dsp.dtbo",
+        "canoe-eva.dtbo",
+        "canoe-gpu.dtbo",
+        "canoe-hfi-core.dtbo",
+        "canoe-sde.dtbo",
+        "canoe-vidc.dtbo",
+        "canoe-mmrm.dtbo",
+        "canoe-hw-fence.dtbo",
+        "canoe-synx.dtbo"
+      ],
+      "required_compatible": [
+        "qcom,adreno-gpu-gen8-2-0"
+      ]
+    }
+  ],
+  "board_overlays": [
+    "myron-sm8850-overlay.dtbo",
+    "myron-audio-mtp.dtbo",
+    "myron-sm8850-camera-sensor.dtbo",
+    "myron-sde-display-mtp-overlay.dtbo",
+    "canoe-peach-cnss.dtbo",
+    "canoe-wcn786x-bt.dtbo"
+  ],
+  "board_metadata_from": "myron-sm8850-overlay.dtbo",
+  "dtbo_table": {
+    "page_size": 4096,
+    "version": 0,
+    "id": 0,
+    "rev": 0,
+    "custom": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "required_compatible": [
+    "qcom,cnss-peach",
+    "qcom,lpass-cdc-rx-macro",
+    "qcom,lpass-cdc-tx-macro",
+    "qcom,lpass-cdc-va-macro",
+    "qcom,lpass-cdc-wsa2-macro",
+    "focal,touch-spi",
+    "qcom,wcn786x",
+    "qcom,msm-mmrm",
+    "qcom,ipclite",
+    "qcom,msm-hw-fence"
+  ],
+  "notes": [
+    "OEM base order and SoC IDs matched against public myron-prebuilt 9999f765b53876bf7a013a4fde5221153ad570fc.",
+    "This is a checked assembly contract, not hardware qualification. Missing inputs/IDs/symbols/providers are hard failures.",
+    "Do not widen SoC IDs, add fake providers, or suppress errors to obtain flash images."
+  ],
+  "required_properties": {
+    "/soc/spf_core_platform/lpass-cdc/rx-macro@6AC0000": {
+      "reg": [
+        111935488,
+        0
+      ]
+    },
+    "/soc/spf_core_platform/lpass-cdc/tx-macro@6AE0000": {
+      "reg": [
+        112066560,
+        0
+      ]
+    },
+    "/soc/spf_core_platform/lpass-cdc/va-macro@7660000": {
+      "reg": [
+        124125184,
+        0
+      ]
+    },
+    "/soc/spf_core_platform/lpass-cdc/wsa-macro@6B00000": {
+      "reg": [
+        112197632,
+        0
+      ]
+    },
+    "/soc/spf_core_platform/lpass-cdc/wsa2-macro@6AA0000": {
+      "reg": [
+        111804416,
+        0
+      ]
+    },
+    "/soc/spf_core_platform/lpass-cdc/wsa2-macro@6AA0000/wsa2_swr_master/swr_haptics@f0170220": {
+      "reg": [
+        3,
+        4028039712
+      ]
+    },
+    "/soc/spf_core_platform/sound": {
+      "qcom,wcd-disabled": [
+        1
+      ],
+      "qcom,tdm-max-slots": [
+        4
+      ],
+      "qcom,tdm-clk-attribute": [
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4
+      ],
+      "qcom,pri-mi2s-gpios": {
+        "phandle_target": "/soc/spf_core_platform/pri_tdm_pinctrl"
+      }
+    },
+    "/soc/qcom,cam-res-mgr": {
+      "gpios-shared-pinctrl": [
+        604,
+        617
+      ]
+    },
+    "/soc/arbiter@c400000/spmi@c437000/qcom,pmih010x@7/qcom,hv-haptics@f000": {
+      "qcom,lra-period-us": [
+        5882
+      ],
+      "qcom,vmax-mv": [
+        1286
+      ],
+      "qcom,brake-pattern": {
+        "hex": "00"
+      },
+      "qcom,brake-disable": {
+        "hex": ""
+      }
+    },
+    "/soc/arbiter@c400000/spmi@c426000/pmh0101@1/led-controller@ee00/led-0": {
+      "led-sources": [
+        1
+      ],
+      "flash-max-microamp": [
+        500000
+      ]
+    },
+    "/soc/funnel@1d02b000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/tmc@1d028000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/replicator@1d02a000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/replicator@1d090000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/replicator@1d0a0000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/replicator@1d0b0000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/replicator@1d0c0000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/replicator@1d0d0000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/replicator@1d0e0000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/funnel@1d081000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/funnel@1d021000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/tmc@1d029000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/funnel@1d12b000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/tmc@1d128000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/replicator@1d12a000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/replicator@1d190000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/replicator@1d1a0000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/funnel@1d181000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/funnel@1d121000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/tmc@1d129000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/cluster-device0": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/cluster-device1": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/cluster-device2": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/arbiter@c400000/spmi@c426000/pmk8850@0/qcom,power-telemetry-device": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/tmc@10048000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/tmc@1004f000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/tpda@11004000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/funnel@11005000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/funnel@1100c000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/funnel@1100d000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/tn@11100000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/funnel@1114c000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/tpda@11188000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/funnel@11304000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/tmc@11305000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/soc/tn@11500000": {
+      "status": {
+        "hex": "64697361626c656400"
+      }
+    },
+    "/": {
+      "xiaomi,native-idle-profile": {
+        "hex": "67656e657269632d707363692d763200"
+      }
+    }
+  },
+  "reviewed_foundry_zero": [
+    {
+      "base_msm_id": [
+        16843413,
+        65536
+      ],
+      "overlay_msm_id": [
+        16777877,
+        65536
+      ],
+      "evidence": "DT-ID-MATCHING.md"
+    },
+    {
+      "base_msm_id": [
+        16843413,
+        131072
+      ],
+      "overlay_msm_id": [
+        16777877,
+        131072
+      ],
+      "evidence": "DT-ID-MATCHING.md"
+    }
+  ],
+  "reviewed_fastrpc_child_order": [
+    {
+      "parent": "/soc/remoteproc-adsp@03000000/glink-edge/qcom,fastrpc",
+      "overlay_target_symbol": "remoteproc_adsp_glink",
+      "children": [
+        "compute-cb@1",
+        "compute-cb@2",
+        "compute-cb@3",
+        "compute-cb@4",
+        "compute-cb@5",
+        "compute-cb@6"
+      ]
+    },
+    {
+      "parent": "/soc/remoteproc-cdsp@32300000/glink-edge/qcom,fastrpc",
+      "overlay_target_symbol": "remoteproc_cdsp_glink",
+      "children": [
+        "compute-cb@1",
+        "compute-cb@2",
+        "compute-cb@3",
+        "compute-cb@4",
+        "compute-cb@5",
+        "compute-cb@6",
+        "compute-cb@7",
+        "compute-cb@8",
+        "compute-cb@9",
+        "compute-cb@10",
+        "compute-cb@11"
+      ]
+    }
+  ],
+  "required_thermal_bindings": [
+    {
+      "zone": "/soc/thermal-zones/conn_therm",
+      "provider": "/soc/arbiter@c400000/spmi@c426000/pmk8850@0/vadc@9000",
+      "channel": 10055
+    },
+    {
+      "zone": "/soc/thermal-zones/conn_therm2",
+      "provider": "/soc/arbiter@c400000/spmi@c426000/pmk8850@0/vadc@9000",
+      "channel": 331
+    }
+  ]
+}
