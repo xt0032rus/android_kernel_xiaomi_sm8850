@@ -220,3 +220,5 @@ obj-$(CONFIG_REGULATOR_PROXY_CONSUMER) += proxy-consumer.o
 obj-$(CONFIG_REGULATOR_DEBUG_CONTROL) += debug-regulator.o
 obj-$(CONFIG_REGULATOR_QTI_FIXED_VOLTAGE) += qti-fixed-regulator.o
 qti-fixed-regulator-y := qti_fixed_regulator.o
+
+obj-$(CONFIG_REGULATOR_STUB) += stub-regulator.o

@@ -1842,3 +1842,10 @@ config REGULATOR_DEBUG_CONTROL
 config REGULATOR_QTI_FIXED_VOLTAGE
 	tristate "Qualcomm fixed voltage regulators"
 	depends on OF && REGULATOR_PROXY_CONSUMER && REGULATOR_DEBUG_CONTROL
+
+
+config REGULATOR_STUB
+	tristate "Qualcomm stub regulator"
+	help
+	  Support explicitly described qcom,stub-regulator devices.
+	  These track requested state without controlling hardware.
