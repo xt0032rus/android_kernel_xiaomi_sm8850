@@ -67,8 +67,8 @@ def main():
                                    for p in (args.layout, args.target_files, args.rom_output)):
         parser.error('output must be a new directory outside the inputs')
     report = json.loads((args.layout / 'report.json').read_text())
-    if not args.allow_incomplete:
-        parser.error('review layouts require --allow-incomplete')
+    if any(report.get('unresolved', {}).values()) and not args.allow_incomplete:
+        parser.error('unresolved modules require --allow-incomplete')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env['PATH'] = str(args.host_bin.resolve()) + os.pathsep + env['PATH']
@@ -119,7 +119,7 @@ def main():
             results[part] = {'size': size, 'sha256': digest(image)}
         (output / 'report.json').write_text(json.dumps({
             'flashable': False, 'kernel_release': report['kernel_release'],
-            'scope': 'Incomplete filesystem previews with AVB footers. '
+            'scope': 'Review filesystem images with AVB footers. '
                      'Root vbmeta and device compatibility have not been validated.',
             'images': results,
         }, indent=2) + '\n')

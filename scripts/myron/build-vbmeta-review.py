@@ -23,12 +23,20 @@ def main():
     parser.add_argument("--key", required=True)
     parser.add_argument("--original", required=True, type=Path)
     parser.add_argument("--replacement", action="append", required=True)
+    parser.add_argument("--partition-size", action="append", default=[],
+                        metavar="NAME=BYTES", help="pad standalone metadata to the partition size")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     avb = load_avb(args.avbtool)
     tool = avb.Avb()
     if args.output.exists():
         raise ValueError("Output directory already exists")
+    sizes = {}
+    for value in args.partition_size:
+        name, sep, size = value.partition("=")
+        if not sep or name not in ("vbmeta", "vbmeta_system") or name in sizes or not size.isdecimal() or int(size) <= 0:
+            raise ValueError("Invalid partition size: " + value)
+        sizes[name] = int(size)
     replacements = {}
     kinds = (avb.AvbHashDescriptor, avb.AvbHashtreeDescriptor)
     for entry in args.replacement:
@@ -81,7 +89,7 @@ def main():
                 changed = True
             else:
                 result.append(desc)
-        plans.append((name, header, algorithm, result, changed, image.image_size))
+        plans.append((name, header, algorithm, result, changed, sizes.get(name, image.image_size)))
     if used != set(replacements):
         raise ValueError("Replacement not found in parent metadata: " + repr(set(replacements) - used))
 

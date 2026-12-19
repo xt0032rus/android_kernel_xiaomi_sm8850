@@ -115,11 +115,11 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--allow-incomplete', action='store_true')
     args = parser.parse_args()
-    if not args.allow_incomplete:
-        parser.error('review images require --allow-incomplete')
     if args.output.exists() or args.output.resolve().is_relative_to(args.layout.resolve()):
         parser.error('output must be a new directory outside the layout')
     report = json.loads((args.layout / 'report.json').read_text())
+    if any(report.get('unresolved', {}).values()) and not args.allow_incomplete:
+        parser.error('unresolved modules require --allow-incomplete')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.output.parent, prefix='.vendor-boot-') as tmp:
         tmp = Path(tmp).resolve()
@@ -185,7 +185,7 @@ def main():
             'flashable': False, 'kernel_release': report['kernel_release'],
             'template_sha256': sha(args.template), 'image_sha256': sha(image),
             'size': image.stat().st_size,
-            'scope': 'Incomplete review image. AVB footer verified; root vbmeta and device untested.',
+            'scope': 'Review image. AVB footer verified; root vbmeta and device untested.',
         }, indent=2) + '\n')
         image_dir.rename(args.output)
 

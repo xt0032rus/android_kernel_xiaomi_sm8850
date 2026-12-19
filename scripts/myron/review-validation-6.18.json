@@ -1,0 +1,89 @@
+{
+  "scope": "Offline verification only. Device boot and rollback state unverified.",
+  "flashable": false,
+  "avb": {
+    "flashable": false,
+    "scope": "AVB signatures and descriptors verified against the supplied root key. Device trust and rollback state remain unknown.",
+    "replacements": {
+      "boot": {
+        "size": 100663296,
+        "sha256": "e459c3c113b9edfe606ef36741453e57387e0b4d172723fe1b005d8640f549ca"
+      },
+      "vendor_boot": {
+        "size": 100663296,
+        "sha256": "4b19ed65e08d41f33807364349a0a29478ab9d7e05f1b3aac9fe1650618dbaea"
+      },
+      "system_dlkm": {
+        "size": 13770752,
+        "sha256": "a33874e4b3d7fa2b5b9ab16d3effb6f7289bfa7f0ead9b1c98b3e0dff59c6550"
+      },
+      "vendor_dlkm": {
+        "size": 137216000,
+        "sha256": "6ec66e940b0e5c761539f057b1a04e52921bd61273c79fd656ce38f12c08dceb"
+      },
+      "vbmeta": {
+        "size": 65536,
+        "sha256": "6aebc8163a01d5d8244f97505f644449659109ff8920e9a19697e133c3e85fc5"
+      },
+      "vbmeta_system": {
+        "size": 65536,
+        "sha256": "a5ed448796c6c102b004567445051d82b3723b013c4aa0b0087931497cd71433"
+      }
+    }
+  },
+  "payloads": {
+    "flashable": false,
+    "files_verified": {
+      "system": 98,
+      "vendor": 389,
+      "vendor_boot": 345
+    },
+    "kernel_matches": true,
+    "scope": "Filesystem and ramdisk payload comparison only."
+  },
+  "agreement": {
+    "flashable": false,
+    "groups": {
+      "qti_dynamic_partitions": {
+        "maximum_bytes": 14491320320,
+        "image_bytes": {
+          "system": 1201836032,
+          "system_dlkm": 13770752,
+          "system_ext": 1038180352,
+          "product": 2742820864,
+          "vendor": 712597504,
+          "vendor_dlkm": 137216000,
+          "odm": 5152550912
+        },
+        "remaining_bytes": 3492347904
+      }
+    },
+    "avb": {
+      "boot": {
+        "parent": "vbmeta",
+        "descriptor_type": "Chain Partition",
+        "public_key_matches": true,
+        "chain_rollback_location": "3",
+        "scope": "Public key comparison only. Device rollback state is unknown."
+      },
+      "vendor_boot": {
+        "parent": "vbmeta",
+        "descriptor_type": "Hash",
+        "matches_parent_descriptor": true
+      },
+      "system_dlkm": {
+        "parent": "vbmeta_system",
+        "descriptor_type": "Hashtree",
+        "matches_parent_descriptor": true
+      },
+      "vendor_dlkm": {
+        "parent": "vbmeta",
+        "descriptor_type": "Hashtree",
+        "matches_parent_descriptor": true
+      }
+    },
+    "scope": "Image sizes only. Actual super allocation, vbmeta trust and device boot remain unverified."
+  },
+  "signed_modules": 522,
+  "experimental_zip_sha256": "5a8adb75c2b0e1c113e0cbde3e16dce47a0ef99e3d72ffb22f76eb173e128248"
+}

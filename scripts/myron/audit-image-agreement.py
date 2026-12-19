@@ -48,6 +48,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--product', type=Path, required=True)
     parser.add_argument('--avbtool', type=Path, required=True)
+    parser.add_argument('--vbmeta-dir', type=Path, help='updated parent metadata directory')
+    parser.add_argument('--misc-info', type=Path, help='ROM misc_info.txt, if outside product')
     parser.add_argument('--replacement', action='append', default=[], metavar='NAME=PATH')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
@@ -60,7 +62,7 @@ def main():
             parser.error('invalid or duplicate replacement')
         replacements[name] = Path(path)
     config = dict(line.split('=', 1) for line in
-                  (args.product / 'misc_info.txt').read_text().splitlines() if '=' in line)
+                  (args.misc_info or args.product / 'misc_info.txt').read_text().splitlines() if '=' in line)
     groups = {}
     for group in config['super_partition_groups'].split():
         members = config[f'super_{group}_partition_list'].split()
@@ -69,8 +71,9 @@ def main():
                  for name in members}
         groups[group] = {'maximum_bytes': maximum, 'image_bytes': sizes,
                          'remaining_bytes': maximum - sum(sizes.values())}
-    root = descriptors(info(args.avbtool, args.product / 'vbmeta.img'))
-    system = descriptors(info(args.avbtool, args.product / 'vbmeta_system.img'))
+    parents = args.vbmeta_dir or args.product
+    root = descriptors(info(args.avbtool, parents / 'vbmeta.img'))
+    system = descriptors(info(args.avbtool, parents / 'vbmeta_system.img'))
     if root.keys() & system.keys():
         raise ValueError('duplicate partition descriptors across vbmeta images')
     comparisons = {}
@@ -93,7 +96,7 @@ def main():
             candidate = image_desc.get(name)
             matches = bool(candidate and candidate[0] == kind and candidate[1] == fields)
             comparisons[name] = {'parent': parent, 'descriptor_type': kind,
-                                 'matches_original_descriptor': matches}
+                                 ('matches_parent_descriptor' if args.vbmeta_dir else 'matches_original_descriptor'): matches}
     result = {'flashable': False, 'groups': groups, 'avb': comparisons,
               'scope': 'Image sizes only. Actual super allocation, vbmeta trust and device boot remain unverified.'}
     args.output.parent.mkdir(parents=True, exist_ok=True)
