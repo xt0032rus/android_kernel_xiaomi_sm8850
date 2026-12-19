@@ -178,6 +178,9 @@ struct clk_rcg2 {
 	u8			cfg_off;
 	u32			parked_cfg;
 	bool			hw_clk_ctrl;
+	bool enable_safe_config;
+	bool is_enabled;
+	u8 flags;
 	bool freq_populated;
 	unsigned long current_freq;
 };
@@ -220,3 +223,11 @@ extern int qcom_cc_register_rcg_dfs(struct regmap *regmap,
 				    const struct clk_rcg_dfs_data *rcgs,
 				    size_t len);
 #endif
+
+#ifndef HW_CLK_CTRL_MODE
+#define HW_CLK_CTRL_MODE BIT(1)
+#endif
+
+#define FORCE_ENABLE_RCG BIT(0)
+#define DFS_SUPPORT BIT(2)
+#define RCG_UPDATE_BEFORE_PLL BIT(3)

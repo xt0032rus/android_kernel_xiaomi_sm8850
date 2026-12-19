@@ -50,10 +50,19 @@ struct clk_crm {
 	u8 num_perf_ol;
 	u8 client_idx;
 };
+struct qcom_cc_desc;
+void qcom_cc_sync_state(struct device *dev, const struct qcom_cc_desc *desc);
+int qcom_cc_runtime_init(struct platform_device *pdev, struct qcom_cc_desc *desc);
+int qcom_cc_runtime_suspend(struct device *dev);
+int qcom_cc_runtime_resume(struct device *dev);
 int qcom_clk_crm_init(struct device *dev, struct clk_crm *crm);
 int qcom_find_crm_freq_index(const struct freq_tbl *f, unsigned long rate);
 
+struct critical_clk_offset { unsigned int offset; unsigned int mask; };
+
 struct qcom_cc_desc {
+	struct critical_clk_offset *critical_clk_en;
+	size_t num_critical_clk;
 	struct clk_vdd_class **clk_regulators;
 	size_t num_clk_regulators;
 	const struct regmap_config *config;
@@ -70,6 +79,7 @@ struct qcom_cc_desc {
 	unsigned int icc_first_node_id;
 	bool use_rpm;
 	struct qcom_cc_driver_data *driver_data;
+	struct icc_path *path;
 };
 
 /**
@@ -108,5 +118,10 @@ extern int qcom_cc_probe(struct platform_device *pdev,
 			 const struct qcom_cc_desc *desc);
 extern int qcom_cc_probe_by_index(struct platform_device *pdev, int index,
 				  const struct qcom_cc_desc *desc);
+
+static inline const char *qcom_clk_hw_get_name(const struct clk_hw *hw)
+{
+	return hw->init ? hw->init->name : clk_hw_get_name(hw);
+}
 
 #endif

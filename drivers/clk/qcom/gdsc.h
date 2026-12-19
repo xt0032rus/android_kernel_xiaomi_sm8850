@@ -68,12 +68,16 @@ struct gdsc {
 #define RETAIN_FF_ENABLE	BIT(7)
 #define NO_RET_PERIPH	BIT(8)
 #define HW_CTRL_TRIGGER	BIT(9)
+#define SKIP_DIS	BIT(10)
 	struct reset_controller_dev	*rcdev;
 	unsigned int			*resets;
 	unsigned int			reset_count;
 
 	const char 			*supply;
 	struct regulator		*rsupply;
+	bool hw_ctrl_mode;
+	const char *path_name;
+	struct icc_path *path;
 };
 
 struct gdsc_desc {
@@ -86,6 +90,7 @@ struct gdsc_desc {
 #ifdef CONFIG_QCOM_GDSC
 int gdsc_register(struct gdsc_desc *desc, struct reset_controller_dev *,
 		  struct regmap *);
+void gdsc_pm_restore(struct gdsc *sc);
 void gdsc_unregister(struct gdsc_desc *desc);
 int gdsc_gx_do_nothing_enable(struct generic_pm_domain *domain);
 #else
@@ -96,6 +101,7 @@ static inline int gdsc_register(struct gdsc_desc *desc,
 	return -ENOSYS;
 }
 
-static inline void gdsc_unregister(struct gdsc_desc *desc) {};
+static inline void gdsc_pm_restore(struct gdsc *sc);
+void gdsc_unregister(struct gdsc_desc *desc) {};
 #endif /* CONFIG_QCOM_GDSC */
 #endif /* __QCOM_GDSC_H__ */
