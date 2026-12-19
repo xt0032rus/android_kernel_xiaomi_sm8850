@@ -183,6 +183,12 @@ config DRM_LOAD_EDID_FIRMWARE
 	  default case is N. Details and instructions how to build your own
 	  EDID data are given in Documentation/admin-guide/edid.rst.
 
+config MYRON_EXTERNAL_DRM_HELPERS
+	bool "DRM helpers for external Myron display driver"
+	depends on DRM
+	select DRM_DISPLAY_HELPER
+	select DRM_DISPLAY_DP_HELPER
+
 source "drivers/gpu/drm/display/Kconfig"
 
 config DRM_TTM
