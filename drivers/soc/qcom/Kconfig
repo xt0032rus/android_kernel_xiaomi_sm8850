@@ -521,3 +521,10 @@ config QCOM_DCVS
 	help
 	  Provide the vendor DCVS vote manager and its fast and slow paths.
 	  The firmware interfaces require validation on the target device.
+
+config QCOM_BOOTTIME_MYRON
+	tristate "Myron boot profiling"
+	depends on TRACEPOINTS && PROC_FS
+	help
+	  Record initcall timing and boot events for the Myron ROM.
+	  The vendor record layout requires device validation.
