@@ -88,6 +88,10 @@
 #include <trace/events/ipi.h>
 #undef CREATE_TRACE_POINTS
 
+#if defined(CONFIG_ARM64) && IS_ENABLED(CONFIG_ANDROID_VENDOR_HOOKS)
+#include <trace/hooks/mpam.h>
+#endif
+
 #include "sched.h"
 #include "stats.h"
 
@@ -6044,6 +6048,11 @@ context_switch(struct rq *rq, struct task_struct *prev,
 	switch_mm_cid(rq, prev, next);
 
 	prepare_lock_switch(rq, next, rf);
+
+#if defined(CONFIG_ARM64) && IS_ENABLED(CONFIG_ANDROID_VENDOR_HOOKS)
+	/* Let MPAM update the partition for the incoming task on this CPU. */
+	trace_android_vh_mpam_set(prev, next);
+#endif
 
 	/* Here we just switch the register state and the stack. */
 	switch_to(prev, next, prev);
