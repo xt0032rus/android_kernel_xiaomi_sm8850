@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config QTI_MPAM
+	tristate "Qualcomm MPAM SCMI and DSP interface"
+	depends on ARCH_QCOM && RPMSG
+	depends on QCOM_SCMI_CLIENT && QCOM_SCMI_VENDOR_PROTOCOL
+	help
+	  Provide the Qualcomm MPAM SCMI interface and DSP bandwidth
+	  requests over the mpam-glink-apps-dsp RPMsg channel.

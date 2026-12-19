@@ -331,6 +331,8 @@ config QCOM_PANEL_EVENT_NOTIFIER
 	  can use these notifications for power saving or align its operations
 	  with display panel power state.
 
+source "drivers/soc/qcom/mpam/Kconfig"
+
 endmenu
 
 config QCOM_UBWC_CONFIG

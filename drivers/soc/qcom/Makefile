@@ -96,3 +96,5 @@ obj-$(CONFIG_QCOM_LOGBUF_BOOTLOG) += qcom_logbuf_boot_log.o
 obj-$(CONFIG_QCOM_MSM_EUD) += eud.o
 
 obj-$(CONFIG_QCOM_SLC_PERFMON) += slc_perfmon.o
+
+obj-y += mpam/
