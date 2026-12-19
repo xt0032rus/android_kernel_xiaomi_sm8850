@@ -226,6 +226,12 @@ config ULTRASOC_SMB
 	  To compile this driver as a module, choose M here: the module will be
 	  called ultrasoc-smb.
 
+config CORESIGHT_CSR
+	tristate "Qualcomm CoreSight slave registers"
+	help
+	  Support Qualcomm CoreSight CSR register blocks used by vendor
+	  trace components.
+
 config CORESIGHT_TPDM
 	tristate "CoreSight Trace, Profiling & Diagnostics Monitor driver"
 	select CORESIGHT_LINKS_AND_SINKS
