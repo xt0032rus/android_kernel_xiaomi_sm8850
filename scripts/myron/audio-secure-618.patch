@@ -1,3 +1,24 @@
+--- a/audio-kernel/Kbuild.canoe
++++ b/audio-kernel/Kbuild.canoe
+@@ -192,3 +192,18 @@
+ wsa884x_dlkm-y := asoc/codecs/wsa884x/wsa884x.o \
+ 	asoc/codecs/wsa884x/wsa884x-regmap.o \
+ 	asoc/codecs/wsa884x/wsa884x-tables.o
++
++# Additional SM8850 vendor and recovery codecs
++obj-m += wcd9378_slave_dlkm.o wcd937x_slave_dlkm.o wcd938x_dlkm.o wcd938x_slave_dlkm.o swr_dmic_dlkm.o
++wcd9378_slave_dlkm-y := asoc/codecs/wcd9378/wcd9378-slave.o
++wcd937x_slave_dlkm-y := asoc/codecs/wcd937x/wcd937x_slave.o
++wcd938x_dlkm-y := asoc/codecs/wcd938x/wcd938x.o asoc/codecs/wcd938x/wcd938x-regmap.o \
++ asoc/codecs/wcd938x/wcd938x-tables.o asoc/codecs/wcd938x/wcd938x-mbhc.o
++wcd938x_slave_dlkm-y := asoc/codecs/wcd938x/wcd938x-slave.o
++swr_dmic_dlkm-y := asoc/codecs/swr-dmic.o
++
++obj-m += qmp_dlkm.o simple_amp_dlkm.o wsa885x_i2c_dlkm.o
++qmp_dlkm-y := asoc/codecs/qmp1000/qmp-dmic.o asoc/codecs/qmp1000/qmp-aggregator.o
++simple_amp_dlkm-y := asoc/codecs/sdca/simple-amp.o asoc/codecs/sdca/simple-amp-regdump.o \
++ asoc/codecs/sdca/wsa8855-xu.o
++wsa885x_i2c_dlkm-y := asoc/codecs/wsa885x-i2c.o
 --- a/securemsm-kernel/Kbuild.canoe
 +++ b/securemsm-kernel/Kbuild.canoe
 @@ -46,3 +46,8 @@
