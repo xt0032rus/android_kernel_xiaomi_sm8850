@@ -68,3 +68,11 @@ config QCOM_CPU_HOTPLUG_MYRON
 config QCOM_THERMAL_PAUSE_MYRON
 	tristate "Qualcomm thermal CPU pause"
 	depends on SCHED_WALT && THERMAL && OF
+
+config QTI_CPUFREQ_CDEV
+	tristate "QTI CPU frequency cooling device"
+	depends on CPU_FREQ && THERMAL && PM_OPP
+
+config QTI_DEVFREQ_CDEV
+	tristate "QTI devfreq cooling device"
+	depends on PM_DEVFREQ && THERMAL && PM_OPP

@@ -1100,3 +1100,7 @@ config FUEL_GAUGE_MM8013
 endif # POWER_SUPPLY
 
 source "drivers/power/supply/mca/Kconfig"
+
+config QTI_BATTERY_CHARGER
+	tristate "QTI Glink battery charger"
+	depends on POWER_SUPPLY && QTI_PMIC_GLINK && EXTCON && TYPEC

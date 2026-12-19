@@ -2727,3 +2727,7 @@ config SENSORS_HP_WMI
 endif # ACPI
 
 endif # HWMON
+
+config SENSORS_QTI_BTL
+	tristate "QTI battery temperature logging"
+	depends on HWMON && SPMI

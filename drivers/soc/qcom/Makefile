@@ -116,3 +116,6 @@ obj-$(CONFIG_QCOM_MEMORY_DUMP_V2) += memory_dump_v2.o
 obj-$(CONFIG_GH_TLMM_VM_MEM_ACCESS) += gh_tlmm_vm_mem_access.o
 obj-$(CONFIG_QCOM_CACHE_ALLOCATION) += qcom_cache_allocation.o
 CFLAGS_qcom_cache_allocation.o += -I$(src)
+obj-$(CONFIG_QCOM_CPUSS_SLEEP_STATS) += qcom_cpuss_sleep_stats.o
+obj-$(CONFIG_QCOM_CPUSS_SLEEP_STATS_V4) += qcom_cpuss_sleep_stats_v4.o
+obj-$(CONFIG_QCOM_CPUSS_TELEMETRY) += cpuss_telemetry.o

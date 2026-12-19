@@ -559,3 +559,15 @@ config GH_TLMM_VM_MEM_ACCESS
 
 config QCOM_CACHE_ALLOCATION
 	tristate "Qualcomm cache allocation"
+
+config QCOM_CPUSS_SLEEP_STATS
+	tristate "Qualcomm CPUSS sleep statistics"
+	depends on DEBUG_FS
+
+config QCOM_CPUSS_SLEEP_STATS_V4
+	tristate "Qualcomm CPUSS sleep statistics v4"
+	depends on DEBUG_FS
+
+config QCOM_CPUSS_TELEMETRY
+	tristate "Qualcomm CPUSS telemetry"
+	depends on QCOM_SCMI_VENDOR_PROTOCOL
