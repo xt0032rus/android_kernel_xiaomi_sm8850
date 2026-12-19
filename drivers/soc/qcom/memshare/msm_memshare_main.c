@@ -372,7 +372,7 @@ static void handle_alloc_generic_req(struct qmi_handle *handle,
 	struct memshare_child *client_node = NULL;
 	int rc, resp = 0, i;
 	int index = DHMS_MEM_CLIENT_INVALID;
-	uint32_t size = 0;
+	uint32_t size = 0, dynamic_size;
 
 	mutex_lock(&memsh_drv->mem_share);
 	alloc_req = (struct mem_alloc_generic_req_msg_v01 *)decoded_msg;
@@ -420,13 +420,10 @@ static void handle_alloc_generic_req(struct qmi_handle *handle,
 		if (alloc_req->num_bytes > memblock[index].init_size)
 			alloc_req->num_bytes = memblock[index].init_size;
 
-		if (client_node->dynamic_size) {
-
-			if (client_node->dynamic_size > memblock[index].dynamic_size_max)
-				client_node->dynamic_size = memblock[index].dynamic_size_max;
-
-			alloc_req->num_bytes = client_node->dynamic_size;
-		}
+		dynamic_size = READ_ONCE(client_node->dynamic_size);
+		if (dynamic_size)
+			alloc_req->num_bytes = min(dynamic_size,
+						   memblock[index].dynamic_size_max);
 
 		size = alloc_req->num_bytes;
 		if (memblock[index].guard_band &&
@@ -656,15 +653,11 @@ static void handle_query_size_req(struct qmi_handle *handle,
 	if (memblock[index].init_size) {
 		query_resp->size_valid = 1;
 
-		if (client_node->dynamic_size) {
+		u32 dynamic_size = READ_ONCE(client_node->dynamic_size);
 
-			if (client_node->dynamic_size > memblock[index].dynamic_size_max)
-				client_node->dynamic_size = memblock[index].dynamic_size_max;
-
-			query_resp->size = client_node->dynamic_size;
-		} else {
-			query_resp->size = memblock[index].init_size;
-		}
+		query_resp->size = dynamic_size ?
+			min(dynamic_size, memblock[index].dynamic_size_max) :
+			memblock[index].init_size;
 	} else {
 		query_resp->size_valid = 1;
 		query_resp->size = 0;
@@ -799,7 +792,7 @@ static ssize_t dynamic_size_show(struct kobject *kobj, struct kobj_attribute *at
 		return -EINVAL;
 	}
 
-	return scnprintf(buf, PAGE_SIZE, "%u\n", client->dynamic_size);
+	return scnprintf(buf, PAGE_SIZE, "%u\n", READ_ONCE(client->dynamic_size));
 }
 
 static ssize_t dynamic_size_store(struct kobject *kobj, struct kobj_attribute *attr,
