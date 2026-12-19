@@ -208,3 +208,11 @@ source "sound/usb/line6/Kconfig"
 
 endif	# SND_USB
 
+
+config SND_USB_AUDIO_QMI
+	tristate "USB Audio QMI service"
+	depends on QCOM_QMI_HELPERS && SND_USB_AUDIO
+
+config SND_USB_QCOM_AUDIO_OFFLOAD
+	tristate "Qualcomm auxiliary USB audio offload"
+	depends on SND_USB_AUDIO && QCOM_QMI_HELPERS

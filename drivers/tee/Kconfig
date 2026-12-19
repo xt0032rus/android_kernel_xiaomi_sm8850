@@ -23,3 +23,5 @@ source "drivers/tee/tstee/Kconfig"
 source "drivers/tee/qcomtee/Kconfig"
 
 endif
+
+source "drivers/tee/mitee/Kconfig"

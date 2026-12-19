@@ -113,3 +113,6 @@ obj-$(CONFIG_QCOM_CPUCP_FAST_MYRON) += cpucp_fast.o
 obj-$(CONFIG_QCOM_PMU_LIB) += qcom_pmu_lib.o
 qcom_pmu_lib-y := pmu_lib.o
 obj-$(CONFIG_QCOM_MEMORY_DUMP_V2) += memory_dump_v2.o
+obj-$(CONFIG_GH_TLMM_VM_MEM_ACCESS) += gh_tlmm_vm_mem_access.o
+obj-$(CONFIG_QCOM_CACHE_ALLOCATION) += qcom_cache_allocation.o
+CFLAGS_qcom_cache_allocation.o += -I$(src)

@@ -552,3 +552,10 @@ config QCOM_PMU_LIB
 config QCOM_MEMORY_DUMP_V2
 	tristate "Qualcomm memory dump v2"
 	depends on QCOM_SCM && QCOM_TZMEM && QCOM_MINIDUMP && OF_RESERVED_MEM
+
+config GH_TLMM_VM_MEM_ACCESS
+	tristate "Qualcomm TLMM VM memory access"
+	depends on GH_RM_DRV
+
+config QCOM_CACHE_ALLOCATION
+	tristate "Qualcomm cache allocation"
