@@ -10,6 +10,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/device.h>
+#include <linux/err.h>
 #include <linux/types.h>
 
 #define QCOM_SCMI_VENDOR_PROTOCOL    0x80
@@ -24,17 +25,17 @@ enum qcom_scmi_platforms {
 
 struct scmi_protocol_handle;
 
-#if IS_ENABLED(CONFIG_QTI_QCOM_SCMI_CLIENT)
-extern struct scmi_device *get_qcom_scmi_device(void);
-extern struct scmi_device *platform_get_qcom_scmi_device(enum qcom_scmi_platforms plat);
+struct scmi_device;
+
+#if IS_REACHABLE(CONFIG_QCOM_SCMI_CLIENT)
+/* The returned device is linked to consumer until the consumer unbinds. */
+struct scmi_device *qcom_scmi_device_get(struct device *consumer,
+					 enum qcom_scmi_platforms platform);
 #else
-static inline struct scmi_device *get_qcom_scmi_device(void)
+static inline struct scmi_device *
+qcom_scmi_device_get(struct device *consumer, enum qcom_scmi_platforms platform)
 {
-	return NULL;
-}
-static inline struct scmi_device *platform_get_qcom_scmi_device(enum qcom_scmi_platforms plat)
-{
-	return NULL;
+	return ERR_PTR(-ENODEV);
 }
 #endif
 
