@@ -66,3 +66,7 @@ config GUNYAH_QCOM_TRUSTED_VM
 	  firmware.
 
 	  Say Y/M here if unsure and you want to support QTVMs.
+
+config GH_DBL
+	tristate "Qualcomm Gunyah doorbell driver"
+	depends on ARM64 && GUNYAH

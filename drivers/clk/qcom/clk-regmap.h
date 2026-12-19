@@ -5,8 +5,20 @@
 #define __QCOM_CLK_REGMAP_H__
 
 #include <linux/clk-provider.h>
+#include <linux/list.h>
+#include <soc/qcom/crm.h>
+#include "vdd-class.h"
 
 struct regmap;
+struct clk_crm;
+struct clk_regmap_ops {
+	unsigned long (*calc_pll)(struct clk_hw *hw, u32 l, u64 alpha);
+	unsigned long (*set_crm_rate)(struct clk_hw *hw, enum crm_drv_type type,
+				      u32 client, u32 state, unsigned long rate);
+	unsigned long (*set_crmb_rate)(struct clk_hw *hw, enum crm_drv_type type,
+				       u32 client, u32 resource, u32 state,
+				       u32 ab, u32 ib);
+};
 
 /**
  * struct clk_regmap - regmap supporting clock
@@ -23,6 +35,12 @@ struct clk_regmap {
 	unsigned int enable_reg;
 	unsigned int enable_mask;
 	bool enable_is_inverted;
+	struct clk_regmap_ops *ops;
+	struct list_head list_node;
+	struct device *dev;
+	struct clk_crm *crm;
+	struct clk_vdd_class_data vdd_data;
+	u8 crm_vcd, crm_base_node, crm_num_node;
 };
 
 static inline struct clk_regmap *to_clk_regmap(struct clk_hw *hw)
@@ -33,6 +51,9 @@ static inline struct clk_regmap *to_clk_regmap(struct clk_hw *hw)
 int clk_is_enabled_regmap(struct clk_hw *hw);
 int clk_enable_regmap(struct clk_hw *hw);
 void clk_disable_regmap(struct clk_hw *hw);
+int clk_runtime_get_regmap(struct clk_regmap *rclk);
+void clk_runtime_put_regmap(struct clk_regmap *rclk);
+bool clk_is_regmap_clk(struct clk_hw *hw);
 int devm_clk_register_regmap(struct device *dev, struct clk_regmap *rclk);
 
 #endif

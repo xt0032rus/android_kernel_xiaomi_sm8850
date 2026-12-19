@@ -5,6 +5,7 @@
 
 #include <linux/device.h>
 #include <linux/clk-provider.h>
+#include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/export.h>
 
@@ -94,6 +95,35 @@ EXPORT_SYMBOL_GPL(clk_disable_regmap);
  * clk_regmap struct via this function so that the regmap is initialized
  * and so that the clock is registered with the common clock framework.
  */
+static LIST_HEAD(qcom_regmap_clocks);
+static DEFINE_SPINLOCK(qcom_regmap_clocks_lock);
+
+bool clk_is_regmap_clk(struct clk_hw *hw)
+{
+	struct clk_regmap *rclk;
+	bool found = false;
+
+	spin_lock(&qcom_regmap_clocks_lock);
+	list_for_each_entry(rclk, &qcom_regmap_clocks, list_node) {
+		if (&rclk->hw == hw) {
+			found = true;
+			break;
+		}
+	}
+	spin_unlock(&qcom_regmap_clocks_lock);
+	return found;
+}
+EXPORT_SYMBOL_GPL(clk_is_regmap_clk);
+
+static void qcom_regmap_clock_remove(void *data)
+{
+	struct clk_regmap *rclk = data;
+
+	spin_lock(&qcom_regmap_clocks_lock);
+	list_del(&rclk->list_node);
+	spin_unlock(&qcom_regmap_clocks_lock);
+}
+
 int devm_clk_register_regmap(struct device *dev, struct clk_regmap *rclk)
 {
 	if (dev && dev_get_regmap(dev, NULL))
@@ -101,6 +131,47 @@ int devm_clk_register_regmap(struct device *dev, struct clk_regmap *rclk)
 	else if (dev && dev->parent)
 		rclk->regmap = dev_get_regmap(dev->parent, NULL);
 
-	return devm_clk_hw_register(dev, &rclk->hw);
+	int ret;
+
+	rclk->dev = dev;
+	ret = devm_clk_hw_register(dev, &rclk->hw);
+	if (ret)
+		return ret;
+	spin_lock(&qcom_regmap_clocks_lock);
+	list_add(&rclk->list_node, &qcom_regmap_clocks);
+	spin_unlock(&qcom_regmap_clocks_lock);
+	return devm_add_action_or_reset(dev, qcom_regmap_clock_remove, rclk);
 }
 EXPORT_SYMBOL_GPL(devm_clk_register_regmap);
+
+int clk_runtime_get_regmap(struct clk_regmap *rclk)
+{
+	int ret;
+
+	if (!rclk->dev)
+		return -ENODEV;
+	if (rclk->dev->parent && pm_runtime_enabled(rclk->dev->parent)) {
+		ret = pm_runtime_resume_and_get(rclk->dev->parent);
+		if (ret < 0)
+			return ret;
+	}
+	if (pm_runtime_enabled(rclk->dev)) {
+		ret = pm_runtime_resume_and_get(rclk->dev);
+		if (ret < 0) {
+			if (rclk->dev->parent && pm_runtime_enabled(rclk->dev->parent))
+				pm_runtime_put_sync(rclk->dev->parent);
+			return ret;
+		}
+	}
+	return 0;
+}
+EXPORT_SYMBOL_GPL(clk_runtime_get_regmap);
+
+void clk_runtime_put_regmap(struct clk_regmap *rclk)
+{
+	if (pm_runtime_enabled(rclk->dev))
+		pm_runtime_put_sync(rclk->dev);
+	if (rclk->dev->parent && pm_runtime_enabled(rclk->dev->parent))
+		pm_runtime_put_sync(rclk->dev->parent);
+}
+EXPORT_SYMBOL_GPL(clk_runtime_put_regmap);

@@ -11,6 +11,7 @@ struct qcom_reset_map;
 struct regmap;
 struct freq_tbl;
 struct clk_hw;
+struct clk_vdd_class;
 
 #define PLL_LOCK_COUNT_SHIFT	8
 #define PLL_LOCK_COUNT_MASK	0x3f
@@ -36,7 +37,25 @@ struct qcom_cc_driver_data {
 	int (*register_clk_notifiers)(struct device *dev);
 };
 
+#include <soc/qcom/crm.h>
+struct crm_regs { u32 cfg_rcgr, l_val, curr_perf; };
+struct crm_offsets { u32 vcd, level; };
+struct clk_crm {
+	const char *name;
+	struct regmap *regmap_crmc;
+	const struct device *dev;
+	struct crm_regs regs;
+	struct crm_offsets offsets;
+	bool initialized;
+	u8 num_perf_ol;
+	u8 client_idx;
+};
+int qcom_clk_crm_init(struct device *dev, struct clk_crm *crm);
+int qcom_find_crm_freq_index(const struct freq_tbl *f, unsigned long rate);
+
 struct qcom_cc_desc {
+	struct clk_vdd_class **clk_regulators;
+	size_t num_clk_regulators;
 	const struct regmap_config *config;
 	struct clk_regmap **clks;
 	size_t num_clks;

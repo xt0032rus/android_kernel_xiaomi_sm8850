@@ -1239,3 +1239,5 @@ config HIST_TRIGGERS_DEBUG
 source "kernel/trace/rv/Kconfig"
 
 endif # FTRACE
+
+source "kernel/trace/ipc_logging.Kconfig"

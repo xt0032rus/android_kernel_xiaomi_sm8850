@@ -161,6 +161,9 @@ extern const struct clk_ops clk_dyn_rcg_ops;
  * @parked_cfg: cached value of the CFG register for parked RCGs
  * @hw_clk_ctrl: whether to enable hardware clock control
  */
+extern const struct clk_ops clk_rcg2_crmc_ops;
+extern const struct clk_ops clk_rcg2_crmb_ops;
+
 struct clk_rcg2 {
 	u32			cmd_rcgr;
 	u8			mnd_width;
@@ -175,6 +178,8 @@ struct clk_rcg2 {
 	u8			cfg_off;
 	u32			parked_cfg;
 	bool			hw_clk_ctrl;
+	bool freq_populated;
+	unsigned long current_freq;
 };
 
 #define to_clk_rcg2(_hw) container_of(to_clk_regmap(_hw), struct clk_rcg2, clkr)
