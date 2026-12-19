@@ -123,3 +123,10 @@ obj-$(CONFIG_MSM_BOOT_STATS) += boot_stats.o
 obj-$(CONFIG_QCOM_DCC_V2) += dcc_v2.o
 obj-$(CONFIG_QTI_BATTERY_GLINK_DEBUG) += qti_battery_debug.o
 obj-$(CONFIG_QCOM_SYSMON_SUBSYSTEM_STATS) += sysmon_subsystem_stats.o
+
+# Experimental Myron ports from the SM8850 vendor kernel.
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += smp2p_sleepstate.o qcom_fdcvs.o
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += qcom_dynamic_ramoops.o altmode-glink.o
+
+# Myron SM8850 vendor ports
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += core_hang_detect.o glink_probe.o hung_task_enh.o mem-hooks.o mem-offline.o microdump_collector.o msm_performance.o msm_show_epoch.o qsee_ipc_irq_bridge.o spmi-pmic-err-debug.o

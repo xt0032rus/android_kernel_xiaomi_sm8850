@@ -37,7 +37,7 @@ struct altmode_pan_ack_msg {
 	u8 port_index;
 };
 
-#if IS_ENABLED(CONFIG_QTI_ALTMODE_GLINK)
+#if IS_ENABLED(CONFIG_QTI_ALTMODE_GLINK) || IS_ENABLED(CONFIG_MYRON_VENDOR_PORTS)
 
 struct device;
 

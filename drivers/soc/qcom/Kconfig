@@ -593,3 +593,10 @@ config QTI_BATTERY_GLINK_DEBUG
 config QCOM_SYSMON_SUBSYSTEM_STATS
 	tristate "Qualcomm Technologies SysMon DSP subsystem stats"
 	depends on QCOM_SMEM
+
+config MYRON_VENDOR_PORTS
+	tristate "Myron experimental vendor driver ports"
+	depends on ARCH_QCOM
+	help
+	  Build selected SM8850 vendor drivers for Myron kernel review.
+	  Hardware behavior requires validation on the device.
