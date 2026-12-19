@@ -46,3 +46,5 @@ obj-$(CONFIG_QCOM_PANEL_EVENT_NOTIFIER) += panel_event_notifier.o
 
 obj-$(CONFIG_QCOM_CRM_V2) += crm-v2.o
 CFLAGS_crm-v2.o += -I$(src)
+
+obj-$(CONFIG_QCOM_SECURE_BUFFER) += secure_buffer.o

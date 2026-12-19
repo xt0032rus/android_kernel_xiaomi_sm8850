@@ -354,3 +354,7 @@ config QCOM_RPMH_TIMEOUT
 	  response from RPMh for the resource request from APSS.
 	  Wait this much time before a warning is emitted.
 
+
+config QCOM_SECURE_BUFFER
+	tristate "Qualcomm secure buffer support"
+	depends on QCOM_SCM && ARCH_QCOM

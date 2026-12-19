@@ -21,7 +21,9 @@
 #include <linux/interrupt.h>
 #include <linux/kstrtox.h>
 #include <linux/module.h>
+#include <linux/notifier.h>
 #include <linux/of.h>
+#include <linux/overflow.h>
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
 #include <linux/of_platform.h>
@@ -54,18 +56,6 @@ struct qcom_scm {
 	struct qcom_tzmem_pool *mempool;
 };
 
-struct qcom_scm_current_perm_info {
-	__le32 vmid;
-	__le32 perm;
-	__le64 ctx;
-	__le32 ctx_size;
-	__le32 unused;
-};
-
-struct qcom_scm_mem_map_info {
-	__le64 mem_addr;
-	__le64 mem_size;
-};
 
 /**
  * struct qcom_scm_qseecom_resp - QSEECOM SCM call response.
@@ -1092,6 +1082,24 @@ static int __qcom_scm_assign_mem(struct device *dev, phys_addr_t mem_region,
  *
  * Return negative errno on failure or 0 on success with @srcvm updated.
  */
+SRCU_NOTIFIER_HEAD_STATIC(qcom_scm_assign_mem_nh);
+
+static int qcom_scm_assign_mem_notify(phys_addr_t mem_addr, size_t mem_sz,
+			u64 *srcvm,
+			const struct qcom_scm_vmperm *newvm,
+			unsigned int dest_cnt)
+{
+	struct qcom_scm_assign_mem_notifier_data data = {
+		.mem_addr = mem_addr,
+		.mem_sz = mem_sz,
+		.srcvm = srcvm,
+		.newvm = newvm,
+		.dest_cnt = dest_cnt,
+	};
+
+	return srcu_notifier_call_chain(&qcom_scm_assign_mem_nh, 0, &data);
+}
+
 int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 			u64 *srcvm,
 			const struct qcom_scm_vmperm *newvm,
@@ -1110,6 +1118,10 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 	__le32 *src;
 	int ret, i, b;
 	u64 srcvm_bits = *srcvm;
+
+	ret = qcom_scm_assign_mem_notify(mem_addr, mem_sz, srcvm, newvm, dest_cnt);
+	if (ret & NOTIFY_STOP_MASK)
+		return notifier_to_errno(ret);
 
 	src_sz = hweight64(srcvm_bits) * sizeof(*src);
 	mem_to_map_sz = sizeof(*mem_to_map);
@@ -1162,6 +1174,66 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 	return 0;
 }
 EXPORT_SYMBOL_GPL(qcom_scm_assign_mem);
+
+/* The SCM call requires physically contiguous buffers in the shared pool. */
+int qcom_scm_assign_mem_regions(struct qcom_scm_mem_map_info *regions,
+				size_t regions_sz, u32 *src, size_t src_sz,
+				struct qcom_scm_current_perm_info *dest, size_t dest_sz)
+{
+	size_t src_off, dest_off, size;
+	phys_addr_t phys;
+	int ret;
+
+	if (!__scm || !regions || !src || !dest ||
+	    !regions_sz || !src_sz || !dest_sz)
+		return -EINVAL;
+	if (check_add_overflow(regions_sz, (size_t)63, &src_off))
+		return -EOVERFLOW;
+	src_off &= ~(size_t)63;
+	if (check_add_overflow(src_off, src_sz, &dest_off) ||
+	    check_add_overflow(dest_off, (size_t)63, &dest_off))
+		return -EOVERFLOW;
+	dest_off &= ~(size_t)63;
+	if (check_add_overflow(dest_off, dest_sz, &size))
+		return -EOVERFLOW;
+	void *ptr __free(qcom_tzmem) = qcom_tzmem_alloc(__scm->mempool, size, GFP_KERNEL);
+	if (!ptr)
+		return -ENOMEM;
+	phys = qcom_tzmem_to_phys(ptr);
+	memcpy(ptr, regions, regions_sz);
+	memcpy(ptr + src_off, src, src_sz);
+	memcpy(ptr + dest_off, dest, dest_sz);
+	ret = __qcom_scm_assign_mem(__scm->dev, phys, regions_sz,
+				    phys + src_off, src_sz, phys + dest_off, dest_sz);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_assign_mem_regions);
+
+/**
+ * qcom_scm_assign_mem_notifier_register() -
+ * Register a handler for qcom_scm_assign_mem().
+ * The values returned by this notifier have the following interpretation:
+ * NOTIFY_STOP - Success. No fallback to arm 'smc' instruction.
+ * NOTIFY_OK   - No error. Fallback to arm 'smc'.
+ * values that notifier_to_errno() would consider errors -
+ *               Stop. Do not call futher notifiers nor arm 'smc'.
+ *
+ * This notifier is intended to support a compatibility layer between
+ * client-facing apis and different secure memory implemenations.
+ */
+int qcom_scm_assign_mem_notifier_register(struct notifier_block *nb)
+{
+	return srcu_notifier_chain_register(&qcom_scm_assign_mem_nh, nb);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_assign_mem_notifier_register);
+
+int qcom_scm_assign_mem_notifier_unregister(struct notifier_block *nb)
+{
+	return srcu_notifier_chain_unregister(&qcom_scm_assign_mem_nh, nb);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_assign_mem_notifier_unregister);
+
+
 
 /**
  * qcom_scm_ocmem_lock_available() - is OCMEM lock/unlock interface available
