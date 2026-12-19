@@ -12,3 +12,5 @@ obj-$(CONFIG_GUNYAH_IRQFD) += gunyah_irqfd.o
 obj-$(CONFIG_GUNYAH_IOEVENTFD) += gunyah_ioeventfd.o
 
 obj-$(CONFIG_GH_DBL) += gh_dbl.o
+
+obj-$(CONFIG_GH_MEM_NOTIFIER) += gh_mem_notifier.o

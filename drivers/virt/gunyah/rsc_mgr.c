@@ -7,6 +7,7 @@
 
 #include <linux/completion.h>
 #include <linux/gunyah.h>
+#include <linux/gunyah/gh_rm_drv.h>
 #include <linux/kobject.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -330,6 +331,43 @@ static void gunyah_rm_abort_message(struct gunyah_rm *rm)
 	rm->active_rx_message = NULL;
 }
 
+/* Legacy Qualcomm clients subscribe to memory notifications across RM instances. */
+static BLOCKING_NOTIFIER_HEAD(gunyah_global_notifiers);
+
+int gunyah_rm_register_global_notifier(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_register(&gunyah_global_notifiers, nb);
+}
+EXPORT_SYMBOL_GPL(gunyah_rm_register_global_notifier);
+
+int gunyah_rm_unregister_global_notifier(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_unregister(&gunyah_global_notifiers, nb);
+}
+EXPORT_SYMBOL_GPL(gunyah_rm_unregister_global_notifier);
+
+static void gunyah_rm_notify_global(struct gunyah_rm_message *message)
+{
+	size_t min_size;
+
+	switch (message->msg_id) {
+	case GH_RM_NOTIF_MEM_SHARED:
+		min_size = sizeof(struct gh_rm_notif_mem_shared_payload);
+		break;
+	case GH_RM_NOTIF_MEM_RELEASED:
+		min_size = sizeof(struct gh_rm_notif_mem_released_payload);
+		break;
+	case GH_RM_NOTIF_MEM_ACCEPTED:
+		min_size = sizeof(struct gh_rm_notif_mem_accepted_payload);
+		break;
+	default:
+		return;
+	}
+	if (message->payload && message->size >= min_size)
+		blocking_notifier_call_chain(&gunyah_global_notifiers,
+					     message->msg_id, message->payload);
+}
+
 static inline void gunyah_rm_try_complete_message(struct gunyah_rm *rm)
 {
 	struct gunyah_rm_message *message = rm->active_rx_message;
@@ -344,6 +382,7 @@ static inline void gunyah_rm_try_complete_message(struct gunyah_rm *rm)
 	case RM_RPC_TYPE_NOTIF:
 		blocking_notifier_call_chain(&rm->nh, message->msg_id,
 					     message->payload);
+		gunyah_rm_notify_global(message);
 
 		kfree(message->payload);
 		kfree(message);
