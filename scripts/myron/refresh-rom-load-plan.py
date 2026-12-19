@@ -101,6 +101,8 @@ def main():
 
     result = {'kernel_release': release, 'scope': seed['scope'],
               'flashable': False, 'groups': {}}
+    if 'baseline' in seed:
+        result['baseline'] = seed['baseline']
     for name, group in seed['groups'].items():
         pending = collections.deque(map(key, group['load_list']))
         rows = {}
