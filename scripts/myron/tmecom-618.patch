@@ -1,0 +1,12 @@
+--- a/securemsm-kernel/Kbuild.canoe
++++ b/securemsm-kernel/Kbuild.canoe
+@@ -51,3 +51,9 @@
+ obj-m += qcrypto-msm_dlkm.o qrng_dlkm.o
+ qcrypto-msm_dlkm-y := crypto-qti/qcrypto.o
+ qrng_dlkm-y := qrng/msm_rng.o
++
++# TME communication over the Qualcomm QMP mailbox.
++obj-m += tmecom-intf_dlkm.o
++tmecom-intf_dlkm-y := tmecom/tmecom.o tmecom/tmelog.o
++CFLAGS_tmecom/tmecom.o += -DCONFIG_MSM_TMECOM_QMP=1 -DCONFIG_MSM_QMP=1
++CFLAGS_tmecom/tmelog.o += -DCONFIG_MSM_TMECOM_QMP=1
