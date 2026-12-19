@@ -456,3 +456,12 @@ config QCOM_RAMDUMP
 	bool "Qualcomm ramdump support"
 	help
 	  Provide Qualcomm ELF ramdump collection interfaces.
+
+
+config QTI_PMIC_GLINK_DEBUG
+	tristate "QTI PMIC Glink debug device"
+	depends on QTI_PMIC_GLINK && SPMI && I2C
+	help
+	  Register PMIC register-dump buses exposed by the vendor Glink service.
+	  This interface permits register writes and is intended for devices
+	  explicitly described by the corresponding device-tree nodes.
