@@ -39,3 +39,17 @@ config QTI_PLATFORM_MPAM_INTERFACE
 	select QTI_MPAM_CONFIGFS
 	help
 	  Expose platform bandwidth control and monitoring through configfs.
+
+config QTI_MPAM_TASK_TAGS
+	bool
+	depends on ARM64 && ANDROID_VENDOR_HOOKS && ANDROID_KABI_RESERVE
+	help
+	  Store an opaque MPAM partition tag in each task.
+
+config QTI_CPU_MPAM_INTERFACE
+	tristate "Qualcomm CPU MPAM configfs interface"
+	depends on QTI_MPAM && CONFIGFS_FS && OF
+	depends on ARM64 && ANDROID_VENDOR_HOOKS && ANDROID_KABI_RESERVE
+	select QTI_MPAM_TASK_TAGS
+	help
+	  Configure CPU partitions and assign tasks through configfs.

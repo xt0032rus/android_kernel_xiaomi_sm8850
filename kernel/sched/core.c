@@ -68,6 +68,7 @@
 #include <linux/vtime.h>
 #include <linux/wait_api.h>
 #include <linux/workqueue_api.h>
+#include <linux/qcom_mpam_task.h>
 #include <linux/livepatch_sched.h>
 
 #ifdef CONFIG_PREEMPT_DYNAMIC
@@ -90,6 +91,23 @@
 
 #if defined(CONFIG_ARM64) && IS_ENABLED(CONFIG_ANDROID_VENDOR_HOOKS)
 #include <trace/hooks/mpam.h>
+#endif
+
+#ifdef CONFIG_QTI_MPAM_TASK_TAGS
+static atomic64_t qcom_mpam_tag_sequence = ATOMIC64_INIT(0);
+
+u64 qcom_mpam_new_tag(unsigned int partition)
+{
+	u64 seq;
+
+	if (!partition || partition > U8_MAX)
+		return 0;
+	do {
+		seq = atomic64_inc_return(&qcom_mpam_tag_sequence) & (U64_MAX >> 8);
+	} while (!seq);
+	return (seq << 8) | partition;
+}
+EXPORT_SYMBOL_GPL(qcom_mpam_new_tag);
 #endif
 
 #include "sched.h"
