@@ -207,3 +207,6 @@ $(obj)/kheaders.md5: $(obj)/kheaders-srclist FORCE
 	$(call filechk,kheaders_md5sum)
 
 clean-files := kheaders.md5 kheaders-srclist kheaders-objlist
+
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += msm_sysstats.o
+CFLAGS_msm_sysstats.o += -DCONFIG_MSM_SYSSTATS_MODULE=1

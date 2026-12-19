@@ -133,3 +133,8 @@ obj-$(CONFIG_MYRON_VENDOR_PORTS) += core_hang_detect.o glink_probe.o hung_task_e
 
 # Myron SM8850 vendor ports
 obj-$(CONFIG_MYRON_VENDOR_PORTS) += charger-ulog-glink.o cpucp_log.o dmesg_dumper.o
+
+# Myron vendor and recovery modules
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += qcom_lpm_monitor.o qpace/
+qcom_lpm_monitor-y := qcom_lpm_monitor_main.o qcom_lpm_monitor_service_v01.o
+CFLAGS_qcom_lpm_monitor_main.o += -DCONFIG_QCOM_LPM_MONITOR_MODULE=1
