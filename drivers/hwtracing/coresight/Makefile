@@ -65,3 +65,5 @@ CFLAGS_coresight-qmi.o += -DCONFIG_CORESIGHT_QMI_MODULE=1
 obj-$(CONFIG_MYRON_VENDOR_PORTS) += coresight-csr.o coresight-remote-etm.o
 CFLAGS_coresight-csr.o += -DCONFIG_CORESIGHT_CSR_MODULE=1
 CFLAGS_coresight-remote-etm.o += -DCONFIG_CORESIGHT_CSR_MODULE=1 -DCONFIG_CORESIGHT_QMI_MODULE=1
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += coresight-trace-noc.o coresight-uetm.o
+CFLAGS_coresight-uetm.o += -DCONFIG_CORESIGHT_CSR_MODULE=1
