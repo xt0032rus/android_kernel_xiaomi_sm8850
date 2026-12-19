@@ -28,6 +28,7 @@
 #include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/qcom-iommu-util.h>
 #include <linux/of_address.h>
 #include <linux/pci.h>
 #include <linux/platform_device.h>
@@ -996,6 +997,18 @@ static struct iommu_domain *arm_smmu_domain_alloc_paging(struct device *dev)
 	if (!smmu_domain)
 		return NULL;
 
+	if (dev->of_node) {
+		struct device_node *group;
+		const char *mode;
+
+		group = of_parse_phandle(dev->of_node, "qcom,iommu-group", 0);
+		if (!of_property_read_string(group ? group : dev->of_node,
+					     "qcom,iommu-dma", &mode))
+			smmu_domain->myron_mapping_unsupported =
+				strcmp(mode, "default") && strcmp(mode, "disabled");
+		of_node_put(group);
+	}
+
 	mutex_init(&smmu_domain->init_mutex);
 	spin_lock_init(&smmu_domain->cb_lock);
 	smmu_domain->domain.pgsize_bitmap = smmu->pgsize_bitmap;
@@ -1728,6 +1741,36 @@ static const struct iommu_ops arm_smmu_ops = {
 		.free			= arm_smmu_domain_free,
 	}
 };
+
+/*
+ * Report only mappings supported by the upstream SMMU implementation.
+ * Vendor modes must be implemented before they can be reported to clients.
+ */
+int qcom_iommu_get_mappings_configuration(struct iommu_domain *domain)
+{
+	struct arm_smmu_domain *smmu_domain;
+	int ret;
+
+	if (!domain)
+		return -EINVAL;
+	if (domain->ops == &arm_smmu_identity_ops)
+		return QCOM_IOMMU_MAPPING_CONF_S1_BYPASS;
+	if (domain->ops != arm_smmu_ops.default_domain_ops)
+		return -EOPNOTSUPP;
+
+	smmu_domain = to_smmu_domain(domain);
+	mutex_lock(&smmu_domain->init_mutex);
+	if (!smmu_domain->smmu)
+		ret = -EPERM;
+	else if (smmu_domain->myron_mapping_unsupported)
+		ret = -EOPNOTSUPP;
+	else
+		ret = 0;
+	mutex_unlock(&smmu_domain->init_mutex);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_get_mappings_configuration);
 
 static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 {

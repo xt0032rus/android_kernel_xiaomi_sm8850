@@ -379,6 +379,8 @@ enum arm_smmu_domain_stage {
 };
 
 struct arm_smmu_domain {
+	/* Vendor mapping modes require additional SMMU support. */
+	bool myron_mapping_unsupported;
 	struct arm_smmu_device		*smmu;
 	struct io_pgtable_ops		*pgtbl_ops;
 	unsigned long			pgtbl_quirks;
