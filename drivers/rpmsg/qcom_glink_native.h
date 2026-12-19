@@ -27,6 +27,8 @@ struct qcom_glink_pipe {
 	void (*kick)(struct qcom_glink_pipe *glink_pipe);
 };
 
+void *qcom_glink_mem_lookup(u64 da, size_t len);
+
 struct device;
 struct qcom_glink;
 

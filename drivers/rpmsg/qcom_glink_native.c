@@ -207,6 +207,7 @@ static const struct rpmsg_endpoint_ops glink_endpoint_ops;
 #define GLINK_CMD_RX_INTENT_REQ		7
 #define GLINK_CMD_RX_INTENT_REQ_ACK	8
 #define GLINK_CMD_TX_DATA		9
+#define GLINK_CMD_TX_DATA_ZERO_COPY	10
 #define GLINK_CMD_CLOSE_ACK		11
 #define GLINK_CMD_TX_DATA_CONT		12
 #define GLINK_CMD_READ_NOTIF		13
@@ -1013,6 +1014,73 @@ advance_rx:
 	return ret;
 }
 
+/*
+ * A zero-copy packet refers to a registered coherent buffer. The callback
+ * runs within the RCU section, so removal waits for it before freeing DMA
+ * memory. The endpoint must consume the data before returning.
+ */
+static int qcom_glink_rx_zero_copy(struct qcom_glink *glink, size_t avail)
+{
+	struct {
+		struct glink_msg_hdr msg;
+		__le32 pool_id;
+		__le32 size;
+		__le64 addr;
+	} __packed hdr;
+	struct glink_channel *channel;
+	struct glink_core_rx_intent *intent;
+	unsigned long flags;
+	u32 rcid, liid, len;
+	void *data;
+
+	if (avail < sizeof(hdr))
+		return -EAGAIN;
+
+	qcom_glink_rx_peek(glink, &hdr, 0, sizeof(hdr));
+	rcid = le16_to_cpu(hdr.msg.param1);
+	liid = le32_to_cpu(hdr.msg.param2);
+	len = le32_to_cpu(hdr.size);
+	qcom_glink_rx_advance(glink, ALIGN(sizeof(hdr), 8));
+
+	if (glink->intentless)
+		return 0;
+
+	spin_lock_irqsave(&glink->idr_lock, flags);
+	channel = idr_find(&glink->rcids, rcid);
+	spin_unlock_irqrestore(&glink->idr_lock, flags);
+	if (!channel)
+		return 0;
+
+	spin_lock_irqsave(&channel->intent_lock, flags);
+	intent = idr_find(&channel->liids, liid);
+	if (!intent || intent->size || intent->offset) {
+		spin_unlock_irqrestore(&channel->intent_lock, flags);
+		dev_warn_ratelimited(glink->dev, "Invalid zero-copy intent %u\n", liid);
+		return 0;
+	}
+	/* Prevent a second packet from using this intent concurrently. */
+	intent->offset = len ?: 1;
+	spin_unlock_irqrestore(&channel->intent_lock, flags);
+
+	rcu_read_lock();
+	data = qcom_glink_mem_lookup(le64_to_cpu(hdr.addr), len);
+	if (data) {
+		dma_rmb();
+		spin_lock(&channel->recv_lock);
+		if (channel->ept.cb)
+			channel->ept.cb(channel->ept.rpdev, data, len,
+					channel->ept.priv, RPMSG_ADDR_ANY);
+		spin_unlock(&channel->recv_lock);
+	} else {
+		dev_warn_ratelimited(glink->dev, "Unregistered zero-copy buffer\n");
+	}
+	rcu_read_unlock();
+
+	intent->offset = 0;
+	qcom_glink_rx_done(glink, channel, intent);
+	return 0;
+}
+
 static void qcom_glink_rx_read_notif(struct qcom_glink *glink)
 {
 	trace_qcom_glink_cmd_read_notif_rx(glink->label);
@@ -1210,6 +1278,9 @@ void qcom_glink_native_rx(struct qcom_glink *glink)
 		case GLINK_CMD_TX_DATA:
 		case GLINK_CMD_TX_DATA_CONT:
 			ret = qcom_glink_rx_data(glink, avail);
+			break;
+		case GLINK_CMD_TX_DATA_ZERO_COPY:
+			ret = qcom_glink_rx_zero_copy(glink, avail);
 			break;
 		case GLINK_CMD_READ_NOTIF:
 			qcom_glink_rx_read_notif(glink);
