@@ -51,11 +51,15 @@ struct qcom_mpam_msc {
 	const struct qcom_scmi_vendor_ops *scmi_ops;
 	struct scmi_protocol_handle *ph;
 	struct device *dev;
-	void __iomem *mon_base;
+	/* Stable, CPU-owned snapshot. Refresh before reading monitor data. */
+	void *mon_base;
 	struct list_head node;
 	uint32_t mpam_available;
 	refcount_t users;
 	struct completion released;
+	void __iomem *mon_io;
+	resource_size_t mon_size;
+	struct task_struct *initializing;
 };
 
 struct mpam_msc_ops {

@@ -4,6 +4,7 @@
  */
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/sched.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <soc/qcom/mpam_msc.h>
@@ -19,6 +20,10 @@ struct qcom_mpam_msc *qcom_msc_get(u32 id)
 	mutex_lock(&msc_lock);
 	list_for_each_entry(msc, &msc_list, node) {
 		if (msc->msc_id == id) {
+			struct task_struct *owner = smp_load_acquire(&msc->initializing);
+
+			if (owner && owner != current)
+				continue;
 			refcount_inc(&msc->users);
 			mutex_unlock(&msc_lock);
 			return msc;

@@ -13,3 +13,9 @@ config QTI_MPAM_MSC
 	help
 	  Register MPAM memory system controllers and dispatch operations
 	  to their drivers.
+
+config QTI_MPAM_MSC_SLC
+	tristate "Qualcomm SLC MPAM controller"
+	depends on QTI_MPAM_MSC && QCOM_SCMI_CLIENT && QCOM_SCMI_VENDOR_PROTOCOL
+	help
+	  Support SLC partition and monitor operations through Qualcomm SCMI.

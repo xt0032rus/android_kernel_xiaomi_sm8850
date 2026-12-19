@@ -309,6 +309,7 @@ struct qcom_slc_capability {
 	struct slc_mon_configured slc_mon_configured;
 	union qcom_slc_firmware_version firmware_ver;
 	uint32_t num_partids;
+	u32 *monitor_state;
 } __packed;
 
 /* slc mon API parameters */
