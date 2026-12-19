@@ -44,3 +44,6 @@ obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o
 obj-$(CONFIG_XILLYBUS_CLASS)	+= xillybus/
 obj-$(CONFIG_POWERNV_OP_PANEL)	+= powernv-op-panel.o
 obj-$(CONFIG_ADI)		+= adi.o
+
+# Myron vendor and recovery modules
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += rdbg.o
