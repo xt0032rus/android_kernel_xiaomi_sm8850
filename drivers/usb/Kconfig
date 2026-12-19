@@ -160,3 +160,6 @@ source "drivers/usb/typec/Kconfig"
 source "drivers/usb/roles/Kconfig"
 
 endif # USB_SUPPORT
+
+source "drivers/usb/redriver/Kconfig"
+source "drivers/usb/repeater/Kconfig"

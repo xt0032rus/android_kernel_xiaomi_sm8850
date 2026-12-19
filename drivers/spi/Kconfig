@@ -1409,3 +1409,7 @@ config SPI_OFFLOAD_TRIGGER_PWM
 endif # SPI_OFFLOAD
 
 endif # SPI
+
+config SPI_MSM_GENI
+	tristate "Qualcomm MSM GENI SPI"
+	depends on ARCH_QCOM && QCOM_GENI_SE

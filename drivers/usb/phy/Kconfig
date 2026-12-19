@@ -161,3 +161,13 @@ config USB_ULPI_VIEWPORT
 	  controllers with a viewport register (e.g. Chipidea/ARC controllers).
 
 endmenu
+
+config USB_M31_MSM_EUSB2_PHY
+	tristate "Qualcomm M31 eUSB2 PHY"
+	depends on ARCH_QCOM || COMPILE_TEST
+	select USB_PHY
+
+config USB_MSM_SSPHY_QMP
+	tristate "Qualcomm MSM QMP USB3 PHY"
+	depends on ARCH_QCOM || COMPILE_TEST
+	select USB_PHY

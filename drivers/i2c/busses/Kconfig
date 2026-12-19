@@ -1597,3 +1597,7 @@ config I2C_VIRTIO
           will be called i2c-virtio.
 
 endmenu
+
+config I2C_MSM_GENI
+	tristate "Qualcomm MSM GENI I2C"
+	depends on ARCH_QCOM && QCOM_GENI_SE
