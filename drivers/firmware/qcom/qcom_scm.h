@@ -119,6 +119,8 @@ int qcom_scm_shm_bridge_enable(struct device *scm_dev);
 #define QCOM_SCM_SVC_UTIL			0x03
 #define QCOM_SCM_UTIL_GET_SEC_DUMP_STATE	0x10
 
+#define QCOM_SCM_SVC_GIC 0x1d
+#define QCOM_SCM_GIC_SET_CPUCLASS 0x02
 #define QCOM_SCM_SVC_MP				0x0c
 #define QCOM_SCM_MP_MEM_PROTECT_REGION_ID		0x10
 #define QCOM_SCM_MP_CMD_SD_CTRL				0x18

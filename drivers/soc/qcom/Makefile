@@ -81,3 +81,7 @@ ccflags-y += -I$(srctree)
 obj-$(CONFIG_QCOM_CPU_VENDOR_HOOKS) += qcom_cpu_vendor_hooks.o
 
 obj-$(CONFIG_QCOM_LOGBUF_VENDOR_HOOKS) += qcom_logbuf_vendor_hooks.o
+
+obj-$(CONFIG_QCOM_CPU_PHYS_LOG_MAP) += cpu_phys_log_map.o
+
+obj-$(CONFIG_GIC_INTERRUPT_ROUTING) += gic_intr_routing.o

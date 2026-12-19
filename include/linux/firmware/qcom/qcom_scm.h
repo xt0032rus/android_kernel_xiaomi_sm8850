@@ -268,4 +268,5 @@ int qcom_scm_dcvs_init_ca_v2(phys_addr_t addr, size_t size);
 int qcom_scm_dcvs_update(int level, s64 total_time, s64 busy_time);
 int qcom_scm_dcvs_update_v2(int level, s64 total_time, s64 busy_time);
 int qcom_scm_dcvs_update_ca_v2(int level, s64 total_time, s64 busy_time, int context_count);
+int qcom_scm_set_gic_cpuclass(u32 mpidr, u32 clss);
 #endif
