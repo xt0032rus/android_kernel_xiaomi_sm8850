@@ -95,3 +95,6 @@ obj-$(CONFIG_INPUT_WM831X_ON)		+= wm831x-on.o
 obj-$(CONFIG_INPUT_XEN_KBDDEV_FRONTEND)	+= xen-kbdfront.o
 obj-$(CONFIG_INPUT_YEALINK)		+= yealink.o
 obj-$(CONFIG_INPUT_IDEAPAD_SLIDEBAR)	+= ideapad_slidebar.o
+
+obj-$(CONFIG_MYRON_VENDOR_PORTS) += qcom-hv-haptics.o
+CFLAGS_qcom-hv-haptics.o += -I$(srctree)/drivers/misc/hwid -DCONFIG_QPNP_PBS_MODULE=1 -DCONFIG_INPUT_QCOM_HV_HAPTICS_MODULE=1

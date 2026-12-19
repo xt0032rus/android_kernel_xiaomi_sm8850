@@ -16,6 +16,12 @@
 #define HARDWARE_PROJECT_P3         3 /* pandora */
 #define HARDWARE_PROJECT_P11U       4 /* myron */
 #define HARDWARE_PROJECT_NEZHA      5 /* nezha */
+#define HARDWARE_PROJECT_PECAN 6
+#define HARDWARE_PROJECT_PIXIU 7
+#define HARDWARE_PROJECT_BYRON 8
+#define HARDWARE_PROJECT_ATHENS 9
+#define HARDWARE_PROJECT_SHUNTIAN 10
+#define HARDWARE_PROJECT_SONGYUAN 11
 
 typedef enum {
 	CountryCN = 0x00,
