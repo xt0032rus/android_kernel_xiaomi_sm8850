@@ -393,3 +393,7 @@ config QTI_PMIC_PON_LOG
 config QCOM_SDEI
 	tristate "Qualcomm SDEI watchdog events"
 	depends on ARM_SDE_INTERFACE
+
+config QCOM_PCIE_PDC
+	tristate "Qualcomm PCIe PDC"
+	depends on QCOM_CRM_V2 && ARCH_QCOM
