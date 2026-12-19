@@ -626,3 +626,19 @@ int qcom_clk_get_voltage(struct clk *clk, unsigned long rate)
 	return clk_get_vdd_voltage(&rclk->vdd_data, vdd_level);
 }
 EXPORT_SYMBOL(qcom_clk_get_voltage);
+int qcom_clk_set_flags(struct clk *clk, unsigned long flags)
+{
+	struct clk_hw *hw;
+	struct clk_regmap *rclk;
+
+	if (IS_ERR_OR_NULL(clk))
+		return -EINVAL;
+	hw = __clk_get_hw(clk);
+	if (IS_ERR_OR_NULL(hw) || !clk_is_regmap_clk(hw))
+		return -EINVAL;
+	rclk = to_clk_regmap(hw);
+	if (!rclk->set_flags)
+		return -EOPNOTSUPP;
+	return rclk->set_flags(hw, flags);
+}
+EXPORT_SYMBOL_GPL(qcom_clk_set_flags);

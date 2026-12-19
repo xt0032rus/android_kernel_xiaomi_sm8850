@@ -36,6 +36,7 @@ struct clk_regmap {
 	unsigned int enable_mask;
 	bool enable_is_inverted;
 	struct clk_regmap_ops *ops;
+	int (*set_flags)(struct clk_hw *hw, unsigned long flags);
 	struct list_head list_node;
 	struct device *dev;
 	struct clk_crm *crm;
