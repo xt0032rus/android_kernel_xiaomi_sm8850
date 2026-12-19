@@ -784,6 +784,26 @@ static void socinfo_debugfs_init(struct qcom_socinfo *qcom_socinfo,
 static void socinfo_debugfs_exit(struct qcom_socinfo *qcom_socinfo) {  }
 #endif /* CONFIG_DEBUG_FS */
 
+bool socinfo_get_part_info(enum subset_part_type part)
+{
+	struct socinfo *info;
+	size_t size, offset;
+
+	if (part <= PART_UNKNOWN || part >= NUM_PARTS_MAX)
+		return false;
+	info = qcom_smem_get(QCOM_SMEM_HOST_ANY, SMEM_HW_SW_BUILD_ID, &size);
+	if (IS_ERR(info) || size < offsetofend(struct socinfo, nsubset_parts_array_offset))
+		return false;
+	if (le32_to_cpu(info->fmt) < SOCINFO_VERSION(0, 14) ||
+	    part >= le32_to_cpu(info->num_subset_parts))
+		return false;
+	offset = le32_to_cpu(info->nsubset_parts_array_offset);
+	if (!offset || offset > size || (size - offset) / sizeof(u32) <= part)
+		return false;
+	return get_unaligned_le32((u8 *)info + offset + part * sizeof(u32)) & 1;
+}
+EXPORT_SYMBOL_GPL(socinfo_get_part_info);
+
 /* Subpart data is stored in the socinfo SMEM item. */
 int socinfo_get_part_count(enum subset_part_type part)
 {
