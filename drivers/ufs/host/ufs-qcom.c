@@ -34,6 +34,17 @@
 #include "ufs-qcom.h"
 #include "ufshcd-crypto-qti.h"
 
+/*
+ * Myron's shipping DT uses the generic UFS compatible on a Canoe machine.
+ * Keep the Canoe sequencing scoped to that controller and machine.
+ */
+static bool ufs_qcom_is_canoe(struct device *dev)
+{
+	return of_device_is_compatible(dev->of_node, "qcom,canoe-ufshc") ||
+	       (of_device_is_compatible(dev->of_node, "qcom,ufshc") &&
+		of_machine_is_compatible("qcom,canoe"));
+}
+
 /* Retain the failing probe step in the boot log for the Canoe screen test. */
 static bool trace_canoe_probe;
 module_param(trace_canoe_probe, bool, 0444);
@@ -41,7 +52,7 @@ MODULE_PARM_DESC(trace_canoe_probe, "Log Canoe UFS host probe stages and return 
 
 static void ufs_qcom_trace_probe(struct device *dev, const char *step, int rc)
 {
-	if (trace_canoe_probe && of_device_is_compatible(dev->of_node, "qcom,canoe-ufshc"))
+	if (trace_canoe_probe && ufs_qcom_is_canoe(dev))
 		dev_info(dev, "Canoe probe step=%s rc=%d\n", step, rc);
 }
 
@@ -395,7 +406,7 @@ static int ufs_qcom_init_lane_clks(struct ufs_qcom_host *host)
 	if (has_acpi_companion(dev))
 		return 0;
 
-	if (of_device_is_compatible(dev->of_node, "qcom,canoe-ufshc")) {
+	if (ufs_qcom_is_canoe(dev)) {
 		static const struct clk_bulk_data lane_clks[] = {
 			{ .id = "rx_lane0_sync_clk" },
 			{ .id = "tx_lane0_sync_clk" },
@@ -1745,7 +1756,7 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
 	if (IS_ERR(host->icc_cpu))
 		return dev_err_probe(dev, PTR_ERR(host->icc_cpu), "failed to acquire cpu-ufs\n");
 
-	if (of_device_is_compatible(dev->of_node, "qcom,canoe-ufshc")) {
+	if (ufs_qcom_is_canoe(dev)) {
 		if (!host->icc_ddr || !host->icc_cpu)
 			return dev_err_probe(dev, -ENODEV, "both UFS interconnects are required\n");
 
@@ -1825,7 +1836,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	if (err)
 		goto out_variant_clear;
 
-	if (drvdata && drvdata->canoe_power) {
+	if (ufs_qcom_is_canoe(dev) || (drvdata && drvdata->canoe_power)) {
 		step = "aux_rails";
 		err = ufs_qcom_init_aux_rails(host);
 		if (err)
@@ -3122,7 +3133,7 @@ static int ufs_qcom_probe(struct platform_device *pdev)
 	struct iommu_domain *domain;
 	int err;
 
-	if (of_device_is_compatible(dev->of_node, "qcom,canoe-ufshc")) {
+	if (ufs_qcom_is_canoe(dev)) {
 		ufs_qcom_trace_probe(dev, "enter", 0);
 		/* platform_dma_configure() attaches the default domain before probe. */
 		domain = iommu_get_domain_for_dev(dev);
