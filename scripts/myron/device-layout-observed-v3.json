@@ -1,0 +1,36 @@
+{
+  "scope": "Read-only measurements from one Myron recovery session. No device writes performed by this audit.",
+  "slot": "b",
+  "partitions": {
+    "boot": {
+      "size": 100663296,
+      "original_sha256": "8379547d375f3727035448c2e4c01a753a4d7d9b7719f9aa6b33c616f1a9a71b",
+      "experimental_sha256": "e459c3c113b9edfe606ef36741453e57387e0b4d172723fe1b005d8640f549ca"
+    },
+    "vendor_boot": {
+      "size": 100663296,
+      "original_sha256": "ea67ee4d76d7a197320a931a71566f88a1f7f6227d0ae441e1dd6d24b1a860c8",
+      "experimental_sha256": "4b19ed65e08d41f33807364349a0a29478ab9d7e05f1b3aac9fe1650618dbaea"
+    },
+    "system_dlkm": {
+      "size": 13770752,
+      "original_sha256": "98202f8bf501c81090f22f7149d4f46ff80e0fbb851ce56a4bd11c2a7991881c",
+      "experimental_sha256": "a33874e4b3d7fa2b5b9ab16d3effb6f7289bfa7f0ead9b1c98b3e0dff59c6550"
+    },
+    "vendor_dlkm": {
+      "size": 137216000,
+      "original_sha256": "87c7794e5a21396b259f8e90e457d30ca2100aff5f67237b558f715a4adfd231",
+      "experimental_sha256": "6ec66e940b0e5c761539f057b1a04e52921bd61273c79fd656ce38f12c08dceb"
+    },
+    "vbmeta": {
+      "size": 131072,
+      "original_sha256": "7cb23e7203f141b4a6de1978d4a4bff09b7998e62f18fbd898852aaeae0dbb58",
+      "experimental_sha256": "1a2802d41f12552e871a200b976fb744ae21fc116b92e64b3cec76f9716bbc84"
+    },
+    "vbmeta_system": {
+      "size": 131072,
+      "original_sha256": "68c2d0d83bdb10faaf1408a0058758480748c89a0e2be23f14d11880765083ba",
+      "experimental_sha256": "da8d5cb46f8c08ac356dcf9449a0429007bb10e1d915e1ae1329699286beb7ac"
+    }
+  }
+}
