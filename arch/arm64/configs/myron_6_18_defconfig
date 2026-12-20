@@ -72,7 +72,7 @@ CONFIG_ARM64_PSEUDO_NMI=y
 CONFIG_RANDOMIZE_BASE=y
 # CONFIG_RANDOMIZE_MODULE_REGION_FULL is not set
 CONFIG_UNWIND_PATCH_PAC_INTO_SCS=y
-CONFIG_CMDLINE="earlycon=simplefb console=drm_log0 console=ttynull arm_smmu.myron_splash_map=1 ufs_qcom.trace_canoe_probe=1 qcom_ice.use_wrapped_keys=1 log_buf_len=4M printk.time=1 ignore_loglevel stack_depot_disable=on kasan.stacktrace=off kvm-arm.mode=protected bootconfig"
+CONFIG_CMDLINE="earlycon=simplefb console=drm_log0 console=ttynull arm_smmu.myron_splash_map=1 ufs_qcom.trace_canoe_probe=1 qcom_ice.use_wrapped_keys=1 log_buf_len=4M printk.time=1 loglevel=5 stack_depot_disable=on kasan.stacktrace=off kvm-arm.mode=protected bootconfig"
 CONFIG_CMDLINE_EXTEND=y
 # CONFIG_DMI is not set
 CONFIG_HIBERNATION=y
