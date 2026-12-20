@@ -10,8 +10,8 @@
 
 #include "walt.h"
 #include "trace.h"
-#include "drivers/android/binder_internal.h"
-#include "drivers/android/binder_trace.h"
+#include "../../../drivers/android/binder_internal.h"
+#include "../../../drivers/android/binder_trace.h"
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 #include <sched_assist/sa_fair.h>
 #include <sched_assist/sa_common.h>

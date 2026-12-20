@@ -13,9 +13,9 @@
 #include <linux/usb/android_configfs_uevent.h>
 #include <linux/usb/dwc3-msm.h>
 #include <linux/usb/composite.h>
-#include "drivers/usb/dwc3/core.h"
+#include "core.h"
 #include "debug-ipc.h"
-#include "drivers/usb/dwc3/gadget.h"
+#include "gadget.h"
 
 /* USB2 phy configuration quirk control bit */
 #define USB2PHYCFG_SUSPHY	BIT(0)

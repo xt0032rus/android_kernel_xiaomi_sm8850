@@ -17,8 +17,8 @@
 
 #include <asm/cputype.h>
 
-#include "drivers/edac/edac_mc.h"
-#include "drivers/edac/edac_device.h"
+#include "edac_mc.h"
+#include "edac_device.h"
 
 #ifdef CONFIG_EDAC_KRYO_ARM64_PANIC_ON_UE
 #define ARM64_ERP_PANIC_ON_UE 1

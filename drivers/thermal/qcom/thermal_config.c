@@ -12,7 +12,7 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 
-#include "drivers/thermal/thermal_core.h"
+#include "../thermal_core.h"
 
 static struct dentry *thermal_debugfs_parent;
 static struct dentry *thermal_debugfs_config;

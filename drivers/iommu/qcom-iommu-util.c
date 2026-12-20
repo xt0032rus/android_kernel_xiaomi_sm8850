@@ -15,7 +15,7 @@
 #include <linux/qcom-iommu-util.h>
 #include <linux/iova.h>
 #include <linux/qcom-io-pgtable.h>
-#include "drivers/iommu/iommu-priv.h"
+#include "iommu-priv.h"
 #include <linux/xarray.h>
 #include <trace/hooks/iommu.h>
 #include "qcom-dma-iommu-generic.h"

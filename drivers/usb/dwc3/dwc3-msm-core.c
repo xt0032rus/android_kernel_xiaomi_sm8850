@@ -52,10 +52,10 @@
 #include <linux/usb/repeater.h>
 #include <linux/pm_domain.h>
 
-#include "drivers/usb/dwc3/core.h"
-#include "drivers/usb/dwc3/gadget.h"
-#include "drivers/usb/dwc3/debug.h"
-#include "drivers/usb/host/xhci.h"
+#include "core.h"
+#include "gadget.h"
+#include "debug.h"
+#include "../host/xhci.h"
 #include "debug-ipc.h"
 #include <linux/i2c.h>
 #include <linux/regmap.h>

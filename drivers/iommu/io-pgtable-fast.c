@@ -19,7 +19,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/qcom-iommu-util.h>
 #include <linux/qcom-io-pgtable.h>
-#include "drivers/iommu/iommu-pages.h"
+#include "iommu-pages.h"
 
 #define AV8L_FAST_MAX_ADDR_BITS		48
 

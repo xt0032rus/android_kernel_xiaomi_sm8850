@@ -48,7 +48,7 @@
 #include "inc/charger_partition.h"
 #include <mca/shared_memory/charger_partition_class.h>
 #include <hwid.h>
-#include "drivers/scsi/sd.h"
+#include "../../../../scsi/sd.h"
 
 
 #ifndef MCA_LOG_TAG
