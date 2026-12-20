@@ -812,6 +812,9 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 		oas = smmu->ipa_size;
 		if (cfg->fmt == ARM_SMMU_CTX_FMT_AARCH64) {
 			fmt = ARM_64_LPAE_S1;
+			/* Qualcomm requests three levels for stage-1 tables. */
+			if (of_property_read_bool(smmu->dev->of_node, "qcom,use-3-lvl-tables"))
+				ias = min(ias, 39UL);
 		} else if (cfg->fmt == ARM_SMMU_CTX_FMT_AARCH32_L) {
 			fmt = ARM_32_LPAE_S1;
 			ias = min(ias, 32UL);
@@ -1101,6 +1104,8 @@ static void arm_smmu_write_s2cr(struct arm_smmu_device *smmu, int idx)
 
 static void arm_smmu_write_sme(struct arm_smmu_device *smmu, int idx)
 {
+	if (smmu->smrs && smmu->smrs[idx].pinned)
+		return;
 	arm_smmu_write_s2cr(smmu, idx);
 	if (smmu->smrs)
 		arm_smmu_write_smr(smmu, idx);
@@ -1192,6 +1197,8 @@ static bool arm_smmu_free_sme(struct arm_smmu_device *smmu, int idx)
 {
 	if (--smmu->s2crs[idx].count)
 		return false;
+	if (smmu->smrs && smmu->smrs[idx].pinned)
+		return false;
 
 	smmu->s2crs[idx] = s2cr_init_val;
 	if (smmu->smrs)
@@ -1224,7 +1231,7 @@ static int arm_smmu_master_alloc_smes(struct device *dev)
 			goto out_err;
 
 		idx = ret;
-		if (smrs && smmu->s2crs[idx].count == 0) {
+		if (smrs && smmu->s2crs[idx].count == 0 && !smrs[idx].pinned) {
 			smrs[idx].id = sid;
 			smrs[idx].mask = mask;
 			smrs[idx].valid = true;
@@ -1280,6 +1287,9 @@ static void arm_smmu_master_install_s2crs(struct arm_smmu_master_cfg *cfg,
 		s2cr[idx].privcfg = S2CR_PRIVCFG_DEFAULT;
 		s2cr[idx].cbndx = cbndx;
 		arm_smmu_write_s2cr(smmu, idx);
+		/* The new domain now owns this stream. */
+		if (smmu->smrs)
+			smmu->smrs[idx].pinned = false;
 	}
 }
 
@@ -2123,6 +2133,8 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 
 	/* Make sure all context banks are disabled and clear CB_FSR  */
 	for (i = 0; i < smmu->num_context_banks; ++i) {
+		if (test_bit(i, smmu->boot_context_map))
+			continue;
 		arm_smmu_write_context_bank(smmu, i);
 		arm_smmu_cb_write(smmu, i, ARM_SMMU_CB_FSR, ARM_SMMU_CB_FSR_FAULT);
 	}
@@ -2400,6 +2412,7 @@ ARM_SMMU_MATCH_DATA(arm_mmu401, ARM_SMMU_V1_64K, GENERIC_SMMU);
 ARM_SMMU_MATCH_DATA(arm_mmu500, ARM_SMMU_V2, ARM_MMU500);
 ARM_SMMU_MATCH_DATA(cavium_smmuv2, ARM_SMMU_V2, CAVIUM_SMMUV2);
 ARM_SMMU_MATCH_DATA(qcom_smmuv2, ARM_SMMU_V2, QCOM_SMMUV2);
+ARM_SMMU_MATCH_DATA(qcom_qsmmuv500, ARM_SMMU_V2, QCOM_SMMUV2);
 
 static const struct of_device_id arm_smmu_of_match[] = {
 	{ .compatible = "arm,smmu-v1", .data = &smmu_generic_v1 },
@@ -2410,6 +2423,7 @@ static const struct of_device_id arm_smmu_of_match[] = {
 	{ .compatible = "cavium,smmu-v2", .data = &cavium_smmuv2 },
 	{ .compatible = "nvidia,smmu-500", .data = &arm_mmu500 },
 	{ .compatible = "qcom,smmu-v2", .data = &qcom_smmuv2 },
+	{ .compatible = "qcom,qsmmu-v500", .data = &qcom_qsmmuv500 },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, arm_smmu_of_match);
@@ -2517,6 +2531,65 @@ static int arm_smmu_device_dt_probe(struct arm_smmu_device *smmu,
 	return 0;
 }
 
+/*
+ * Preserve the firmware routes listed in qcom,handoff-smrs. Based on
+ * arm_smmu_handoff_cbs in the Qualcomm SM8850 kernel (GPL-2.0-only).
+ * Keep their context banks reserved for the lifetime of the controller.
+ */
+static int arm_smmu_qsmmu_handoff(struct arm_smmu_device *smmu)
+{
+	struct device_node *np = smmu->dev->of_node;
+	int n, i, j, count = 0;
+	bool exids;
+
+	if (!of_device_is_compatible(np, "qcom,qsmmu-v500") ||
+	    !of_find_property(np, "qcom,handoff-smrs", NULL))
+		return 0;
+	n = of_property_count_u32_elems(np, "qcom,handoff-smrs");
+	if (n < 0 || n % 2 || !smmu->smrs)
+		return -EINVAL;
+	exids = (smmu->features & ARM_SMMU_FEAT_EXIDS) &&
+		(arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sCR0) & ARM_SMMU_sCR0_EXIDENABLE);
+	for (i = 0; i < smmu->num_mapping_groups; i++) {
+		u32 smr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_SMR(i));
+		u32 route = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(i));
+		u32 id, mask;
+
+		if (exids ? !(route & ARM_SMMU_S2CR_EXIDVALID) : !(smr & ARM_SMMU_SMR_VALID))
+			continue;
+		id = FIELD_GET(ARM_SMMU_SMR_ID, smr);
+		mask = FIELD_GET(ARM_SMMU_SMR_MASK, smr & ~ARM_SMMU_SMR_VALID);
+		for (j = 0; j < n; j += 2) {
+			u32 wanted, ignore, type, cb;
+
+			if (of_property_read_u32_index(np, "qcom,handoff-smrs", j, &wanted) ||
+			    of_property_read_u32_index(np, "qcom,handoff-smrs", j + 1, &ignore))
+				return -EINVAL;
+			if ((ignore & mask) != mask || ((wanted ^ id) & ~ignore))
+				continue;
+			type = FIELD_GET(ARM_SMMU_S2CR_TYPE, route);
+			cb = FIELD_GET(ARM_SMMU_S2CR_CBNDX, route);
+			if (type == S2CR_TYPE_TRANS) {
+				if (cb >= smmu->num_context_banks)
+					return -EINVAL;
+				set_bit(cb, smmu->context_map);
+				set_bit(cb, smmu->boot_context_map);
+			}
+			smmu->smrs[i].id = id;
+			smmu->smrs[i].mask = mask;
+			smmu->smrs[i].valid = true;
+			smmu->smrs[i].pinned = true;
+			smmu->s2crs[i].type = type;
+			smmu->s2crs[i].cbndx = cb;
+			smmu->s2crs[i].privcfg = FIELD_GET(ARM_SMMU_S2CR_PRIVCFG, route);
+			count++;
+			break;
+		}
+	}
+	dev_notice(smmu->dev, "preserved %d QSMMU firmware routes\n", count);
+	return 0;
+}
+
 static void arm_smmu_rmr_install_bypass_smr(struct arm_smmu_device *smmu)
 {
 	struct list_head rmr_list;
@@ -2526,6 +2599,10 @@ static void arm_smmu_rmr_install_bypass_smr(struct arm_smmu_device *smmu)
 
 	INIT_LIST_HEAD(&rmr_list);
 	iort_get_rmr_sids(dev_fwnode(smmu->dev), &rmr_list);
+	if (list_empty(&rmr_list)) {
+		iort_put_rmr_sids(dev_fwnode(smmu->dev), &rmr_list);
+		return;
+	}
 
 	/*
 	 * Rather than trying to look at existing mappings that
@@ -2814,7 +2891,7 @@ static int arm_smmu_myron_screen_pause(struct arm_smmu_device *smmu)
 	bool active;
 
 	if ((!myron_screen_pause && !myron_splash_map) || smmu->ioaddr != 0x15000000 ||
-	    !of_device_is_compatible(smmu->dev->of_node, "qcom,kaanapali-smmu-500"))
+	    !of_device_is_compatible(smmu->dev->of_node, "qcom,qsmmu-v500"))
 		return false;
 
 	fb = of_get_compatible_child(of_chosen, "simple-framebuffer");
@@ -2950,6 +3027,12 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 	}
 
 	platform_set_drvdata(pdev, smmu);
+
+	err = arm_smmu_qsmmu_handoff(smmu);
+	if (err) {
+		clk_bulk_disable_unprepare(smmu->num_clks, smmu->clks);
+		return dev_err_probe(dev, err, "invalid QSMMU handoff\n");
+	}
 
 	/* The RMR setup already changes sCR0. Pause before either step. */
 	screen_pause = arm_smmu_myron_screen_pause(smmu);

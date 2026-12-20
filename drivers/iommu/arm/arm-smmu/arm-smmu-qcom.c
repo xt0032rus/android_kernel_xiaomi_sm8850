@@ -827,6 +827,102 @@ static struct platform_driver qcom_smmu_tbu_driver = {
 	.probe = qcom_smmu_tbu_probe,
 };
 
+/*
+ * QSMMUv500 register setup and ACTLR matching follow the Qualcomm SM8850
+ * driver (GPL-2.0-only). The TBU debug/ATOS and Adreno paths are not
+ * implemented here.
+ */
+#define QSMMUV500_ACR_CACHE_LOCK BIT(26)
+
+static int qsmmuv500_cfg_probe(struct arm_smmu_device *smmu)
+{
+	u32 val = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sACR);
+
+	val &= ~QSMMUV500_ACR_CACHE_LOCK;
+	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_sACR, val);
+	if (arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sACR) & QSMMUV500_ACR_CACHE_LOCK)
+		dev_warn(smmu->dev, "QSMMU cache lock remains set\n");
+	return 0;
+}
+
+static int qsmmuv500_init_context(struct arm_smmu_domain *domain,
+		struct io_pgtable_cfg *pgtable, struct device *dev)
+{
+	struct arm_smmu_device *smmu = domain->smmu;
+	struct device_node *np = smmu->dev->of_node;
+	struct arm_smmu_master_cfg *cfg = dev_iommu_priv_get(dev);
+	struct iommu_fwspec *fw = dev_iommu_fwspec_get(dev);
+	u32 actlr = 0;
+	bool found = false;
+	int n, i, j, idx;
+
+	domain->cfg.flush_walk_prefer_tlbiasid = true;
+	if (!cfg || !fw || !smmu->smrs)
+		return -EINVAL;
+	if (!of_find_property(np, "qcom,actlr", NULL))
+		return 0;
+	n = of_property_count_u32_elems(np, "qcom,actlr");
+	if (n < 0 || n % 3)
+		return -EINVAL;
+
+	for (i = 0; i < n; i += 3) {
+		u32 id, mask, value;
+
+		if (of_property_read_u32_index(np, "qcom,actlr", i, &id) ||
+		    of_property_read_u32_index(np, "qcom,actlr", i + 1, &mask) ||
+		    of_property_read_u32_index(np, "qcom,actlr", i + 2, &value) ||
+		    id > U16_MAX || mask > U16_MAX)
+			return -EINVAL;
+		for_each_cfg_sme(cfg, fw, j, idx) {
+			struct arm_smmu_smr *smr;
+
+			if (idx < 0 || idx >= smmu->num_mapping_groups)
+				return -EINVAL;
+			smr = &smmu->smrs[idx];
+			if ((smr->mask & mask) != smr->mask ||
+			    ((smr->id ^ id) & ~mask))
+				continue;
+			if (found && actlr != value)
+				return dev_err_probe(dev, -EINVAL,
+						     "conflicting QSMMU ACTLR values\n");
+			found = true;
+			actlr = value;
+		}
+	}
+	if (found)
+		arm_smmu_cb_write(smmu, domain->cfg.cbndx, ARM_SMMU_CB_ACTLR, actlr);
+	return 0;
+}
+
+static const struct arm_smmu_impl qsmmuv500_impl = {
+	.cfg_probe = qsmmuv500_cfg_probe,
+	.init_context = qsmmuv500_init_context,
+};
+
+static int qsmmuv500_adreno_init_context(struct arm_smmu_domain *domain,
+		struct io_pgtable_cfg *pgtable, struct device *dev)
+{
+	int ret;
+
+	ret = qsmmuv500_init_context(domain, pgtable, dev);
+	if (ret)
+		return ret;
+	return qcom_adreno_smmu_init_context(domain, pgtable, dev);
+}
+
+static const struct arm_smmu_impl qsmmuv500_adreno_impl = {
+	.cfg_probe = qsmmuv500_cfg_probe,
+	.init_context = qsmmuv500_adreno_init_context,
+	.alloc_context_bank = qcom_adreno_smmu_alloc_context_bank,
+	.write_sctlr = qcom_adreno_smmu_write_sctlr,
+	.context_fault_needs_threaded_irq = true,
+};
+
+/* No static client ACTLR table. QSMMUv500 takes its values from DT. */
+static const struct qcom_smmu_match_data qsmmuv500_adreno_data = {
+	.adreno_impl = &qsmmuv500_adreno_impl,
+};
+
 struct arm_smmu_device *qcom_smmu_impl_init(struct arm_smmu_device *smmu)
 {
 	const struct device_node *np = smmu->dev->of_node;
@@ -839,6 +935,13 @@ struct arm_smmu_device *qcom_smmu_impl_init(struct arm_smmu_device *smmu)
 			return qcom_smmu_create(smmu, &qcom_smmu_500_impl0_data);
 	}
 #endif
+
+	if (of_device_is_compatible(np, "qcom,qsmmu-v500")) {
+		if (of_device_is_compatible(np, "qcom,adreno-smmu"))
+			return qcom_smmu_create(smmu, &qsmmuv500_adreno_data);
+		smmu->impl = &qsmmuv500_impl;
+		return smmu;
+	}
 
 	match = of_match_node(qcom_smmu_impl_of_match, np);
 	if (match)
