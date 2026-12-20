@@ -1973,6 +1973,10 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 		if (__rsc_count < MAX_RSC_COUNT)
 			__rsc_drv[__rsc_count++] = &drv[i];
 
+		/* Direct Canoe children may probe synchronously while populating. */
+		if (drv[i].dev == &pdev->dev)
+			dev_set_drvdata(&pdev->dev, rsc_top);
+
 		ret = devm_of_platform_populate(drv[i].dev);
 		if (ret)
 			return ret;
