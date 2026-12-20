@@ -845,8 +845,8 @@ static int qsmmuv500_cfg_probe(struct arm_smmu_device *smmu)
 	return 0;
 }
 
-static int qsmmuv500_init_context(struct arm_smmu_domain *domain,
-		struct io_pgtable_cfg *pgtable, struct device *dev)
+static int qsmmuv500_get_actlr(struct arm_smmu_domain *domain,
+		struct device *dev, u32 *result, bool *matched)
 {
 	struct arm_smmu_device *smmu = domain->smmu;
 	struct device_node *np = smmu->dev->of_node;
@@ -856,7 +856,7 @@ static int qsmmuv500_init_context(struct arm_smmu_domain *domain,
 	bool found = false;
 	int n, i, j, idx;
 
-	domain->cfg.flush_walk_prefer_tlbiasid = true;
+	*matched = false;
 	if (!cfg || !fw || !smmu->smrs)
 		return -EINVAL;
 	if (!of_find_property(np, "qcom,actlr", NULL))
@@ -889,8 +889,41 @@ static int qsmmuv500_init_context(struct arm_smmu_domain *domain,
 			actlr = value;
 		}
 	}
-	if (found)
-		arm_smmu_cb_write(smmu, domain->cfg.cbndx, ARM_SMMU_CB_ACTLR, actlr);
+	*result = actlr;
+	*matched = found;
+	return 0;
+}
+
+static int qsmmuv500_init_context(struct arm_smmu_domain *domain,
+		struct io_pgtable_cfg *pgtable, struct device *dev)
+{
+	bool matched;
+	u32 actlr;
+	int ret;
+
+	domain->cfg.flush_walk_prefer_tlbiasid = true;
+	ret = qsmmuv500_get_actlr(domain, dev, &actlr, &matched);
+	if (ret)
+		return ret;
+	if (matched) {
+		arm_smmu_cb_write(domain->smmu, domain->cfg.cbndx, ARM_SMMU_CB_ACTLR, actlr);
+		domain->myron_actlr_set = true;
+		domain->myron_actlr = actlr;
+	}
+	return 0;
+}
+
+/* A shared context bank cannot change ACTLR while another master is live. */
+static int qsmmuv500_validate_context(struct arm_smmu_domain *domain, struct device *dev)
+{
+	bool matched;
+	u32 actlr;
+	int ret = qsmmuv500_get_actlr(domain, dev, &actlr, &matched);
+
+	if (ret)
+		return ret;
+	if (matched && (!domain->myron_actlr_set || domain->myron_actlr != actlr))
+		return dev_err_probe(dev, -EINVAL, "incompatible QSMMU group ACTLR\n");
 	return 0;
 }
 
@@ -913,6 +946,7 @@ static int qsmmuv500_def_domain_type(struct device *dev)
 
 static const struct arm_smmu_impl qsmmuv500_impl = {
 	.def_domain_type = qsmmuv500_def_domain_type,
+	.validate_context = qsmmuv500_validate_context,
 	.cfg_probe = qsmmuv500_cfg_probe,
 	.init_context = qsmmuv500_init_context,
 };
@@ -930,6 +964,7 @@ static int qsmmuv500_adreno_init_context(struct arm_smmu_domain *domain,
 
 static const struct arm_smmu_impl qsmmuv500_adreno_impl = {
 	.def_domain_type = qsmmuv500_def_domain_type,
+	.validate_context = qsmmuv500_validate_context,
 	.cfg_probe = qsmmuv500_cfg_probe,
 	.init_context = qsmmuv500_adreno_init_context,
 	.alloc_context_bank = qcom_adreno_smmu_alloc_context_bank,

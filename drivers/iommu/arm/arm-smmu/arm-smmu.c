@@ -1217,6 +1217,9 @@ static bool arm_smmu_free_sme(struct arm_smmu_device *smmu, int idx)
 {
 	if (--smmu->s2crs[idx].count)
 		return false;
+	of_node_put(smmu->s2crs[idx].group_node);
+	smmu->s2crs[idx].group_node = NULL;
+	smmu->s2crs[idx].group = NULL;
 	if (smmu->smrs && smmu->smrs[idx].pinned)
 		return false;
 
@@ -1350,6 +1353,12 @@ static int arm_smmu_attach_dev(struct iommu_domain *domain, struct device *dev)
 	if (smmu_domain->smmu != smmu) {
 		ret = -EINVAL;
 		goto rpm_put;
+	}
+
+	if (smmu->impl && smmu->impl->validate_context) {
+		ret = smmu->impl->validate_context(smmu_domain, dev);
+		if (ret)
+			goto rpm_put;
 	}
 
 	/* Looks ok, so add the device to the domain */
@@ -1740,44 +1749,72 @@ static void arm_smmu_probe_finalize(struct device *dev)
 		smmu->impl->probe_finalize(smmu, dev);
 }
 
+/*
+ * qcom,iommu-group can join devices with distinct stream IDs. Keep the
+ * phandle alongside each live stream entry so the group follows its users.
+ */
 static struct iommu_group *arm_smmu_device_group(struct device *dev)
 {
 	struct arm_smmu_master_cfg *cfg = dev_iommu_priv_get(dev);
 	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(dev);
 	struct arm_smmu_device *smmu = cfg->smmu;
 	struct iommu_group *group = NULL;
+	struct device_node *node;
 	int i, idx;
 
+	node = of_parse_phandle(dev->of_node, "qcom,iommu-group", 0);
 	mutex_lock(&smmu->stream_map_mutex);
 	for_each_cfg_sme(cfg, fwspec, i, idx) {
-		if (group && smmu->s2crs[idx].group &&
-		    group != smmu->s2crs[idx].group) {
-			mutex_unlock(&smmu->stream_map_mutex);
-			return ERR_PTR(-EINVAL);
+		struct arm_smmu_s2cr *s2cr = &smmu->s2crs[idx];
+
+		if (s2cr->group && group && group != s2cr->group)
+			goto conflict;
+		if (node && s2cr->group_node && node != s2cr->group_node)
+			goto conflict;
+		if (s2cr->group)
+			group = s2cr->group;
+	}
+
+	if (node) {
+		for (i = 0; i < smmu->num_mapping_groups; i++) {
+			struct arm_smmu_s2cr *s2cr = &smmu->s2crs[i];
+
+			if (s2cr->group_node != node || !s2cr->group)
+				continue;
+			if (group && group != s2cr->group)
+				goto conflict;
+			group = s2cr->group;
 		}
-
-		group = smmu->s2crs[idx].group;
 	}
 
-	if (group) {
-		mutex_unlock(&smmu->stream_map_mutex);
-		return iommu_group_ref_get(group);
-	}
-
-	if (dev_is_pci(dev))
+	if (group)
+		group = iommu_group_ref_get(group);
+	else if (node)
+		group = generic_device_group(dev);
+	else if (dev_is_pci(dev))
 		group = pci_device_group(dev);
 	else if (dev_is_fsl_mc(dev))
 		group = fsl_mc_device_group(dev);
 	else
 		group = generic_device_group(dev);
 
-	/* Remember group for faster lookups */
-	if (!IS_ERR(group))
-		for_each_cfg_sme(cfg, fwspec, i, idx)
-			smmu->s2crs[idx].group = group;
+	if (!IS_ERR(group)) {
+		for_each_cfg_sme(cfg, fwspec, i, idx) {
+			struct arm_smmu_s2cr *s2cr = &smmu->s2crs[idx];
 
+			s2cr->group = group;
+			if (node && !s2cr->group_node)
+				s2cr->group_node = of_node_get(node);
+		}
+	}
 	mutex_unlock(&smmu->stream_map_mutex);
+	of_node_put(node);
 	return group;
+
+conflict:
+	mutex_unlock(&smmu->stream_map_mutex);
+	of_node_put(node);
+	return ERR_PTR(-EINVAL);
 }
 
 static int arm_smmu_set_pgtable_quirks(struct iommu_domain *domain,

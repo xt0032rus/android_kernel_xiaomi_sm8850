@@ -277,6 +277,7 @@ enum arm_smmu_implementation {
 
 struct arm_smmu_s2cr {
 	struct iommu_group		*group;
+	struct device_node		*group_node;
 	int				count;
 	enum arm_smmu_s2cr_type		type;
 	enum arm_smmu_s2cr_privcfg	privcfg;
@@ -396,6 +397,8 @@ struct arm_smmu_domain {
 	bool myron_mapping_unsupported;
 	bool myron_atomic;
 	bool rpm_always_on;
+	bool myron_actlr_set;
+	u32 myron_actlr;
 	struct arm_smmu_device		*smmu;
 	struct io_pgtable_ops		*pgtbl_ops;
 	unsigned long			pgtbl_quirks;
@@ -468,6 +471,7 @@ struct arm_smmu_impl {
 	void (*tlb_sync)(struct arm_smmu_device *smmu, int page, int sync,
 			 int status);
 	int (*def_domain_type)(struct device *dev);
+	int (*validate_context)(struct arm_smmu_domain *domain, struct device *dev);
 	irqreturn_t (*global_fault)(int irq, void *dev);
 	irqreturn_t (*context_fault)(int irq, void *dev);
 	bool context_fault_needs_threaded_irq;
