@@ -205,6 +205,37 @@ def run(command):
     require(result.returncode == 0, 'DT command failed: ' + ' '.join(map(str, command)) + '\n' + result.stderr[-3000:])
 
 
+def resolve_local_overlay_fixups(path, tool):
+    """Resolve references between fragments in the merged board overlay."""
+    nodes = fdt(path.read_bytes())
+    symbols = nodes.get('/__symbols__', {})
+    fixups = nodes.get('/__fixups__', {})
+    for label in sorted(symbols.keys() & fixups.keys()):
+        target = symbols[label].rstrip(b'\0').decode()
+        require(target in nodes, 'Missing local overlay symbol: ' + label)
+        provider = cells(nodes[target].get('phandle', b''))
+        require(len(provider) == 1 and 0 < provider[0] < 0xffffffff,
+                'Invalid local overlay phandle: ' + label)
+        for entry in fixups[label].rstrip(b'\0').decode().split('\0'):
+            node, prop, offset = entry.rsplit(':', 2)
+            offset = int(offset)
+            require(prop != 'target', 'Local fragment targets require folding: ' + label)
+            data = bytearray(nodes.get(node, {}).get(prop, b''))
+            require(offset % 4 == 0 and data[offset:offset + 4] == b'\xff' * 4,
+                    'Invalid local overlay fixup: ' + entry)
+            struct.pack_into('>I', data, offset, provider[0])
+            run([tool, '-t', 'bx', path, node, prop, *[format(b, '02x') for b in data]])
+            nodes[node][prop] = bytes(data)
+            local = '/__local_fixups__' + node
+            run([tool, '-c', '-p', path, local])
+            offsets = cells(nodes.get(local, {}).get(prop, b''))
+            require(offset not in offsets, 'Duplicate overlay fixup: ' + entry)
+            offsets.append(offset)
+            run([tool, '-t', 'x', path, local, prop, *[format(n, 'x') for n in sorted(offsets)]])
+            nodes.setdefault(local, {})[prop] = struct.pack('>' + str(len(offsets)) + 'I', *sorted(offsets))
+        run([tool, '-d', path, '/__fixups__', label])
+
+
 def root_metadata(path, reference, tool):
     actual = fdt(path.read_bytes())['/']
     identity = ('model', 'compatible', 'qcom,msm-id', 'qcom,board-id', 'qcom,pmic-id', 'qcom,pmic-id-size', 'xiaomi,miboard-id')
@@ -457,6 +488,7 @@ def assemble(files, trees, profile, output, tools):
     board = work / 'myron-board.dtbo'
     overlays = profile['board_overlays']
     run([tools.fdtoverlaymerge, '-i', files[overlays[0]], '-o', board, *[files[n] for n in overlays[1:]]])
+    resolve_local_overlay_fixups(board, tools.fdtput)
     root_metadata(board, trees[profile['board_metadata_from']]['/'], tools.fdtput)
     bases, order_proofs = [], []
     use_order_policy = (profile.get('device') == 'Redmi K90PM / myron' or
