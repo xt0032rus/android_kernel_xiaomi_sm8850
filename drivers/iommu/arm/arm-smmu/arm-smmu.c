@@ -1533,7 +1533,7 @@ static void arm_smmu_iotlb_sync(struct iommu_domain *domain,
 }
 
 static phys_addr_t arm_smmu_iova_to_phys_hard(struct iommu_domain *domain,
-					      dma_addr_t iova)
+					      dma_addr_t iova, bool allow_fallback)
 {
 	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
 	struct arm_smmu_device *smmu = smmu_domain->smmu;
@@ -1547,7 +1547,7 @@ static phys_addr_t arm_smmu_iova_to_phys_hard(struct iommu_domain *domain,
 	int ret, idx = cfg->cbndx;
 	phys_addr_t addr = 0;
 
-	ret = arm_smmu_rpm_get(smmu);
+	ret = arm_smmu_domain_rpm_get(smmu_domain);
 	if (ret < 0)
 		return 0;
 
@@ -1562,11 +1562,9 @@ static phys_addr_t arm_smmu_iova_to_phys_hard(struct iommu_domain *domain,
 	if (readl_poll_timeout_atomic(reg, tmp, !(tmp & ARM_SMMU_CB_ATSR_ACTIVE),
 				      5, 50)) {
 		spin_unlock_irqrestore(&smmu_domain->cb_lock, flags);
-		dev_err(dev,
-			"iova to phys timed out on %pad. Falling back to software table walk.\n",
-			&iova);
-		arm_smmu_rpm_put(smmu);
-		return ops->iova_to_phys(ops, iova);
+		dev_err_ratelimited(dev, "iova to phys timed out on %pad\n", &iova);
+		arm_smmu_domain_rpm_put(smmu_domain);
+		return allow_fallback ? ops->iova_to_phys(ops, iova) : 0;
 	}
 
 	phys = arm_smmu_cb_readq(smmu, idx, ARM_SMMU_CB_PAR);
@@ -1579,7 +1577,7 @@ static phys_addr_t arm_smmu_iova_to_phys_hard(struct iommu_domain *domain,
 
 	addr = (phys & GENMASK_ULL(39, 12)) | (iova & 0xfff);
 out:
-	arm_smmu_rpm_put(smmu);
+	arm_smmu_domain_rpm_put(smmu_domain);
 
 	return addr;
 }
@@ -1598,7 +1596,13 @@ phys_addr_t qcom_iommu_iova_to_phys_hard(struct iommu_domain *domain,
 	    !(smmu_domain->smmu->features & ARM_SMMU_FEAT_TRANS_OPS) ||
 	    smmu_domain->stage != ARM_SMMU_DOMAIN_S1)
 		return 0;
-	return arm_smmu_iova_to_phys_hard(domain, txn->addr);
+	/*
+	 * QSMMUv500 requires a SID-specific TBU transaction. Do not issue
+	 * architected ATS requests or report a software walk as hardware ATOS.
+	 */
+	if (of_device_is_compatible(smmu_domain->smmu->dev->of_node, "qcom,qsmmu-v500"))
+		return 0;
+	return arm_smmu_iova_to_phys_hard(domain, txn->addr, false);
 }
 EXPORT_SYMBOL_GPL(qcom_iommu_iova_to_phys_hard);
 
@@ -1611,9 +1615,13 @@ static phys_addr_t arm_smmu_iova_to_phys(struct iommu_domain *domain,
 	if (!ops)
 		return 0;
 
+	/* QSMMUv500 has no supported architected ATS path here. */
+	if (of_device_is_compatible(smmu_domain->smmu->dev->of_node, "qcom,qsmmu-v500"))
+		return ops->iova_to_phys(ops, iova);
+
 	if (smmu_domain->smmu->features & ARM_SMMU_FEAT_TRANS_OPS &&
 			smmu_domain->stage == ARM_SMMU_DOMAIN_S1)
-		return arm_smmu_iova_to_phys_hard(domain, iova);
+		return arm_smmu_iova_to_phys_hard(domain, iova, true);
 
 	return ops->iova_to_phys(ops, iova);
 }
