@@ -2107,10 +2107,51 @@ unlock:
 EXPORT_SYMBOL_GPL(qcom_iommu_get_fault_ids);
 
 
+struct myron_sid_power {
+	struct list_head node;
+	struct arm_smmu_device *smmu;
+};
+
 struct myron_sid_switch {
 	enum sid_switch_direction dir;
 	bool validate;
+	struct list_head power;
 };
+
+/* Hold one runtime PM reference per controller until the group is switched. */
+static int myron_sid_power_get(struct myron_sid_switch *request,
+			       struct arm_smmu_device *smmu)
+{
+	struct myron_sid_power *power;
+	int ret;
+
+	list_for_each_entry(power, &request->power, node)
+		if (power->smmu == smmu)
+			return 0;
+
+	power = kzalloc(sizeof(*power), GFP_KERNEL);
+	if (!power)
+		return -ENOMEM;
+	ret = arm_smmu_rpm_get(smmu);
+	if (ret < 0) {
+		kfree(power);
+		return ret;
+	}
+	power->smmu = smmu;
+	list_add(&power->node, &request->power);
+	return 0;
+}
+
+static bool myron_sid_power_held(struct myron_sid_switch *request,
+				 struct arm_smmu_device *smmu)
+{
+	struct myron_sid_power *power;
+
+	list_for_each_entry(power, &request->power, node)
+		if (power->smmu == smmu)
+			return true;
+	return false;
+}
 
 static int myron_switch_device_sids(struct device *dev, void *data)
 {
@@ -2119,14 +2160,15 @@ static int myron_switch_device_sids(struct device *dev, void *data)
 	struct arm_smmu_master_cfg *cfg;
 	struct iommu_fwspec *fwspec;
 	struct arm_smmu_device *smmu;
-	int i, idx, ret;
+	int i, idx;
 
 	/* Check the domain before interpreting driver-private device data. */
 	if (!domain || domain->ops != arm_smmu_ops.default_domain_ops)
 		return -EOPNOTSUPP;
 	cfg = dev_iommu_priv_get(dev);
 	fwspec = dev_iommu_fwspec_get(dev);
-	if (!cfg || !fwspec || !fwspec->num_ids || !cfg->smmu)
+	if (!cfg || !fwspec || !fwspec->num_ids || !cfg->smmu ||
+	    to_smmu_domain(domain)->smmu != cfg->smmu)
 		return -EINVAL;
 	smmu = cfg->smmu;
 	if (!smmu->smrs)
@@ -2146,11 +2188,11 @@ static int myron_switch_device_sids(struct device *dev, void *data)
 	}
 	mutex_unlock(&smmu->stream_map_mutex);
 	if (request->validate)
-		return 0;
+		return myron_sid_power_get(request, smmu);
+	/* A member may have joined the group between the two passes. */
+	if (!myron_sid_power_held(request, smmu))
+		return -EAGAIN;
 
-	ret = arm_smmu_rpm_get(smmu);
-	if (ret < 0)
-		return ret;
 	mutex_lock(&smmu->stream_map_mutex);
 	/* A virtualized SMR may require its context bank to be refreshed. */
 	if (request->dir == SID_ACQUIRE) {
@@ -2163,13 +2205,13 @@ static int myron_switch_device_sids(struct device *dev, void *data)
 	}
 	wmb();
 	mutex_unlock(&smmu->stream_map_mutex);
-	arm_smmu_rpm_put(smmu);
 	return 0;
 }
 
 int qcom_iommu_sid_switch(struct device *dev, enum sid_switch_direction dir)
 {
 	struct myron_sid_switch request = { .dir = dir, .validate = true };
+	struct myron_sid_power *power, *next;
 	struct iommu_group *group;
 	int ret;
 
@@ -2179,11 +2221,17 @@ int qcom_iommu_sid_switch(struct device *dev, enum sid_switch_direction dir)
 	if (!group)
 		return -ENODEV;
 
-	/* Reject unsupported group members before changing any stream entries. */
+	/* Validate members and resume controllers before changing any entries. */
+	INIT_LIST_HEAD(&request.power);
 	ret = iommu_group_for_each_dev(group, &request, myron_switch_device_sids);
 	if (!ret) {
 		request.validate = false;
 		ret = iommu_group_for_each_dev(group, &request, myron_switch_device_sids);
+	}
+	list_for_each_entry_safe(power, next, &request.power, node) {
+		arm_smmu_rpm_put(power->smmu);
+		list_del(&power->node);
+		kfree(power);
 	}
 	iommu_group_put(group);
 	return ret;
