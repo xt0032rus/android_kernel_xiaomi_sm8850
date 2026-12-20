@@ -2238,11 +2238,26 @@ int qcom_iommu_sid_switch(struct device *dev, enum sid_switch_direction dir)
 }
 EXPORT_SYMBOL_GPL(qcom_iommu_sid_switch);
 
-static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
+/* Opt-in probe diagnostics; runtime and shutdown reset paths never sleep here. */
+static bool myron_reset_steps;
+module_param(myron_reset_steps, bool, 0400);
+MODULE_PARM_DESC(myron_reset_steps, "Pause at Myron probe reset stages for screen capture");
+
+static void myron_reset_step(struct arm_smmu_device *smmu, bool trace,
+			     const char *stage)
+{
+	if (!trace)
+		return;
+	dev_info(smmu->dev, "MYRON RESET: %s (10 seconds)\n", stage);
+	msleep(10000);
+}
+
+static void arm_smmu_device_reset(struct arm_smmu_device *smmu, bool trace)
 {
 	int i;
 	u32 reg;
 
+	myron_reset_step(smmu, trace, "enter");
 	/* clear global FSR */
 	reg = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSR);
 	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_sGFSR, reg);
@@ -2254,6 +2269,7 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 	for (i = 0; i < smmu->num_mapping_groups; ++i)
 		arm_smmu_write_sme(smmu, i);
 
+	myron_reset_step(smmu, trace, "streams written");
 	/* Make sure all context banks are disabled and clear CB_FSR  */
 	for (i = 0; i < smmu->num_context_banks; ++i) {
 		if (test_bit(i, smmu->boot_context_map))
@@ -2262,6 +2278,7 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 		arm_smmu_cb_write(smmu, i, ARM_SMMU_CB_FSR, ARM_SMMU_CB_FSR_FAULT);
 	}
 
+	myron_reset_step(smmu, trace, "context banks written");
 	/* Invalidate the TLB, just in case */
 	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_TLBIALLH, QCOM_DUMMY_VAL);
 	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_TLBIALLNSNH, QCOM_DUMMY_VAL);
@@ -2294,12 +2311,15 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 	if (smmu->features & ARM_SMMU_FEAT_EXIDS)
 		reg |= ARM_SMMU_sCR0_EXIDENABLE;
 
+	myron_reset_step(smmu, trace, "before implementation reset");
 	if (smmu->impl && smmu->impl->reset)
 		smmu->impl->reset(smmu);
 
+	myron_reset_step(smmu, trace, "implementation reset returned");
 	/* Push the button */
 	arm_smmu_tlb_sync_global(smmu);
 	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_sCR0, reg);
+	myron_reset_step(smmu, trace, "reset complete");
 }
 
 static int arm_smmu_id_size_to_bits(int size)
@@ -3176,7 +3196,7 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 	/* Check for RMRs and install bypass SMRs if any */
 	arm_smmu_rmr_install_bypass_smr(smmu);
 
-	arm_smmu_device_reset(smmu);
+	arm_smmu_device_reset(smmu, myron_reset_steps && smmu->ioaddr == 0x15000000);
 	if (screen_pause)
 		dev_info(dev, "MYRON SMMU: reset returned\n");
 #ifdef CONFIG_OF_SIMPLEFB_EARLYCON
@@ -3260,7 +3280,7 @@ static int __maybe_unused arm_smmu_runtime_resume(struct device *dev)
 	if (ret)
 		return ret;
 
-	arm_smmu_device_reset(smmu);
+	arm_smmu_device_reset(smmu, false);
 
 	return 0;
 }
