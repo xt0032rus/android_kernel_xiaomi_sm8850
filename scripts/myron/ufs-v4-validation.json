@@ -1,0 +1,39 @@
+{
+  "scope": "Offline checks only. Device boot of v4 has not been tested.",
+  "kernel_image_sha256": "3d2e040f30918f69a34977c8c8613c4b7241f78a05114d1d31d6c834bd7dc455",
+  "module_audit": {
+    "modules": 522,
+    "duplicate_exports": 0,
+    "crc_mismatches": 0,
+    "unresolved": 0
+  },
+  "avb_verified": true,
+  "payload_verified": true,
+  "paired_restore_verified": true,
+  "partitions": {
+    "boot": {
+      "size": 100663296,
+      "sha256": "54da611e95b31bdcfe4cbde9675110e806ec4744470a76786155b451202fba7b"
+    },
+    "vendor_boot": {
+      "size": 100663296,
+      "sha256": "4b19ed65e08d41f33807364349a0a29478ab9d7e05f1b3aac9fe1650618dbaea"
+    },
+    "system_dlkm": {
+      "size": 13770752,
+      "sha256": "a33874e4b3d7fa2b5b9ab16d3effb6f7289bfa7f0ead9b1c98b3e0dff59c6550"
+    },
+    "vendor_dlkm": {
+      "size": 137216000,
+      "sha256": "6ec66e940b0e5c761539f057b1a04e52921bd61273c79fd656ce38f12c08dceb"
+    },
+    "vbmeta": {
+      "size": 131072,
+      "sha256": "1a2802d41f12552e871a200b976fb744ae21fc116b92e64b3cec76f9716bbc84"
+    },
+    "vbmeta_system": {
+      "size": 131072,
+      "sha256": "da8d5cb46f8c08ac356dcf9449a0429007bb10e1d915e1ae1329699286beb7ac"
+    }
+  }
+}
