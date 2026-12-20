@@ -2928,7 +2928,8 @@ static int myron_prepare_splash(struct arm_smmu_device *smmu)
 
 	if (!master)
 		return dev_err_probe(smmu->dev, -ENODEV, "MYRON display: board or splash DT mismatch\n");
-	if (!smmu->smrs || smmu->num_mapping_groups != 116 ||
+	if (!smmu->smrs ||
+	    (smmu->num_mapping_groups != 115 && smmu->num_mapping_groups != 116) ||
 	    smmu->num_context_banks <= MYRON_DISPLAY_CB ||
 	    smmu->num_s2_context_banks > MYRON_DISPLAY_CB ||
 	    !(smmu->features & ARM_SMMU_FEAT_TRANS_S1) ||
@@ -3013,8 +3014,11 @@ static int arm_smmu_myron_screen_pause(struct arm_smmu_device *smmu)
 	struct device_node *fb;
 	bool active;
 
-	if ((!myron_screen_pause && !myron_splash_map) || smmu->ioaddr != 0x15000000 ||
-	    !of_device_is_compatible(smmu->dev->of_node, "qcom,qsmmu-v500"))
+	if ((!myron_screen_pause && !myron_splash_map) || smmu->ioaddr != 0x15000000)
+		return false;
+	/* Both Myron DT profiles use the same validated display stream. */
+	if (!of_device_is_compatible(smmu->dev->of_node, "qcom,qsmmu-v500") &&
+	    !of_device_is_compatible(smmu->dev->of_node, "qcom,kaanapali-smmu-500"))
 		return false;
 
 	fb = of_get_compatible_child(of_chosen, "simple-framebuffer");
