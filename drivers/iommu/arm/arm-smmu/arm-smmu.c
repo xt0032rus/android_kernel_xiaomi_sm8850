@@ -861,6 +861,13 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 	smmu_domain->smmu = smmu;
 
 	cfg->cbndx = ret;
+	/* Atomic map and unmap paths cannot resume the controller. */
+	if (smmu_domain->myron_atomic) {
+		ret = arm_smmu_rpm_get(smmu);
+		if (ret < 0)
+			goto out_clear_smmu;
+		smmu_domain->rpm_always_on = true;
+	}
 	if (smmu->version < ARM_SMMU_V2) {
 		cfg->irptndx = atomic_inc_return(&smmu->irptndx);
 		cfg->irptndx %= smmu->num_context_irqs;
@@ -980,6 +987,10 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 	return 0;
 
 out_clear_smmu:
+	if (smmu_domain->rpm_always_on) {
+		arm_smmu_rpm_put(smmu);
+		smmu_domain->rpm_always_on = false;
+	}
 	__arm_smmu_free_bitmap(smmu->context_map, cfg->cbndx);
 	smmu_domain->smmu = NULL;
 out_unlock:
@@ -1018,6 +1029,8 @@ static void arm_smmu_destroy_domain_context(struct arm_smmu_domain *smmu_domain)
 		free_io_pgtable_ops(smmu_domain->pgtbl_ops);
 	__arm_smmu_free_bitmap(smmu->context_map, cfg->cbndx);
 
+	if (smmu_domain->rpm_always_on)
+		arm_smmu_rpm_put(smmu);
 	arm_smmu_rpm_put(smmu);
 }
 
@@ -1042,9 +1055,16 @@ static struct iommu_domain *arm_smmu_domain_alloc_paging(struct device *dev)
 
 		group = of_parse_phandle(dev->of_node, "qcom,iommu-group", 0);
 		if (!of_property_read_string(group ? group : dev->of_node,
-					     "qcom,iommu-dma", &mode))
+					     "qcom,iommu-dma", &mode)) {
+			/* Use the upstream DMA allocator for fastmap, as in
+			 * Qualcomm's fallback when the fast allocator is disabled.
+			 */
+			smmu_domain->myron_atomic = !strcmp(mode, "atomic") ||
+						   !strcmp(mode, "fastmap");
 			smmu_domain->myron_mapping_unsupported =
+				!smmu_domain->myron_atomic &&
 				strcmp(mode, "default") && strcmp(mode, "disabled");
+		}
 		of_node_put(group);
 	}
 
@@ -1400,20 +1420,31 @@ static struct iommu_domain arm_smmu_blocked_domain = {
 	.ops = &arm_smmu_blocked_ops,
 };
 
+/* Atomic domains hold a runtime PM reference for their entire lifetime. */
+static int arm_smmu_domain_rpm_get(struct arm_smmu_domain *domain)
+{
+	return domain->rpm_always_on ? 0 : arm_smmu_rpm_get(domain->smmu);
+}
+
+static void arm_smmu_domain_rpm_put(struct arm_smmu_domain *domain)
+{
+	if (!domain->rpm_always_on)
+		arm_smmu_rpm_put(domain->smmu);
+}
+
 static int arm_smmu_map_pages(struct iommu_domain *domain, unsigned long iova,
 			      phys_addr_t paddr, size_t pgsize, size_t pgcount,
 			      int prot, gfp_t gfp, size_t *mapped)
 {
 	struct io_pgtable_ops *ops = to_smmu_domain(domain)->pgtbl_ops;
-	struct arm_smmu_device *smmu = to_smmu_domain(domain)->smmu;
 	int ret;
 
 	if (!ops)
 		return -ENODEV;
 
-	arm_smmu_rpm_get(smmu);
+	arm_smmu_domain_rpm_get(to_smmu_domain(domain));
 	ret = ops->map_pages(ops, iova, paddr, pgsize, pgcount, prot, gfp, mapped);
-	arm_smmu_rpm_put(smmu);
+	arm_smmu_domain_rpm_put(to_smmu_domain(domain));
 
 	return ret;
 }
@@ -1423,15 +1454,14 @@ static size_t arm_smmu_unmap_pages(struct iommu_domain *domain, unsigned long io
 				   struct iommu_iotlb_gather *iotlb_gather)
 {
 	struct io_pgtable_ops *ops = to_smmu_domain(domain)->pgtbl_ops;
-	struct arm_smmu_device *smmu = to_smmu_domain(domain)->smmu;
 	size_t ret;
 
 	if (!ops)
 		return 0;
 
-	arm_smmu_rpm_get(smmu);
+	arm_smmu_domain_rpm_get(to_smmu_domain(domain));
 	ret = ops->unmap_pages(ops, iova, pgsize, pgcount, iotlb_gather);
-	arm_smmu_rpm_put(smmu);
+	arm_smmu_domain_rpm_put(to_smmu_domain(domain));
 
 	return ret;
 }
@@ -1453,9 +1483,9 @@ static void arm_smmu_flush_iotlb_all(struct iommu_domain *domain)
 	spin_unlock_irqrestore(&smmu_domain->iopt_free_lock, flags);
 
 	if (smmu_domain->flush_ops && smmu) {
-		arm_smmu_rpm_get(smmu);
+		arm_smmu_domain_rpm_get(to_smmu_domain(domain));
 		smmu_domain->flush_ops->tlb_flush_all(smmu_domain);
-		arm_smmu_rpm_put(smmu);
+		arm_smmu_domain_rpm_put(to_smmu_domain(domain));
 	} else if (!list_empty(&pages)) {
 		/* Do not free page tables while the hardware may still use them. */
 		spin_lock_irqsave(&smmu_domain->iopt_free_lock, flags);
@@ -1484,13 +1514,13 @@ static void arm_smmu_iotlb_sync(struct iommu_domain *domain,
 	if (!smmu)
 		return;
 
-	arm_smmu_rpm_get(smmu);
+	arm_smmu_domain_rpm_get(to_smmu_domain(domain));
 	if (smmu->version == ARM_SMMU_V2 ||
 	    smmu_domain->stage == ARM_SMMU_DOMAIN_S1)
 		arm_smmu_tlb_sync_context(smmu_domain);
 	else
 		arm_smmu_tlb_sync_global(smmu);
-	arm_smmu_rpm_put(smmu);
+	arm_smmu_domain_rpm_put(to_smmu_domain(domain));
 }
 
 static phys_addr_t arm_smmu_iova_to_phys_hard(struct iommu_domain *domain,
@@ -1860,7 +1890,7 @@ int qcom_iommu_get_mappings_configuration(struct iommu_domain *domain)
 	else if (smmu_domain->myron_mapping_unsupported)
 		ret = -EOPNOTSUPP;
 	else
-		ret = 0;
+		ret = smmu_domain->myron_atomic ? QCOM_IOMMU_MAPPING_CONF_ATOMIC : 0;
 	mutex_unlock(&smmu_domain->init_mutex);
 
 	return ret;
@@ -3070,24 +3100,24 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, err, "Failed to register iommu in sysfs\n");
 	}
 
-	err = iommu_device_register(&smmu->iommu, &arm_smmu_ops,
-				    using_legacy_binding ? NULL : dev);
-	if (err) {
-		iommu_device_sysfs_remove(&smmu->iommu);
-		myron_release_splash(smmu);
-		return dev_err_probe(dev, err, "Failed to register iommu\n");
-	}
-
 	/*
-	 * We want to avoid touching dev->power.lock in fastpaths unless
-	 * it's really going to do something useful - pm_runtime_enabled()
-	 * can serve as an ideal proxy for that decision. So, conditionally
-	 * enable pm_runtime.
+	 * Registration can synchronously attach domains to this controller.
+	 * Enable runtime PM first so atomic domains can acquire a reference.
 	 */
 	if (dev->pm_domain) {
 		pm_runtime_set_active(dev);
 		pm_runtime_enable(dev);
 		arm_smmu_rpm_use_autosuspend(smmu);
+	}
+
+	err = iommu_device_register(&smmu->iommu, &arm_smmu_ops,
+				    using_legacy_binding ? NULL : dev);
+	if (err) {
+		iommu_device_sysfs_remove(&smmu->iommu);
+		myron_release_splash(smmu);
+		if (dev->pm_domain)
+			pm_runtime_disable(dev);
+		return dev_err_probe(dev, err, "Failed to register iommu\n");
 	}
 
 	return 0;

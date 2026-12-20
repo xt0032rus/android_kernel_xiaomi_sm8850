@@ -894,7 +894,25 @@ static int qsmmuv500_init_context(struct arm_smmu_domain *domain,
 	return 0;
 }
 
+static int qsmmuv500_def_domain_type(struct device *dev)
+{
+	struct device_node *group;
+	const char *mode;
+	int ret;
+
+	group = of_parse_phandle(dev->of_node, "qcom,iommu-group", 0);
+	ret = of_property_read_string(group ? group : dev->of_node,
+				      "qcom,iommu-dma", &mode);
+	if (!ret && !strcmp(mode, "disabled"))
+		ret = IOMMU_DOMAIN_IDENTITY;
+	else
+		ret = 0;
+	of_node_put(group);
+	return ret;
+}
+
 static const struct arm_smmu_impl qsmmuv500_impl = {
+	.def_domain_type = qsmmuv500_def_domain_type,
 	.cfg_probe = qsmmuv500_cfg_probe,
 	.init_context = qsmmuv500_init_context,
 };
@@ -911,6 +929,7 @@ static int qsmmuv500_adreno_init_context(struct arm_smmu_domain *domain,
 }
 
 static const struct arm_smmu_impl qsmmuv500_adreno_impl = {
+	.def_domain_type = qsmmuv500_def_domain_type,
 	.cfg_probe = qsmmuv500_cfg_probe,
 	.init_context = qsmmuv500_adreno_init_context,
 	.alloc_context_bank = qcom_adreno_smmu_alloc_context_bank,

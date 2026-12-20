@@ -394,6 +394,8 @@ struct arm_smmu_domain {
 	struct list_head			iopt_free_pages;
 	/* Vendor mapping modes require additional SMMU support. */
 	bool myron_mapping_unsupported;
+	bool myron_atomic;
+	bool rpm_always_on;
 	struct arm_smmu_device		*smmu;
 	struct io_pgtable_ops		*pgtbl_ops;
 	unsigned long			pgtbl_quirks;
