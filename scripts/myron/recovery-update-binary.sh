@@ -4,7 +4,8 @@
 outfd=$2
 zip=$3
 case "$outfd" in ''|*[!0-9]*) exit 1 ;; esac
-ui() { echo "ui_print $*" >&"$outfd"; echo "ui_print" >&"$outfd"; }
+# Recovery may pass a descriptor above 9. Some shells reject >&N for N >= 10.
+ui() { printf 'ui_print %s\nui_print\n' "$*" > "/proc/self/fd/$outfd"; }
 fail() { ui "ERROR: $*"; exit 1; }
 
 [ -n "$zip" ] || fail "Missing ZIP"
