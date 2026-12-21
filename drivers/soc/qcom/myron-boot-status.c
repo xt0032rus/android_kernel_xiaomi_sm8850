@@ -15,6 +15,7 @@
 #include <linux/pid.h>
 #include <linux/sched/task.h>
 #include <linux/sched/debug.h>
+#include <linux/rcupdate.h>
 #include <linux/workqueue.h>
 #include <trace/events/sched.h>
 
@@ -277,11 +278,31 @@ static void sample(struct work_struct *work)
 		struct task_struct *init = find_get_task_by_vpid(1);
 
 		if (init) {
+			struct task_struct *threads[12];
+			struct task_struct *thread;
+			int count = 0, j;
+
 			pr_notice("PID1 comm=%s state=%u on_cpu=%d on_rq=%d cpu=%d\n",
 				  init->comm, READ_ONCE(init->__state),
 				  READ_ONCE(init->on_cpu), READ_ONCE(init->on_rq),
 				  task_cpu(init));
 			show_stack(init, NULL, KERN_NOTICE);
+			rcu_read_lock();
+			for_each_thread(init, thread) {
+				if (count == ARRAY_SIZE(threads))
+					break;
+				get_task_struct(thread);
+				threads[count++] = thread;
+			}
+			rcu_read_unlock();
+			for (j = 0; j < count; j++) {
+				thread = threads[j];
+				pr_notice("PID1 THREAD pid=%d comm=%s state=%u cpu=%d\n",
+					  task_pid_nr(thread), thread->comm,
+					  READ_ONCE(thread->__state), task_cpu(thread));
+				show_stack(thread, NULL, KERN_NOTICE);
+				put_task_struct(thread);
+			}
 			put_task_struct(init);
 		}
 	}
