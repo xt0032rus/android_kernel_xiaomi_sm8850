@@ -38,6 +38,7 @@ static void show_errors(void)
 {
 	static const char * const labels[] = { "keystore2", "keymint", "vintf" };
 	static char first[ARRAY_SIZE(labels)][168];
+	static char early[3][168];
 	static u64 cursor;
 	struct kmsg_dump_iter iter;
 	char line[512];
@@ -54,6 +55,16 @@ static void show_errors(void)
 		line[min(len, sizeof(line) - 1)] = '\0';
 		if (strstr(line, "MYRON BOOT "))
 			continue;
+		if (strstr(line, "init: ") &&
+		    (strstr(line, "Failed") || strstr(line, "failed") ||
+		     strstr(line, "error") || strstr(line, "Error"))) {
+			for (i = 0; i < ARRAY_SIZE(early); i++)
+				if (!early[i][0]) {
+					strscpy(early[i], strim(strstr(line, "init: ")),
+						sizeof(early[i]));
+					break;
+				}
+		}
 		msg = strstr(line, "CANNOT LINK EXECUTABLE");
 		if (!msg) {
 			msg = strstr(line, "init: ");
@@ -80,6 +91,9 @@ static void show_errors(void)
 	for (i = 0; i < ARRAY_SIZE(labels); i++)
 		if (first[i][0])
 			pr_notice("ERROR %s %s\n", labels[i], first[i]);
+	for (i = 0; i < ARRAY_SIZE(early); i++)
+		if (early[i][0])
+			pr_notice("EARLY %s\n", early[i]);
 }
 
 /* This tracepoint fires after a successful exec, including very short-lived services. */
@@ -187,6 +201,12 @@ static void show_paths(struct task_struct *sm)
 	mount_status(&root, "metadata", metadata, sizeof(metadata));
 	pr_notice("MOUNTS vendor=%s odm=%s data=%s metadata=%s\n",
 		  vendor, odm, data, metadata);
+	pr_notice("STORAGE sys_sda=%d sys_sdb=%d dev_sda=%d super=%d super_a=%d\n",
+		  path_status(&root, "sys/block/sda"),
+		  path_status(&root, "sys/block/sdb"),
+		  path_status(&root, "dev/block/sda"),
+		  path_status(&root, "dev/block/by-name/super"),
+		  path_status(&root, "dev/block/by-name/super_a"));
 	show_manifests(&root, "init");
 	if (task_root(sm, &sm_root)) {
 		if (!path_equal(&root, &sm_root))
