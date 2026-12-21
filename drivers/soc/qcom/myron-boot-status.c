@@ -14,6 +14,7 @@
 #include <linux/of.h>
 #include <linux/pid.h>
 #include <linux/sched/task.h>
+#include <linux/sched/debug.h>
 #include <linux/workqueue.h>
 #include <trace/events/sched.h>
 
@@ -272,6 +273,18 @@ static void sample(struct work_struct *work)
 		  ++samples, vendor_sku[0] ? vendor_sku : "-",
 		  odm_sku[0] ? odm_sku : "-");
 	show_paths(sm);
+	if (samples == 4) {
+		struct task_struct *init = find_get_task_by_vpid(1);
+
+		if (init) {
+			pr_notice("PID1 comm=%s state=%u on_cpu=%d on_rq=%d cpu=%d\n",
+				  init->comm, READ_ONCE(init->__state),
+				  READ_ONCE(init->on_cpu), READ_ONCE(init->on_rq),
+				  task_cpu(init));
+			show_stack(init, NULL, KERN_NOTICE);
+			put_task_struct(init);
+		}
+	}
 	if (sm)
 		put_task_struct(sm);
 	show_errors();
