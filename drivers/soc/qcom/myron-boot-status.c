@@ -16,6 +16,7 @@
 #include <linux/sched/task.h>
 #include <linux/sched/debug.h>
 #include <linux/rcupdate.h>
+#include <asm/ptrace.h>
 #include <linux/workqueue.h>
 #include <trace/events/sched.h>
 
@@ -297,9 +298,15 @@ static void sample(struct work_struct *work)
 			rcu_read_unlock();
 			for (j = 0; j < count; j++) {
 				thread = threads[j];
-				pr_notice("PID1 THREAD pid=%d comm=%s state=%u cpu=%d\n",
-					  task_pid_nr(thread), thread->comm,
-					  READ_ONCE(thread->__state), task_cpu(thread));
+				{
+					struct pt_regs *regs = task_pt_regs(thread);
+
+					pr_notice("PID1 THREAD pid=%d comm=%s state=%u cpu=%d pc=%lx x0=%lx x1=%lx x2=%lx x3=%lx\n",
+						  task_pid_nr(thread), thread->comm,
+						  READ_ONCE(thread->__state), task_cpu(thread),
+						  regs->pc, regs->regs[0], regs->regs[1],
+						  regs->regs[2], regs->regs[3]);
+				}
 				show_stack(thread, NULL, KERN_NOTICE);
 				put_task_struct(thread);
 			}
