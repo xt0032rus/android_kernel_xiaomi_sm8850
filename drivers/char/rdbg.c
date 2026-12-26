@@ -1006,16 +1006,20 @@ static int register_smp2p_out(struct device *dev, char *node_name,
 			struct gpio_info *gpio_info_ptr)
 {
 	struct device_node *node = dev->of_node;
+	int err;
 
 	if (gpio_info_ptr) {
 		if (of_find_property(node, "qcom,smem-states", NULL)) {
 			gpio_info_ptr->smem_state =
 				    qcom_smem_state_get(dev, "rdbg-smp2p-out",
 						&gpio_info_ptr->smem_bit);
-			if (IS_ERR_OR_NULL(gpio_info_ptr->smem_state)) {
-				pr_err("rdbg: failed get smem state\n");
-				return PTR_ERR(gpio_info_ptr->smem_state);
+			if (IS_ERR(gpio_info_ptr->smem_state)) {
+				err = PTR_ERR(gpio_info_ptr->smem_state);
+				return dev_err_probe(dev, err, "failed to get smem state\n");
 			}
+			if (!gpio_info_ptr->smem_state)
+				return dev_err_probe(dev, -ENODEV,
+						     "missing smem state\n");
 		}
 		return 0;
 	}
@@ -1030,6 +1034,8 @@ static int register_smp2p_in(struct device *dev, char *node_name,
 
 	if (gpio_info_ptr) {
 		id = of_irq_get_byname(node, "rdbg-smp2p-in");
+		if (id < 0)
+			return dev_err_probe(dev, id, "failed to get smp2p IRQ\n");
 		gpio_info_ptr->gpio_base_id = id;
 		gpio_info_ptr->irq_base_id = id;
 		return 0;
@@ -1044,7 +1050,7 @@ static int rdbg_probe(struct platform_device *pdev)
 	int minor = 0;
 	int err = 0;
 	char *rdbg_compatible_string = "qcom,smp2p-interrupt-rdbg-";
-	int max_len = strlen(rdbg_compatible_string) + strlen("xx-out");
+	int max_len = strlen(rdbg_compatible_string) + strlen("xx-out") + 1;
 	char *node_name = kcalloc(max_len, sizeof(char), GFP_KERNEL);
 
 	if (!node_name) {
@@ -1065,8 +1071,6 @@ static int rdbg_probe(struct platform_device *pdev)
 			err = register_smp2p_out(dev, node_name,
 			&rdbgdevice->rdbg_data[minor].out);
 			if (err) {
-				pr_err("%s: register_smp2p_out failed for %s\n",
-				__func__, proc_info[minor].name);
 				goto bail;
 			}
 		}
@@ -1078,11 +1082,10 @@ static int rdbg_probe(struct platform_device *pdev)
 		}
 
 		if (of_device_is_compatible(dev->of_node, node_name)) {
-			if (register_smp2p_in(dev, node_name,
-			    &rdbgdevice->rdbg_data[minor].in)) {
-				pr_err("register_smp2p_in failed for %s\n",
-				proc_info[minor].name);
-			}
+			err = register_smp2p_in(dev, node_name,
+				&rdbgdevice->rdbg_data[minor].in);
+			if (err)
+				goto bail;
 		}
 	}
 bail:
