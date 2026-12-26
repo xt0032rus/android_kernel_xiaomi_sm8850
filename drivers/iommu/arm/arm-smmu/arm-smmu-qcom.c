@@ -1891,8 +1891,8 @@ static int qsmmuv500_tbu_register(struct device *dev, void *cookie)
 	struct qsmmuv500_archdata *data = cookie;
 
 	if (!dev->driver_data) {
-		dev_err(dev, "TBU failed probe, QSMMUV500 cannot continue!\n");
-		return -EINVAL;
+		return dev_err_probe(dev, -EPROBE_DEFER,
+				     "waiting for TBU probe\n");
 	}
 
 	tbu = dev_get_drvdata(dev);
