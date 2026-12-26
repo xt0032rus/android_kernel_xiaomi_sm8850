@@ -103,6 +103,22 @@ static int get_energy_uj(struct powercap_zone *pcz, u64 *energy_uj)
 	return ret;
 }
 
+/* The vendor PowerStats HAL reads this legacy name for consumed energy. */
+static ssize_t power_uj_show(struct device *dev,
+			     struct device_attribute *attr, char *buf)
+{
+	struct powercap_zone *pcz = container_of(dev, struct powercap_zone, dev);
+	u64 energy_uj;
+	int ret;
+
+	ret = get_energy_uj(pcz, &energy_uj);
+	if (ret)
+		return ret;
+
+	return sysfs_emit(buf, "%llu\n", energy_uj);
+}
+static DEVICE_ATTR_RO(power_uj);
+
 static int __get_power_uw(struct qptm *qptm, u64 *power_uw)
 {
 	struct qptm *child;
@@ -188,6 +204,7 @@ static void qptm_ops_init(struct qptm *qptm, struct qptm_ops *ops)
 
 static void qptm_unregister(struct qptm *qptm)
 {
+	device_remove_file(&qptm->zone.dev, &dev_attr_power_uj);
 	powercap_unregister_zone(qh->pct, &qptm->zone);
 
 	pr_debug("Unregistered qptm node '%s'\n", qptm->zone.name);
@@ -197,6 +214,7 @@ static int qptm_register(const char *name, struct qptm *qptm, struct qptm *paren
 {
 	struct powercap_zone *pcz;
 	struct qptm *prnt = NULL;
+	int ret;
 
 	if (!qh->pct)
 		return -EAGAIN;
@@ -223,6 +241,11 @@ static int qptm_register(const char *name, struct qptm *qptm, struct qptm *paren
 				     &constraint_ops);
 	if (IS_ERR(pcz))
 		return PTR_ERR(pcz);
+
+	/* Keep the vendor HAL ABI without changing the standard powercap ABI. */
+	ret = device_create_file(&qptm->zone.dev, &dev_attr_power_uj);
+	if (ret)
+		pr_warn("Failed to add power_uj for '%s': %d\n", name, ret);
 
 	if (parent) {
 		list_add_tail(&qptm->sibling, &parent->children);
