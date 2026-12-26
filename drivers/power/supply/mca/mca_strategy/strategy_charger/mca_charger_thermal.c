@@ -437,7 +437,7 @@ static void mca_charger_thermal_handle_limit(struct mca_thermal_ctrl_info *ctrl,
 						 0);
 			}
 		} else {
-			mca_log_err(
+			mca_log_info(
 				"real_type = %d wired remove thermal for buck_in\n",
 				info->real_type);
 			for (i = THERMAL_MODE_BUCK_5V_IN;
