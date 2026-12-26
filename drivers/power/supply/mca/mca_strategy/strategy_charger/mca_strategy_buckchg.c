@@ -2607,9 +2607,15 @@ qc_status:
 	if (vterm >= STATEGY_CHARGE_VTERM_LOW_TH && !input_suspned) {
 		if (chg_en &&
 		    info->proc_data.chg_status == MCA_BUCK_CHG_NO_CHARGING) {
-			strategy_class_buckchg_ops_set_chg(info, false);
-			strategy_class_buckchg_ops_set_chg(info, true);
-			mca_log_err("recover buck charging\n");
+			int pmic_status = -1;
+			int status_ret, disable_ret, enable_ret;
+
+			status_ret = platform_class_buckchg_ops_get_chg_status(
+				MAIN_BUCK_CHARGER, &pmic_status);
+			disable_ret = strategy_class_buckchg_ops_set_chg(info, false);
+			enable_ret = strategy_class_buckchg_ops_set_chg(info, true);
+			mca_log_err("recover buck charging: pmic_status=%d status_ret=%d disable_ret=%d enable_ret=%d\n",
+				    pmic_status, status_ret, disable_ret, enable_ret);
 		}
 	}
 	strategy_buckchg_charge_abnormal_cold_or_hot_zone(info);
