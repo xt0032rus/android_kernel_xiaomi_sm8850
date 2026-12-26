@@ -312,9 +312,10 @@ static int thermal_config_init(void)
 {
 	int ret = 0;
 
-	thermal_debugfs_parent = debugfs_create_dir("thermal", NULL);
+	thermal_debugfs_parent = debugfs_create_dir("qcom_thermal", NULL);
 	if (IS_ERR_OR_NULL(thermal_debugfs_parent)) {
-		ret = PTR_ERR(thermal_debugfs_parent);
+		ret = IS_ERR(thermal_debugfs_parent) ?
+			PTR_ERR(thermal_debugfs_parent) : -ENODEV;
 		pr_err("Error creating thermal debugfs directory. err:%d\n",
 				ret);
 		return ret;
@@ -323,9 +324,11 @@ static int thermal_config_init(void)
 					thermal_debugfs_parent, NULL,
 					&thermal_dbgfs_config_fops);
 	if (IS_ERR_OR_NULL(thermal_debugfs_config)) {
-		ret = PTR_ERR(thermal_debugfs_config);
+		ret = IS_ERR(thermal_debugfs_config) ?
+			PTR_ERR(thermal_debugfs_config) : -ENODEV;
 		pr_err("Error creating thermal config debugfs. err:%d\n",
 				ret);
+		debugfs_remove_recursive(thermal_debugfs_parent);
 		return ret;
 	}
 
