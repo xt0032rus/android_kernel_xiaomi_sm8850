@@ -483,9 +483,8 @@ static int qcom_subpmic_set_input_suspend(void *data, bool en)
 	u8 val = en;
 
 	mca_log_info("set input suspend %d\n", en & 1);
-	mca_adsp_glink_write_prop(SUBPMIC_PROP_INPUT_SUSPEND, &val,
-				  sizeof(val));
-	return 0;
+	return mca_adsp_glink_write_prop(SUBPMIC_PROP_INPUT_SUSPEND, &val,
+					 sizeof(val));
 }
 
 static int qcom_subpmic_set_wireless_input_suspend(void *data, bool en)
@@ -502,9 +501,8 @@ static int qcom_subpmic_set_input_current_limit(void *data, int ma)
 {
 	int val = ma;
 
-	mca_adsp_glink_write_prop(SUBPMIC_PROP_INPUT_CURR_LIMIT, &val,
-				  sizeof(val));
-	return 0;
+	return mca_adsp_glink_write_prop(SUBPMIC_PROP_INPUT_CURR_LIMIT, &val,
+					 sizeof(val));
 }
 
 static int qcom_subpmic_set_wls_input_current_limit(void *data, int ma)
@@ -520,18 +518,16 @@ static int qcom_subpmic_set_input_volt_limit(void *data, int mv)
 {
 	int val = mv;
 
-	mca_adsp_glink_write_prop(SUBPMIC_PROP_INPUT_VOLT_LIMIT, &val,
-				  sizeof(val));
-	return 0;
+	return mca_adsp_glink_write_prop(SUBPMIC_PROP_INPUT_VOLT_LIMIT, &val,
+					 sizeof(val));
 }
 
 static int qcom_subpmic_set_charge_current(void *data, int ma)
 {
 	int val = ma;
 
-	mca_adsp_glink_write_prop(SUBPMIC_PROP_CHARGE_CURRENT, &val,
-				  sizeof(val));
-	return 0;
+	return mca_adsp_glink_write_prop(SUBPMIC_PROP_CHARGE_CURRENT, &val,
+					 sizeof(val));
 }
 
 static int qcom_subpmic_enable_charging(void *data, bool en)
@@ -539,9 +535,8 @@ static int qcom_subpmic_enable_charging(void *data, bool en)
 	u8 val = en;
 
 	mca_log_info("enable charging: %d\n", en & 1);
-	mca_adsp_glink_write_prop(SUBPMIC_PROP_ENABLE_CHARGING, &val,
-				  sizeof(val));
-	return 0;
+	return mca_adsp_glink_write_prop(SUBPMIC_PROP_ENABLE_CHARGING, &val,
+					 sizeof(val));
 }
 
 static int qcom_subpmic_set_buck_fsw(void *data, int khz)
@@ -558,8 +553,8 @@ static int qcom_subpmic_set_term_current(void *data, int ma)
 	int val = ma;
 
 	mca_log_info("set iterm: %d\n", ma);
-	mca_adsp_glink_write_prop(SUBPMIC_PROP_TERM_CURRENT, &val, sizeof(val));
-	return 0;
+	return mca_adsp_glink_write_prop(SUBPMIC_PROP_TERM_CURRENT, &val,
+					 sizeof(val));
 }
 
 static int qcom_subpmic_set_term_volt(void *data, int mv)
@@ -567,8 +562,8 @@ static int qcom_subpmic_set_term_volt(void *data, int mv)
 	int val = mv;
 
 	mca_log_info("set vterm: %d\n", mv);
-	mca_adsp_glink_write_prop(SUBPMIC_PROP_TERM_VOLT, &val, sizeof(val));
-	return 0;
+	return mca_adsp_glink_write_prop(SUBPMIC_PROP_TERM_VOLT, &val,
+					 sizeof(val));
 }
 
 static int qcom_subpmic_set_prechg_volt(void *data, int mv)
@@ -646,8 +641,8 @@ static int qcom_subpmic_set_aicl_enable(void *data, bool en)
 	u8 val = en;
 
 	mca_log_info("set aicl enable: %d\n", en & 1);
-	mca_adsp_glink_write_prop(SUBPMIC_PROP_AICL_ENABLE, &val, sizeof(val));
-	return 0;
+	return mca_adsp_glink_write_prop(SUBPMIC_PROP_AICL_ENABLE, &val,
+					 sizeof(val));
 }
 
 static int qcom_subpmic_set_rerun_aicl(void *data, bool en)
@@ -655,8 +650,8 @@ static int qcom_subpmic_set_rerun_aicl(void *data, bool en)
 	u8 val = en;
 
 	mca_log_info("set rerun aicl: %d\n", en & 1);
-	mca_adsp_glink_write_prop(SUBPMIC_PROP_RERUN_AICL, &val, sizeof(val));
-	return 0;
+	return mca_adsp_glink_write_prop(SUBPMIC_PROP_RERUN_AICL, &val,
+					 sizeof(val));
 }
 
 static int qcom_subpmic_set_restart_aicl(void *data, bool en)
@@ -664,8 +659,8 @@ static int qcom_subpmic_set_restart_aicl(void *data, bool en)
 	u8 val = en;
 
 	mca_log_info("set restart aicl: %d\n", en & 1);
-	mca_adsp_glink_write_prop(SUBPMIC_PROP_RESTART_AICL, &val, sizeof(val));
-	return 0;
+	return mca_adsp_glink_write_prop(SUBPMIC_PROP_RESTART_AICL, &val,
+					 sizeof(val));
 }
 
 static int qcom_subpmic_set_wls_vdd_flag(void *data, bool en)
