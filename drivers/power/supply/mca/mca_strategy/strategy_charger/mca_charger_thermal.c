@@ -1074,14 +1074,17 @@ static void mca_charger_thermal_init_voter_work(struct work_struct *work)
 	}
 
 	if (info->support_wireless) {
-		if (info->wireless_ctrl_info.voter_ok)
-			return;
-		ret |= mca_charger_thermal_init_wireless_voter(info);
-		if (!ret)
-			mca_wireless_charger_thermal_handle_limit(
-				&info->wireless_ctrl_info,
-				info->wireless_thermal_data,
-				info->wireless_voter);
+		if (!info->wireless_ctrl_info.voter_ok) {
+			int wireless_ret;
+
+			wireless_ret = mca_charger_thermal_init_wireless_voter(info);
+			if (!wireless_ret)
+				mca_wireless_charger_thermal_handle_limit(
+					&info->wireless_ctrl_info,
+					info->wireless_thermal_data,
+					info->wireless_voter);
+			ret |= wireless_ret;
+		}
 	}
 
 	if (ret)
