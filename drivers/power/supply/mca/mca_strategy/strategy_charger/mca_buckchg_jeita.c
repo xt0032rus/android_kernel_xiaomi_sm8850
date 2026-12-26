@@ -805,7 +805,7 @@ mca_buckchg_jeita_parse_para(struct device_node *node, const char *name,
 	}
 
 	for (i = 0; i < jeita_info->size; i++)
-		mca_log_err("jeita para %d %d %d %d %d %d %d %d\n",
+		mca_log_debug("jeita para %d %d %d %d %d %d %d %d\n",
 			    jeita_data[i].temp_low, jeita_data[i].temp_high,
 			    jeita_data[i].low_temp_hys,
 			    jeita_data[i].high_temp_hys,
@@ -886,7 +886,7 @@ mca_buckchg_jeita_parse_para(struct device_node *node, const char *name,
 		}
 	}
 	for (i = 0; i < jeita_info->fcc_size; i++)
-		mca_log_err("jeita ffc para %d %d %d %d %d %d %d %d\n",
+		mca_log_debug("jeita ffc para %d %d %d %d %d %d %d %d\n",
 			    jeita_ffc_data[i].temp_low,
 			    jeita_ffc_data[i].temp_high,
 			    jeita_ffc_data[i].low_temp_hys,
