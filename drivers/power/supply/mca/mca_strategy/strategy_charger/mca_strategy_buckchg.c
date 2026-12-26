@@ -2608,14 +2608,22 @@ qc_status:
 		if (chg_en &&
 		    info->proc_data.chg_status == MCA_BUCK_CHG_NO_CHARGING) {
 			int pmic_status = -1;
+			int fg_current = 0;
 			int status_ret, disable_ret, enable_ret;
 
-			status_ret = platform_class_buckchg_ops_get_chg_status(
-				MAIN_BUCK_CHARGER, &pmic_status);
-			disable_ret = strategy_class_buckchg_ops_set_chg(info, false);
-			enable_ret = strategy_class_buckchg_ops_set_chg(info, true);
-			mca_log_err("recover buck charging: pmic_status=%d status_ret=%d disable_ret=%d enable_ret=%d\n",
-				    pmic_status, status_ret, disable_ret, enable_ret);
+			if (!strategy_class_fg_ops_get_current(&fg_current) &&
+			    fg_current < 0) {
+				mca_log_info("skip buck recovery while battery is charging: ibat=%d\n",
+					     fg_current);
+			} else {
+				status_ret = platform_class_buckchg_ops_get_chg_status(
+					MAIN_BUCK_CHARGER, &pmic_status);
+				disable_ret = strategy_class_buckchg_ops_set_chg(info, false);
+				enable_ret = strategy_class_buckchg_ops_set_chg(info, true);
+				mca_log_err("recover buck charging: pmic_status=%d status_ret=%d disable_ret=%d enable_ret=%d ibat=%d\n",
+					    pmic_status, status_ret, disable_ret,
+					    enable_ret, fg_current);
+			}
 		}
 	}
 	strategy_buckchg_charge_abnormal_cold_or_hot_zone(info);
