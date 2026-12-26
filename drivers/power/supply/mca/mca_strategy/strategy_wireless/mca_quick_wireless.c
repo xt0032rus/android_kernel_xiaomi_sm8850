@@ -2535,7 +2535,7 @@ static void mca_wireless_quick_charge_check_model_name(const char **name)
 		mca_log_err("get device name  fail\n");
 		return;
 	}
-	mca_log_err("device name: %s, name: %s\n", device_name, *name);
+	mca_log_info("device name: %s, name: %s\n", device_name, *name);
 	// 3XM31 is specific to O11U
 	if (!strcmp("atl", *name) && !strcmp("3XM31", device_name)) {
 		*name = "atl2";

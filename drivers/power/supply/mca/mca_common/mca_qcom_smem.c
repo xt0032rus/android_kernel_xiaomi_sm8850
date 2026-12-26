@@ -39,7 +39,7 @@ int get_smem_battery_info(int *is_zero_speed)
 	}
 
 	*is_zero_speed = info->zero_speed_start_mode;
-	mca_log_err("zero_speed_start_mode: %d\n", *is_zero_speed);
+	mca_log_info("zero_speed_start_mode: %d\n", *is_zero_speed);
 
 	return 0;
 }

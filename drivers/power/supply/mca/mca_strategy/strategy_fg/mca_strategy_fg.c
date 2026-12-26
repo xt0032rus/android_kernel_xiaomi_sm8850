@@ -1312,7 +1312,7 @@ static void strategy_fg_report_battery_status_changed(struct strategy_fg *fg)
 	int batt_temp = fg->batt_temperature / 10;
 
 	if (fg->batt_ui_soc != last_soc || batt_temp != last_temp) {
-		mca_log_err("ui_soc: %d => %d, temp: %d => %d\n", last_soc,
+		mca_log_info("ui_soc: %d => %d, temp: %d => %d\n", last_soc,
 			    fg->batt_ui_soc, last_temp, batt_temp);
 		last_soc = fg->batt_ui_soc;
 		last_temp = batt_temp;
@@ -3135,7 +3135,7 @@ static int strategy_fg_parse_extreme_cold_dt(struct strategy_fg *fg)
 		fg->cfg.extreme_cold_para[row].temp_max = data[col];
 		col = row * FG_EXTREME_COLD_SIZE + FG_EXTREME_COLD_COMPENSATION;
 		fg->cfg.extreme_cold_para[row].compensation = data[col];
-		mca_log_err("extreme_cold_para[%d]: %d, %d, %d\n", row,
+		mca_log_debug("extreme_cold_para[%d]: %d, %d, %d\n", row,
 			    fg->cfg.extreme_cold_para[row].cycle_count_max,
 			    fg->cfg.extreme_cold_para[row].temp_max,
 			    fg->cfg.extreme_cold_para[row].compensation);
