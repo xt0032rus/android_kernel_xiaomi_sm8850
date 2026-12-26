@@ -327,14 +327,19 @@ static int strategy_buckchg_enable(struct mca_votable *votable, void *data,
 				   const char *effective_client)
 {
 	struct strategy_buckchg_dev *info = data;
+	int ret;
 
 	if (!data)
 		return -1;
-	mca_log_err("%d\n", effective_result);
 	if (effective_result)
-		return strategy_class_buckchg_ops_set_chg(info, true);
+		ret = strategy_class_buckchg_ops_set_chg(info, true);
 	else
-		return strategy_class_buckchg_ops_set_chg(info, false);
+		ret = strategy_class_buckchg_ops_set_chg(info, false);
+	if (ret < 0)
+		mca_log_err("set charging %d failed: %d\n", effective_result, ret);
+	else
+		mca_log_info("set charging %d\n", effective_result);
+	return ret;
 }
 
 static int strategy_buckchg_input_suspend(struct mca_votable *votable,
@@ -342,15 +347,20 @@ static int strategy_buckchg_input_suspend(struct mca_votable *votable,
 					  const char *effective_client)
 {
 	struct strategy_buckchg_dev *info = data;
+	int ret;
 
 	if (!data)
 		return -1;
-	mca_log_err("%d\n", effective_result);
 	if (effective_result)
-		mca_vote(info->input_limit_voter, "input_suspend", true, 0);
+		ret = mca_vote(info->input_limit_voter, "input_suspend", true, 0);
 	else
-		mca_vote(info->input_limit_voter, "input_suspend", false, 0);
-	return 0;
+		ret = mca_vote(info->input_limit_voter, "input_suspend", false, 0);
+	if (ret < 0)
+		mca_log_err("set input suspend %d failed: %d\n",
+			    effective_result, ret);
+	else
+		mca_log_info("set input suspend %d\n", effective_result);
+	return ret;
 }
 
 static int strategy_buckchg_input_voltage(struct mca_votable *votable,
@@ -396,6 +406,7 @@ static int strategy_buckchg_input_limit(struct mca_votable *votable, void *data,
 	struct timespec64 ts;
 	int is_zero_speed = 0;
 	int result = effective_result;
+	int ret;
 
 	if (!data)
 		return -1;
@@ -412,13 +423,16 @@ static int strategy_buckchg_input_limit(struct mca_votable *votable, void *data,
 		}
 	}
 
-	mca_log_err("set input current %d\n", result);
-
 	if (info->support_multi_buck)
-		return strategy_buckchg_process_multi_input_limit(info, result);
-
-	return platform_class_buckchg_ops_set_input_curr_lmt(MAIN_BUCK_CHARGER,
-							     result);
+		ret = strategy_buckchg_process_multi_input_limit(info, result);
+	else
+		ret = platform_class_buckchg_ops_set_input_curr_lmt(
+			MAIN_BUCK_CHARGER, result);
+	if (ret < 0)
+		mca_log_err("set input current %d failed: %d\n", result, ret);
+	else
+		mca_log_info("set input current %d\n", result);
+	return ret;
 }
 
 static int
@@ -433,18 +447,23 @@ static int strategy_buckchg_charge_limit(struct mca_votable *votable,
 					 const char *effective_client)
 {
 	struct strategy_buckchg_dev *info = data;
+	int ret;
 
 	if (!data)
 		return -1;
 
-	mca_log_err("set chg current %d\n", effective_result);
-
 	if (info->support_multi_buck)
-		return strategy_buckchg_process_multi_charge_limit(
+		ret = strategy_buckchg_process_multi_charge_limit(
 			info, effective_result);
-
-	return platform_class_buckchg_ops_set_ichg(MAIN_BUCK_CHARGER,
-						   effective_result);
+	else
+		ret = platform_class_buckchg_ops_set_ichg(MAIN_BUCK_CHARGER,
+						       effective_result);
+	if (ret < 0)
+		mca_log_err("set chg current %d failed: %d\n",
+			    effective_result, ret);
+	else
+		mca_log_info("set chg current %d\n", effective_result);
+	return ret;
 }
 
 static int
