@@ -52,7 +52,7 @@ static int usb_psy_get_prop(struct power_supply *psy,
 			    union power_supply_propval *val)
 {
 	int rc = 0;
-	int bus_vol, bus_curr = 0;
+	int bus_vol, bus_curr = 0, input_curr_limit = 0;
 	struct usb_psy_info *info = power_supply_get_drvdata(psy);
 
 	switch (psp) {
@@ -80,25 +80,32 @@ static int usb_psy_get_prop(struct power_supply *psy,
 				      info->online : 0;
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
-		(void)platform_class_buckchg_ops_get_usb_sns_volt(
+		rc = platform_class_buckchg_ops_get_usb_sns_volt(
 			MAIN_BUCK_CHARGER, &bus_vol);
-		val->intval = bus_vol;
+		if (!rc)
+			val->intval = bus_vol;
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
-		(void)platform_class_buckchg_ops_get_bus_volt(MAIN_BUCK_CHARGER,
-							      &bus_vol);
-		val->intval = bus_vol;
+		rc = platform_class_buckchg_ops_get_bus_volt(MAIN_BUCK_CHARGER,
+							     &bus_vol);
+		if (!rc)
+			val->intval = bus_vol;
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
-		(void)platform_class_buckchg_ops_get_bus_curr(MAIN_BUCK_CHARGER,
-							      &bus_curr);
-		val->intval = bus_curr;
+		rc = platform_class_buckchg_ops_get_bus_curr(MAIN_BUCK_CHARGER,
+							     &bus_curr);
+		if (!rc)
+			val->intval = bus_curr;
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
 		break;
 	case POWER_SUPPLY_PROP_TYPE:
 		break;
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+		rc = platform_class_buckchg_ops_get_input_curr_lmt(
+			MAIN_BUCK_CHARGER, &input_curr_limit);
+		if (!rc)
+			val->intval = input_curr_limit * 1000;
 		break;
 	default:
 		mca_log_err("Get prop %d is not supported in usb\n", psp);
@@ -122,7 +129,7 @@ static int usb_psy_set_prop(struct power_supply *psy,
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
-		mca_strategy_func_set_config(
+		rc = mca_strategy_func_set_config(
 			STRATEGY_FUNC_TYPE_BUCK_CHARGE,
 			STRATEGY_CONFIG_INPUT_CURRENT_LIMIT, pval->intval);
 		break;
