@@ -928,6 +928,11 @@ static void mca_charger_thermal_parse_dt(struct mca_thermal_info *info)
 		}
 	}
 
+	/* Cell-specific current selectors are optional on single-profile boards. */
+	if (!of_find_property(node, "wired_sic_select", NULL)) {
+		info->wired_sic_count = 0;
+		return;
+	}
 	info->wired_sic_count = of_property_read_string_array(
 		node, "wired_sic_select", info->wired_sic_select,
 		BATT_CELL_SELECT_MAX);
@@ -936,7 +941,7 @@ static void mca_charger_thermal_parse_dt(struct mca_thermal_info *info)
 		return;
 	}
 	for (int i = 0; i < info->wired_sic_count; i++) {
-		mca_log_err("wired_sic_select[%d] = %s\n", i,
+		mca_log_info("wired_sic_select[%d] = %s\n", i,
 			    info->wired_sic_select[i]);
 	}
 }
