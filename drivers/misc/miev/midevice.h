@@ -21,8 +21,6 @@
 /* device name */
 #define DEV_NAME "miev"
 /* major and minjor*/
-#define DEV_MAJOR 520
-#define DEV_MINOR 0
 
 enum MIEV_IOCTL_CMD { IOCTL_READ_LOG_EVENT = 0, IOCTL_WRITE_LOG_EVENT };
 
