@@ -956,6 +956,45 @@ static ssize_t thermal_temp_aware_store(struct device *dev,
 static DEVICE_ATTR(temp_aware, 0664, thermal_temp_aware_show,
 		   thermal_temp_aware_store);
 
+/* CameraOpt still reads the legacy Xiaomi power_debug sysfs path. */
+static ssize_t temp_aware_show(const struct class *class,
+			       const struct class_attribute *attr, char *buf)
+{
+	return snprintf(buf, PAGE_SIZE, "%d\n", atomic_read(&temp_aware));
+}
+static CLASS_ATTR_RO(temp_aware);
+static struct class *mi_power_debug_class;
+
+static void create_power_debug_compat_node(void)
+{
+	int ret;
+
+	mi_power_debug_class = class_create("power_debug");
+	if (IS_ERR(mi_power_debug_class)) {
+		pr_warn("failed to create power_debug compatibility class: %ld\n",
+			PTR_ERR(mi_power_debug_class));
+		mi_power_debug_class = NULL;
+		return;
+	}
+
+	ret = class_create_file(mi_power_debug_class, &class_attr_temp_aware);
+	if (ret) {
+		pr_warn("failed to create power_debug/temp_aware: %d\n", ret);
+		class_destroy(mi_power_debug_class);
+		mi_power_debug_class = NULL;
+	}
+}
+
+static void destroy_power_debug_compat_node(void)
+{
+	if (!mi_power_debug_class)
+		return;
+
+	class_remove_file(mi_power_debug_class, &class_attr_temp_aware);
+	class_destroy(mi_power_debug_class);
+	mi_power_debug_class = NULL;
+}
+
 #ifdef CONFIG_MI_THERMAL_ATC_ENABLE
 static ssize_t thermal_atc_enable_show(struct device *dev,
 				       struct device_attribute *attr, char *buf)
@@ -1051,17 +1090,6 @@ static int of_parse_thermal_message(void)
 		return -EINVAL;
 
 	pr_info("%s board sensor: %s\n", __func__, board_sensor);
-
-	return 0;
-}
-
-static int of_parse_mi_powersave(void)
-{
-	struct device_node *np;
-
-	np = of_find_node_by_name(NULL, "power_save");
-	if (!np)
-		return -EINVAL;
 
 	return 0;
 }
@@ -1487,12 +1515,8 @@ static int __init mi_thermal_interface_init(void)
 		       "%s:Thermal: Can not parse thermal message node, return %d\n",
 		       __func__, result);
 	create_thermal_message_node();
+	create_power_debug_compat_node();
 
-	result = of_parse_mi_powersave();
-	if (result)
-		printk(KERN_ERR
-		       "%s:Thermal: Can not parse mi_powersave node, return %d\n",
-		       __func__, result);
 	create_mi_powersave_node();
 
 #ifdef CONFIG_MI_THERMAL_MULTI_CHARGE
@@ -1537,6 +1561,7 @@ static void __exit mi_thermal_interface_exit(void)
 #endif
 #endif
 	destroy_thermal_message_node();
+	destroy_power_debug_compat_node();
 	destroy_mi_powersave_node();
 	destory_thermal_cpu();
 }
