@@ -332,7 +332,7 @@ static void mca_charger_thermal_handle_limit(struct mca_thermal_ctrl_info *ctrl,
 	}
 
 	if (!info->online) {
-		mca_log_err("charger is not online\n");
+		mca_log_debug("charger is not online; skip thermal limit update\n");
 		return;
 	}
 

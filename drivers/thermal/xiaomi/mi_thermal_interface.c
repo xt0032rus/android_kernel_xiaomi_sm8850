@@ -1204,7 +1204,7 @@ screen_state_for_thermal_callback(enum panel_event_notifier_tag tag,
 		default:
 			return;
 		}
-		printk(KERN_ERR "%s: %s, screen_light = %d, %s\n", __func__,
+		printk(KERN_INFO "%s: %s, screen_light = %d, %s\n", __func__,
 		       get_screen_state_name(notification->notif_type),
 		       screen_light, board_sensor_temp);
 	}
