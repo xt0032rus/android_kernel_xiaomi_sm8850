@@ -4149,7 +4149,7 @@ static void update_batt_para(struct mca_quick_charge_info *info)
 
 	(void)platform_fg_ops_get_cyclecount(FG_IC_SLAVE, &cc[FG_IC_SLAVE]);
 	(void)platform_fg_ops_get_cyclecount(FG_IC_MASTER, &cc[FG_IC_MASTER]);
-	mca_log_err("base_flip_cc, update_batt_para, master:%d, slave:%d\n",
+	mca_log_info("base_flip_cc, update_batt_para, master:%d, slave:%d\n",
 		    cc[FG_IC_MASTER], cc[FG_IC_SLAVE]);
 
 	for (i = 0; i < FG_SITE_MAX; i++) {
@@ -4165,11 +4165,11 @@ static void update_batt_para(struct mca_quick_charge_info *info)
 	if (last_batt_index[FG_IC_MASTER] != curr_batt_index[FG_IC_MASTER] ||
 	    last_batt_index[FG_IC_SLAVE] != curr_batt_index[FG_IC_SLAVE]) {
 		(void)mca_quick_charge_parse_batt_info(info, info->batt_type);
-		mca_log_err("base_flip_cc, update cc data\n");
+		mca_log_info("base_flip_cc, update cc data\n");
 		last_batt_index[FG_IC_MASTER] = curr_batt_index[FG_IC_MASTER];
 		last_batt_index[FG_IC_SLAVE] = curr_batt_index[FG_IC_SLAVE];
 	}
-	mca_log_err(
+	mca_log_info(
 		"base_flip_cc, curr_batt_index_master:%d, curr_batt_index_slave:%d\n",
 		curr_batt_index[FG_IC_MASTER], curr_batt_index[FG_IC_SLAVE]);
 }
