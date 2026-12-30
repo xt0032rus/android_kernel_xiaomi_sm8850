@@ -2378,7 +2378,7 @@ static int spi_geni_prepare_transfer_hardware(struct spi_controller *spi)
 			if (ret) {
 				SPI_LOG_ERR(mas->ipc, true, mas->dev,
 				"%s mas_setup failed: %d\n", __func__, ret);
-				mas->is_xfer_in_progress = false;
+				/* The SPI core unwinds the queue and releases the PM vote. */
 				return ret;
 			}
 		}
@@ -2410,6 +2410,10 @@ static int spi_geni_unprepare_transfer_hardware(struct spi_controller *spi)
 		mas->is_xfer_in_progress = false;
 		return 0;
 	}
+
+	/* Queue teardown also runs when preparation failed before taking a vote. */
+	if (!mas->is_xfer_in_progress)
+		return 0;
 
 	if (mas->gsi_mode) {
 		int ret = 0;
