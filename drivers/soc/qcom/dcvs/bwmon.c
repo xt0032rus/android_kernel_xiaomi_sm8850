@@ -1482,8 +1482,8 @@ void set_zone_thres(struct bwmon *m, unsigned int sample_ms,
 		pr_warn("Zone thres larger than hw limit: hi:%u med:%u lo:%u\n",
 				hi, med, lo);
 		hi = min(hi, m->thres_lim);
-		med = min(med, hi - 1);
-		lo = min(lo, med-1);
+		/* Zero disables the down threshold. Keep it valid after clamping. */
+		med = hi ? min(med, hi - 1) : 0;
 	}
 
 	switch (type) {
