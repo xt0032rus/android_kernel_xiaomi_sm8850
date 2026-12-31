@@ -1251,24 +1251,16 @@ screen_state_for_thermal_callback(enum panel_event_notifier_tag tag,
 		default:
 			return;
 		}
-		printk(KERN_ERR "%s: %s, sencondery_screen_light = %d, %s\n",
+		printk(KERN_INFO "%s: %s, sencondery_screen_light = %d, %s\n",
 		       __func__,
 		       get_screen_state_name(notification->notif_type),
 		       screen_light, board_sensor_temp);
 	}
 #endif
-	if (screen_light) {
-		screen_state = 1;
-		printk(KERN_ERR
-		       "%s: screen_light = %d, so screen_state = %d, %s\n",
-		       __func__, screen_light, screen_state, board_sensor_temp);
-	} else {
-		screen_state = 0;
-		printk(KERN_ERR
-		       "%s: screen_light = %d, so screen_state = %d, %s\n",
-		       __func__, screen_light, screen_state, board_sensor_temp);
-	}
+	screen_state = !!screen_light;
 	if (screen_last_status != screen_state) {
+		pr_info("%s: screen_light = %d, so screen_state = %d, %s\n",
+			__func__, screen_light, screen_state, board_sensor_temp);
 		sysfs_notify(&mi_thermal_dev.dev->kobj, NULL, "screen_state");
 		screen_last_status = screen_state;
 	}
