@@ -2262,6 +2262,17 @@ static int haptics_wait_brake_complete(struct haptics_chip *chip)
 		if (is_swr_play_enabled(chip))
 			return 0;
 
+		/*
+		 * HPWR_READY is a settled state. With no brake waveform,
+		 * the synchronization delay is enough before accepting it.
+		 */
+		if (brake_length_us == t_lra_us &&
+		    (val & HPWR_INTF_STATUS_MASK) == HPWR_READY) {
+			if (chip->wa_flags & DISCHARGE_VNDRV_LDO)
+				usleep_range(500, 501);
+			return 0;
+		}
+
 		dev_warn(chip->dev, "poll HPWR_DISABLED failed after stopped play\n");
 		return haptics_toggle_module_enable(chip);
 	}
