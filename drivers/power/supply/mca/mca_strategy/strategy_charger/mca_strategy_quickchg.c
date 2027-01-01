@@ -5467,7 +5467,7 @@ static int strategy_quickchg_smartchg_soc_limit_callback(void *data,
 	if (!data)
 		return -1;
 
-	mca_log_err("effective_result: %d\n", effective_result);
+	mca_log_info("effective_result: %d\n", effective_result);
 	mca_vote(info->chg_disable_voter, "soc_limit", true, effective_result);
 	return 0;
 }
