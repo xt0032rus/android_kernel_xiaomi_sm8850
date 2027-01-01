@@ -25,10 +25,12 @@
 #include <linux/of.h>
 #include <linux/of_device.h>
 #include <linux/platform_device.h>
+#include <linux/mutex.h>
 #include <mca/common/mca_log.h>
 #include <mca/common/mca_sysfs.h>
 #include <mca/common/mca_charge_interface.h>
 #include <mca/common/mca_event.h>
+#include <mca/common/mca_voter.h>
 
 #ifndef MCA_LOG_TAG
 #define MCA_LOG_TAG "mca_charge_if"
@@ -40,6 +42,8 @@ enum mca_charge_if_sysfs_type {
 	MCA_CHRAGE_IF_SYSFS_BEGIN = 0,
 	MCA_CHRAGE_IF_SYSFS_INPUT_SUSPEND = MCA_CHRAGE_IF_SYSFS_BEGIN,
 	MCA_CHRAGE_IF_SYSFS_CHARGE_ENABLE,
+	MCA_CHARGE_IF_SYSFS_LINEAGE_ENABLE,
+	MCA_CHARGE_IF_SYSFS_BYPASS_ACTIVE,
 	MCA_CHARGE_IF_SYSFS_IIN_LIMIT,
 	MCA_CHRAGE_IF_SYSFS_ICHG_LIMIT,
 	MCA_CHRAGE_IF_SYSFS_POWER_LIMIT,
@@ -77,6 +81,8 @@ static const char *const
 	};
 
 static struct mca_charge_if_ops *g_mca_charge_if_ops[MCA_CHARGE_IF_CHG_TYPE_END];
+static DEFINE_MUTEX(lineage_charge_lock);
+static bool lineage_charge_enabled = true;
 
 static int mca_charge_if_get_op_type(const char *type_name)
 {
@@ -291,6 +297,10 @@ static struct mca_sysfs_attr_info mca_charge_if_sysfs_field_tbl[] = {
 	mca_sysfs_attr_rw(mca_charge_if_sysfs, 0640,
 			  MCA_CHRAGE_IF_SYSFS_CHARGE_ENABLE, charge_enable),
 	mca_sysfs_attr_rw(mca_charge_if_sysfs, 0640,
+			  MCA_CHARGE_IF_SYSFS_LINEAGE_ENABLE, lineage_charge_enabled),
+	mca_sysfs_attr_rw(mca_charge_if_sysfs, 0440,
+			  MCA_CHARGE_IF_SYSFS_BYPASS_ACTIVE, bypass_active),
+	mca_sysfs_attr_rw(mca_charge_if_sysfs, 0640,
 			  MCA_CHARGE_IF_SYSFS_IIN_LIMIT, iin_limit),
 	mca_sysfs_attr_rw(mca_charge_if_sysfs, 0640,
 			  MCA_CHRAGE_IF_SYSFS_ICHG_LIMIT, ichg_limit),
@@ -326,6 +336,19 @@ static ssize_t mca_charge_if_sysfs_show(struct device *dev,
 				     MCA_CHARGE_IF_SYSFS_ATTRS_SIZE);
 	if (!info)
 		return -EINVAL;
+	if (info->sysfs_attr_name == MCA_CHARGE_IF_SYSFS_LINEAGE_ENABLE)
+		return sysfs_emit(buf, "%d\n", READ_ONCE(lineage_charge_enabled));
+	if (info->sysfs_attr_name == MCA_CHARGE_IF_SYSFS_BYPASS_ACTIVE) {
+		struct mca_votable *votable = mca_find_votable("chg_enable");
+		int vote;
+
+		if (!votable)
+			return -EAGAIN;
+		vote = mca_get_client_vote(votable, "bypass");
+		if (vote < 0 && vote != -EINVAL)
+			return vote;
+		return sysfs_emit(buf, "%d\n", vote == 0);
+	}
 
 	if (info->sysfs_attr_name == MCA_CHRAGE_IF_SYSFS_SUSPEND_STATUS) {
 		mca_charge_suspend_state_show(&val);
@@ -361,6 +384,36 @@ static ssize_t mca_charge_if_sysfs_store(struct device *dev,
 				     MCA_CHARGE_IF_SYSFS_ATTRS_SIZE);
 	if (!info)
 		return -EINVAL;
+	if (info->sysfs_attr_name == MCA_CHARGE_IF_SYSFS_LINEAGE_ENABLE) {
+		bool enabled;
+		int ret;
+		char *value;
+
+		ret = kstrtobool(buf, &enabled);
+		if (ret)
+			return ret;
+		value = enabled ? "1" : "0";
+		mutex_lock(&lineage_charge_lock);
+		if (!mca_charge_if_get_ops(MCA_CHARGE_IF_CHG_TYPE_BUCK)) {
+			mutex_unlock(&lineage_charge_lock);
+			return -EAGAIN;
+		}
+		ret = mca_charge_if_common_sysfs_set("lineage", MCA_CHARGE_IF_CHG_TYPE_ALL,
+				MCA_CHRAGE_IF_SYSFS_CHARGE_ENABLE, value);
+		if (!ret) {
+			WRITE_ONCE(lineage_charge_enabled, enabled);
+		} else if (mca_charge_if_common_sysfs_set("lineage", MCA_CHARGE_IF_CHG_TYPE_ALL,
+				MCA_CHRAGE_IF_SYSFS_CHARGE_ENABLE,
+				lineage_charge_enabled ? "1" : "0")) {
+			mca_log_err("failed to restore lineage charging vote\n");
+		}
+		mutex_unlock(&lineage_charge_lock);
+		if (ret)
+			return ret;
+		return count;
+	}
+	if (info->sysfs_attr_name == MCA_CHARGE_IF_SYSFS_BYPASS_ACTIVE)
+		return -EACCES;
 	if (info->sysfs_attr_name == MCA_CHRAGE_IF_SYSFS_SHIPMODE) {
 		strcpy(value_str, buf);
 		strcpy(type_name, "buck");
@@ -430,7 +483,12 @@ int mca_charge_if_ops_register(struct mca_charge_if_ops *ops)
 		return -1;
 	}
 
+	mutex_lock(&lineage_charge_lock);
 	g_mca_charge_if_ops[type] = ops;
+	if (!lineage_charge_enabled && ops->set_charge_enable &&
+	    ops->set_charge_enable("lineage", 0, ops->data))
+		mca_log_err("failed to apply lineage charge vote to %s\n", ops->type_name);
+	mutex_unlock(&lineage_charge_lock);
 
 	return 0;
 }
